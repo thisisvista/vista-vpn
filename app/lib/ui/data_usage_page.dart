@@ -25,7 +25,6 @@ class _DataUsagePageState extends State<DataUsagePage> {
       final days = widget.tracker.daysFor(days: _days);
       final theme = Theme.of(context);
       final muted = theme.colorScheme.onSurfaceVariant;
-      final maxDay = days.fold<int>(0, (m, d) => d.total > m ? d.total : m);
       return Scaffold(
         appBar: AppBar(
           title: Text(_fa ? 'مصرف اینترنت' : 'Data Usage'),
