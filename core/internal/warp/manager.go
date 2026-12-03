@@ -122,7 +122,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		"--scan", scan,
 		"--noize", "firewall",
 		"--quick-reconnect",
-		"-4",
+		"--dual",
 	}
 	if upstream != "" {
 		// SOCKS5/HTTP upstreams carry TCP. Use MASQUE over HTTP/2 instead
