@@ -6,7 +6,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"testing"\n\t"time"
+	"testing"
+	"time"
 )
 
 func TestLoadCreatesDefaultConfig(t *testing.T) {
