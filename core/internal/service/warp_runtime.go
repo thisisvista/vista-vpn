@@ -34,18 +34,21 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 	if err != nil {
 		return fmt.Errorf("WARP cannot use the configured upstream proxy: %w", err)
 	}
+	e.warpMu.Lock()
 	if e.warpManager == nil {
 		e.warpManager = warp.New(d.aetherBinaryPath, filepath.Join(d.paths.Dir, "warp"))
 	}
-	if !e.warpManager.Running() {
-		if _, err := e.warpManager.Start(ctx, warp.Options{
+	warpManager := e.warpManager
+	e.warpMu.Unlock()
+	if !warpManager.Running() {
+		if _, err := warpManager.Start(ctx, warp.Options{
 			ScanMode:    "balanced",
 			UpstreamURL: upstreamURL,
 		}); err != nil {
 			return fmt.Errorf("starting WARP engine: %w", err)
 		}
 	}
-	upstream.DialUpstream = e.warpManager.DialContext
+	upstream.DialUpstream = warpManager.DialContext
 	// Aether's local SOCKS5 route is TCP-only; never try QUIC/H3 through it.
 	upstream.UseH3 = false
 	e.transport = "h2"
