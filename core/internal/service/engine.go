@@ -329,6 +329,9 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		}
 	}
 	cfg := e.upstream
+	if err := d.prepareWarp(ctx, e, &cfg); err != nil {
+		return nil, err
+	}
 	cfg.Auth, cfg.Pass = auth, pass
 	controller, err := proxy.NewController(cfg)
 	if err != nil {
