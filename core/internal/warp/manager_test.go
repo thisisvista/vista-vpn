@@ -3,6 +3,9 @@ package warp
 import (
 	"context"
 	"errors"
+	"io"
+	"net"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
@@ -143,5 +146,97 @@ func TestStopHandlesChildExitingDuringKill(t *testing.T) {
 	}
 	if manager.Running() {
 		t.Fatal("manager should not retain an exited child")
+	}
+}
+
+func TestDialContextUsesOnlyRunningLoopbackSOCKS5(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	manager := New("/unused", "/unused")
+	manager.endpoint = listener.Addr().String()
+	serverErr := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		defer conn.Close()
+		greeting := make([]byte, 3)
+		if _, err := io.ReadFull(conn, greeting); err != nil {
+			serverErr <- err
+			return
+		}
+		if string(greeting) != string([]byte{0x05, 0x01, 0x00}) {
+			serverErr <- errors.New("unexpected SOCKS5 greeting")
+			return
+		}
+		if _, err := conn.Write([]byte{0x05, 0x00}); err != nil {
+			serverErr <- err
+			return
+		}
+		header := make([]byte, 4)
+		if _, err := io.ReadFull(conn, header); err != nil {
+			serverErr <- err
+			return
+		}
+		if header[0] != 0x05 || header[1] != 0x01 {
+			serverErr <- errors.New("expected SOCKS5 CONNECT")
+			return
+		}
+		var hostLen int
+		switch header[3] {
+		case 0x01:
+			hostLen = 4
+		case 0x04:
+			hostLen = 16
+		case 0x03:
+			length := []byte{0}
+			if _, err := io.ReadFull(conn, length); err != nil {
+				serverErr <- err
+				return
+			}
+			hostLen = int(length[0])
+		default:
+			serverErr <- errors.New("unknown SOCKS5 address type")
+			return
+		}
+		target := make([]byte, hostLen+2)
+		if _, err := io.ReadFull(conn, target); err != nil {
+			serverErr <- err
+			return
+		}
+		if header[3] == 0x03 && string(target[:hostLen]) != "mozilla.example" {
+			serverErr <- errors.New("SOCKS5 did not receive the remote hostname")
+			return
+		}
+		_, err = conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0})
+		serverErr <- err
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := manager.DialContext(ctx, "tcp", "mozilla.example:443")
+	if err != nil {
+		t.Fatalf("DialContext: %v", err)
+	}
+	_ = conn.Close()
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDialContextFailsClosedWhenStoppedOrUDPRequested(t *testing.T) {
+	manager := New("/unused", "/unused")
+	if _, err := manager.DialContext(context.Background(), "tcp", "mozilla.example:443"); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("stopped manager error = %v, want ErrNotRunning", err)
+	}
+	manager.endpoint = "127.0.0.1:1"
+	if _, err := manager.DialContext(context.Background(), "udp", "mozilla.example:443"); err == nil {
+		t.Fatal("expected UDP to be rejected by the TCP-only WARP dialer")
 	}
 }
