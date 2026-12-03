@@ -44,17 +44,24 @@ void main() {
     loaded.dispose();
   });
 
-  test('restores the counter baseline to include traffic after app restart', () async {
+  test('keeps saved totals and seeds fresh counters after app restart', () async {
     final now = DateTime(2026, 12, 3, 10);
     tracker.record(traffic(100, 200, 30, 40), now: now);
+    tracker.record(traffic(160, 290, 50, 70), now: now.add(const Duration(seconds: 2)));
     await tracker.flush();
 
     final restarted = await DataUsageTracker.load('${dir.path}/usage.json');
     restarted.record(
-      traffic(160, 290, 50, 70),
+      traffic(20, 30, 5, 10),
       now: now.add(const Duration(seconds: 20)),
     );
     expect(restarted.totals(days: 1, now: now).total, 200);
+
+    restarted.record(
+      traffic(50, 80, 15, 20),
+      now: now.add(const Duration(seconds: 22)),
+    );
+    expect(restarted.totals(days: 1, now: now).total, 260);
     await restarted.flush();
     restarted.dispose();
   });
