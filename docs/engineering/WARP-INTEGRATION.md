@@ -37,7 +37,7 @@ The reference build provides Android arm64-v8a, armeabi-v7a and x86_64; Linux ar
 
 1. A Vista-owned Go package resolves the engine path, starts/stops the child process, keeps its identity in a private per-install data directory, captures sanitized status, and verifies that the local SOCKS5 listener is ready.
 2. The daemon owns the engine lifecycle. It must stop/restart it on shutdown and network changes, and must not leave orphan child processes.
-3. The core's existing upstream-proxy abstraction is used to route the Mozilla connection through the local SOCKS5 listener. No app traffic should bypass the configured routing policy.
+3. Vista already has a user-configured SOCKS5 upstream (`Network.UpstreamProxy`) wired through the process-wide resolver. `resolver.SetUpstreamProxy` currently affects both Mozilla and control-plane dials, and `engineTransport` correctly disables H3 when that TCP-only route is active. WARP must not overwrite this user setting or blindly reuse the global resolver: the integration needs a scoped dialer for the Mozilla session, explicit precedence for a user-supplied upstream, and tests proving control-plane/Guardian recovery does not loop through the WARP listener. This scoped dialer is the intended injection point; the WARP child itself remains loopback-only.
 4. The dashboard API exposes availability, mode, readiness, last error, and sanitized diagnostics. Never expose identity files, tokens, proxy credentials, or raw secrets.
 5. The Flutter settings UI is a small mode selector and status view; it must not duplicate engine or routing logic.
 
