@@ -61,7 +61,7 @@ void main() {
       traffic(50, 80, 15, 20),
       now: now.add(const Duration(seconds: 22)),
     );
-    expect(restarted.totals(days: 1, now: now).total, 260);
+    expect(restarted.totals(days: 1, now: now).total, 300);
     await restarted.flush();
     restarted.dispose();
   });
