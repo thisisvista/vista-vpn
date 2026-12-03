@@ -97,6 +97,20 @@ func stepName(step string) string {
 	return "IPv4 and IPv6"
 }
 
+// UpstreamDialer is a per-controller TCP dialer. It is deliberately scoped to
+// Mozilla sessions so WARP never changes the process-wide resolver used by
+// Guardian, account, DNS, or other control-plane connections.
+type UpstreamDialer func(context.Context, string, string) (net.Conn, error)
+
+// dialUpstreamWith uses a controller-scoped route when supplied; otherwise it
+// preserves Vista's existing user-proxy and IP-version behavior.
+func dialUpstreamWith(ctx context.Context, address string, dialer UpstreamDialer) (net.Conn, error) {
+	if dialer != nil {
+		return dialer(ctx, "tcp", address)
+	}
+	return dialUpstream(ctx, address)
+}
+
 // dialUpstream connects to a Mozilla server over TCP in proxy.ip_version.
 // Through the user's own SOCKS5 proxy, which picks the address itself, the
 // version is the proxy's.
