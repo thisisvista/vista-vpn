@@ -7,6 +7,7 @@ import '../app_settings.dart';
 import '../core/android_core.dart';
 import '../core/core_api.dart';
 import '../core/core_controller.dart';
+import 'data_usage_page.dart';
 import '../core/models.dart';
 import '../core/ports.dart';
 import '../core/tun_service.dart';
@@ -518,6 +519,31 @@ class _SettingsPageState extends State<SettingsPage> {
             onChanged: (v) => s.update(showPublicIp: v),
           ),
         ),
+        if (Platform.isAndroid)
+          _Row(
+            icon: Icons.data_usage_rounded,
+            label: l.localeName.startsWith('fa')
+                ? 'نمایش مصرف در صفحه اصلی'
+                : 'Show Data Usage on Home',
+            child: Switch(
+              value: s.showDataUsageOnHome,
+              onChanged: (v) => s.update(showDataUsageOnHome: v),
+            ),
+          ),
+        if (widget.core.dataUsage != null)
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+            leading: const Icon(Icons.query_stats_rounded),
+            title: Text(l.localeName.startsWith('fa')
+                ? 'جزئیات مصرف اینترنت'
+                : 'Data Usage Details'),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => DataUsagePage(tracker: widget.core.dataUsage!),
+              ),
+            ),
+          ),
         if (Platform.isAndroid)
           _Row(
             icon: Icons.apps_rounded,
