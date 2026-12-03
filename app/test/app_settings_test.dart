@@ -59,6 +59,7 @@ void main() {
       firstRun: false,
       autostart: false,
       autoConnect: true,
+      showDataUsageOnHome: true,
     );
     // update saves in the background.
     await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -70,6 +71,7 @@ void main() {
     expect(again.firstRun, isFalse);
     expect(again.autostart, isFalse);
     expect(again.autoConnect, isTrue);
+    expect(again.showDataUsageOnHome, isTrue);
   });
 
   test('maps languages to routing regions', () {
