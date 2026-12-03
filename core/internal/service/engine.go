@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -33,6 +34,7 @@ type proxyEngine struct {
 	// Use currentController or reserve, not the field.
 	controller *proxy.Controller
 	// warpManager owns the optional Aether process for this engine lifetime.
+	warpMu      sync.Mutex
 	warpManager *warp.Manager
 	// cfg is the configuration the engine was started with.
 	cfg config.Config
@@ -457,8 +459,11 @@ func (e *proxyEngine) stop() {
 		logx.Warn("writing status file failed path=%s err=%s", e.statusFile, logx.Err(err))
 	}
 	e.routed.Close()
-	if e.warpManager != nil {
-		if err := e.warpManager.Stop(); err != nil {
+	e.warpMu.Lock()
+	warpManager := e.warpManager
+	e.warpMu.Unlock()
+	if warpManager != nil {
+		if err := warpManager.Stop(); err != nil && !errors.Is(err, warp.ErrNotRunning) {
 			logx.Warn("stopping WARP engine failed: %s", logx.Err(err))
 		}
 	}
