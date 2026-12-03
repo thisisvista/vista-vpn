@@ -60,6 +60,7 @@ type h2ProxySession struct {
 	proxyHost string
 	token     string
 	timeout   time.Duration
+	dialer    UpstreamDialer
 	tokenMu   sync.RWMutex
 	health    sessionFailureTracker
 	closeOnce sync.Once
@@ -73,7 +74,11 @@ type h2ProxySession struct {
 }
 
 func newH2ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (*h2ProxySession, error) {
-	session, err := dialH2ProxySession(proxyURL, token, timeout)
+	return newH2ProxySessionWithDialer(proxyURL, token, timeout, nil)
+}
+
+func newH2ProxySessionWithDialer(proxyURL *url.URL, token string, timeout time.Duration, dialer UpstreamDialer) (*h2ProxySession, error) {
+	session, err := dialH2ProxySessionWithDialer(proxyURL, token, timeout, dialer)
 	if err != nil {
 		return nil, err
 	}
@@ -84,6 +89,10 @@ func newH2ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (
 // dialH2ProxySession establishes an HTTP/2 session without logging it; the
 // latency measurement opens one per location.
 func dialH2ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (*h2ProxySession, error) {
+	return dialH2ProxySessionWithDialer(proxyURL, token, timeout, nil)
+}
+
+func dialH2ProxySessionWithDialer(proxyURL *url.URL, token string, timeout time.Duration, dialer UpstreamDialer) (*h2ProxySession, error) {
 	proxyHost := proxyURL.Host
 	if proxyURL.Port() == "" {
 		proxyHost = proxyURL.Hostname() + ":443"
@@ -96,7 +105,7 @@ func dialH2ProxySession(proxyURL *url.URL, token string, timeout time.Duration) 
 		dialCtx, cancelDial = context.WithTimeout(context.Background(), timeout)
 	}
 	defer cancelDial()
-	proxyTLS, raw, err := dialUpstreamTLS(dialCtx, proxyURL, proxyHost)
+	proxyTLS, raw, err := dialUpstreamTLSWithDialer(dialCtx, proxyURL, proxyHost, dialer)
 	if err != nil {
 		return nil, err
 	}
@@ -121,6 +130,7 @@ func dialH2ProxySession(proxyURL *url.URL, token string, timeout time.Duration) 
 		proxyHost:     proxyHost,
 		token:         token,
 		timeout:       timeout,
+		dialer:        dialer,
 		stopKeepAlive: cancel,
 	}
 	session.alive.Store(true)
