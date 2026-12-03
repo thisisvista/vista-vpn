@@ -58,6 +58,9 @@ type ControllerConfig struct {
 	// server to fail over to (the recommended location), asked when the
 	// failover needs them.
 	Fallback func() []Candidate
+	// DialUpstream routes only Mozilla TCP sessions through a scoped upstream.
+	// Nil preserves the existing process-wide resolver behavior.
+	DialUpstream UpstreamDialer
 }
 
 type Controller struct {
@@ -80,6 +83,7 @@ type Controller struct {
 	sessionFactory func(token string) (proxySession, error)
 	refreshSession func() error
 	accounts       *AccountPool
+	dialUpstream   UpstreamDialer
 	// udp holds the connections that carry UDP (udp.go), opened when a client
 	// first sends some.
 	udp udpUpstream
@@ -124,17 +128,17 @@ type Controller struct {
 
 func NewController(cfg ControllerConfig) (*Controller, error) {
 	var baseFactory func(target *url.URL, token string) (proxySession, error)
-	if cfg.UseH3 {
+	if cfg.UseH3 && cfg.DialUpstream != nil {\n\t\treturn nil, errors.New("HTTP/3 cannot use a TCP-only scoped upstream dialer")\n\t}\n\tif cfg.UseH3 {
 		baseFactory = func(target *url.URL, token string) (proxySession, error) {
 			return newH3ProxySession(target, token, cfg.Timeout)
 		}
 	} else if cfg.UseH1 {
 		baseFactory = func(target *url.URL, token string) (proxySession, error) {
-			return newH1ProxySession(target, token, cfg.Timeout)
+			return newH1ProxySessionWithDialer(target, token, cfg.Timeout, cfg.DialUpstream)
 		}
 	} else {
 		baseFactory = func(target *url.URL, token string) (proxySession, error) {
-			return newH2ProxySession(target, token, cfg.Timeout)
+			return newH2ProxySessionWithDialer(target, token, cfg.Timeout, cfg.DialUpstream)
 		}
 	}
 	sessions := cfg.Sessions
@@ -178,6 +182,10 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 		auth:           cfg.Auth,
 		statusFile:     cfg.StatusFile,
 		accounts:       cfg.Accounts,
+		dialUpstream:   cfg.DialUpstream,
+		udp: udpUpstream{dial: func(target *url.URL, timeout time.Duration) (*udpH2Conn, error) {
+			return dialUDPH2WithDialer(target, timeout, cfg.DialUpstream)
+		}},
 		chosenLocation: cfg.ChosenLocation,
 		location:       cfg.Location,
 		failover:       cfg.Failover,
