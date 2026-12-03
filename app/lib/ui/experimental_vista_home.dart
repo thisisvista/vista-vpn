@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../app_settings.dart';
 import '../core/android_core.dart';
 import '../core/core_controller.dart';
+import 'data_usage_page.dart';
 import '../core/models.dart';
 import '../core/ports.dart';
 import '../core/updates.dart';
@@ -434,7 +435,13 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
                         letterSpacing: -0.4,
                       ),
                     ),
-                    const Spacer(),
+                    if (Platform.isAndroid &&
+                    widget.settings.showDataUsageOnHome &&
+                    widget.core.dataUsage != null) ...[
+                  const SizedBox(height: 10),
+                  DataUsageHomeStrip(tracker: widget.core.dataUsage!),
+                ],
+                const Spacer(),
                     _HeaderButton(
                       icon: Icons.settings_rounded,
                       onTap: widget.onOpenSettings,
