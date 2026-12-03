@@ -14,7 +14,20 @@ Status: design and compatibility review; no WARP runtime code is enabled yet.
 
 Use the separately executed Aether engine as a loopback-only SOCKS5 upstream. Do not expose its unauthenticated SOCKS5 listener beyond 127.0.0.1.
 
-The reference engine release used by Arman's build is `arman-org/Aether`, tag `arman-v2.4.0-1`. Its release archives are checksum-pinned in the reference workflow. Vista must independently pin every adopted archive by SHA-256 and fail closed on a mismatch. Do not download a floating `latest` binary in release builds.
+The reference engine release used by Arman's build is `arman-org/Aether`, tag `arman-v2.4.0-1` (source commit `f129cc45ae1a190ea3546d4a571a3db4a52babfe`). GitHub's release API publishes SHA-256 digests for the assets. The values below are recorded from that immutable release and must be checked again against the downloaded archive before packaging; a mismatch must fail the build.
+
+| Target | Archive | SHA-256 |
+| --- | --- | --- |
+| Android arm64-v8a | `aether-android-arm64-v8a.tar.gz` | `abf96a03b09835538d934de05ce3eda42535f2b0a7441b8f99bc0ad7c854d934` |
+| Android armeabi-v7a | `aether-android-armeabi-v7a.tar.gz` | `6c74401549f53b0772833d55dfd05f8a079ceb72ccf5c951aede10d9ae6bcddc` |
+| Android x86_64 | `aether-android-x86_64.tar.gz` | `b8aa6a0ab206b9f3d6c06a37cd1b7bdf2c1e597e7c30305ec5dcf11dc52fd6b0` |
+| Linux arm64 | `aether-linux-arm64.tar.gz` | `c1694ebb41d4aca473a3a3679ca8706447372f198cec3604c0aaf620954d7de8` |
+| Linux x86_64 | `aether-linux-x86_64.tar.gz` | `51df66f794f33f46b5e48b4938957e5cafd2b773f1c446c7147f2d0a7dcfa12b` |
+| macOS arm64 | `aether-macos-arm64.tar.gz` | `8a0468cc52abd15d39a5b5b2b23e813e9b751eeba61874412f74860ce1807740` |
+| macOS x86_64 | `aether-macos-x86_64.tar.gz` | `959e471960416628d1502446cb728aa00b471b933d924d41bcd6624ce4a6d54d` |
+| Windows x86_64 | `aether-windows-x86_64.zip` | `d42beba0c14684b469ddb55dd7d79ec4b4dd93de6ad07f812b0fc2565c881db` |
+
+These are upstream release digests, not yet a Vista packaging approval. Vista must still verify the bytes independently, retain the exact source revision and notices, and must not download a floating `latest` binary in release builds.
 
 Aether is licensed AGPL-3.0; Vista is GPL-3.0. Before redistributing the engine, retain its license and notices, provide the corresponding source and build instructions required by its license, and keep the exact source revision associated with every shipped binary. Do not copy Arman's wrapper code wholesale; implement and test a Vista-native adapter.
 
