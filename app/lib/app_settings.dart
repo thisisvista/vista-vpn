@@ -36,6 +36,9 @@ class AppSettings extends ChangeNotifier {
   /// location is shown by its country either way.
   bool showPublicIp = false;
 
+  /// Shows the compact daily usage strip on Android's home page; off by default.
+  bool showDataUsageOnHome = false;
+
   /// Shows the Android app-routing shortcut on the home screen; off by default.
   bool showAppRouting = false;
 
@@ -192,6 +195,7 @@ class AppSettings extends ChangeNotifier {
             CloseAction.values.asNameMap()[j['close']] ?? CloseAction.ask;
         s.firstRun = j['welcome_done'] != true;
         s.showPublicIp = j['show_public_ip'] == true;
+        s.showDataUsageOnHome = j['show_data_usage_on_home'] == true;
         s.showAppRouting = j['show_app_routing'] == true;
         s.signInMethod =
             SignInMethod.values.asNameMap()[j['signin_method']] ??
@@ -244,6 +248,7 @@ class AppSettings extends ChangeNotifier {
     SignInMethod? signInMethod,
     bool? firstRun,
     bool? showPublicIp,
+    bool? showDataUsageOnHome,
     bool? showAppRouting,
     DateTime? lowQuotaDismissedAt,
     String? dismissedUpdate,
@@ -265,6 +270,7 @@ class AppSettings extends ChangeNotifier {
     this.autostart = autostart ?? this.autostart;
     this.autoConnect = autoConnect ?? this.autoConnect;
     this.showPublicIp = showPublicIp ?? this.showPublicIp;
+    this.showDataUsageOnHome = showDataUsageOnHome ?? this.showDataUsageOnHome;
     this.showAppRouting = showAppRouting ?? this.showAppRouting;
     this.lowQuotaDismissedAt = lowQuotaDismissedAt ?? this.lowQuotaDismissedAt;
     this.dismissedUpdate = dismissedUpdate ?? this.dismissedUpdate;
@@ -298,6 +304,7 @@ class AppSettings extends ChangeNotifier {
           'signin_method': signInMethod.name,
           'welcome_done': !firstRun,
           'show_public_ip': showPublicIp,
+          'show_data_usage_on_home': showDataUsageOnHome,
           'show_app_routing': showAppRouting,
           'low_quota_dismissed_at': lowQuotaDismissedAt?.toIso8601String(),
           'dismissed_update': dismissedUpdate,
