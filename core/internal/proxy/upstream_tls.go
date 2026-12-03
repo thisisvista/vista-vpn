@@ -118,7 +118,11 @@ func (e *upstreamHandshakeError) Unwrap() error { return e.err }
 
 // upstreamHandshake connects to proxyHost and completes TLS with shake.
 func upstreamHandshake(ctx context.Context, proxyHost, name string, shake func(context.Context, net.Conn, string) (net.Conn, error)) (net.Conn, *watchedConn, error) {
-	dialed, err := dialUpstream(ctx, proxyHost)
+	return upstreamHandshakeWithDialer(ctx, proxyHost, name, shake, nil)
+}
+
+func upstreamHandshakeWithDialer(ctx context.Context, proxyHost, name string, shake func(context.Context, net.Conn, string) (net.Conn, error), dialer UpstreamDialer) (net.Conn, *watchedConn, error) {
+	dialed, err := dialUpstreamWith(ctx, proxyHost, dialer)
 	if err != nil {
 		return nil, nil, err
 	}
