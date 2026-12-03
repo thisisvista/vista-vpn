@@ -65,3 +65,15 @@ The reference build provides Android arm64-v8a, armeabi-v7a and x86_64; Linux ar
 - Do not remove H1/H2/H3, Guardian, account handling, routing, kill switch, or existing settings.
 - Do not promise that WARP always improves speed or works on every operator.
 - Do not ship an ABI/platform merely because an upstream archive exists.
+
+
+## Routing audit: TCP, UDP, and fail-closed requirements (2026-12-03)
+
+The current proxy code has three materially different egress paths; WARP integration must account for all of them rather than only changing the TCP dialer:
+
+- **Mozilla TCP sessions (H1/H2):** H1 and H2 establish TLS to the Mozilla proxy through `dialUpstreamTLSFor` / `dialUpstreamTLS`, which currently call the process-wide `dialUpstream` resolver path. A per-controller scoped TCP dialer can be injected through the TLS handshake path without changing the global resolver. It must also be used for session rebuilds and server failover, not just the first connection.
+- **Mozilla UDP tunnels:** `Controller.OpenUDP` opens CONNECT-UDP streams over a separate HTTP/2 TCP connection (`dialUDPH2` → `dialUpstreamTLS`). This means the UDP payload can travel inside the WARP SOCKS5 TCP upstream when that scoped dialer is used; it is not raw UDP from the device to Mozilla. The UDP connection cache/reset lifecycle must use the same scoped dialer as the TCP sessions.
+- **Direct UDP and DNS:** `RoutedOpener.OpenUDP` sends destinations classified as `routing.Direct` through a raw UDP dial. DNS port 53 is answered via the existing DNS exchange path (DoH through the proxy) when configured. Other proxied UDP ports use the CONNECT-UDP mechanism above. WARP Only must not leave the `routing.Direct` branch available for ordinary traffic: force those destinations through WARP or block them, and ensure the fallback path cannot silently choose the raw UDP dialer.
+- **HTTP/3:** `newH3ProxySession` resolves the Mozilla host and calls `egress.ListenUDP` followed by QUIC directly. It bypasses the TCP dialer entirely. Any WARP mode that relies on Aether's TCP SOCKS5 listener must disable H3 at configuration validation time, including reconnect/fallback paths; it must not report H3 as protected by WARP.
+
+Required tests before enabling a mode: (1) a fake scoped SOCKS5 dialer observes all Mozilla H1/H2 and CONNECT-UDP TCP connections; (2) Guardian/control-plane and the process-wide user upstream remain unchanged; (3) WARP Only never invokes raw direct TCP or UDP egress for app traffic; (4) unsupported UDP is blocked rather than leaked; (5) H3 is rejected/disabled whenever the WARP TCP route is active; and (6) network-change, session rebuild, and server-failover paths retain the scoped dialer.
