@@ -77,3 +77,8 @@ The current proxy code has three materially different egress paths; WARP integra
 - **HTTP/3:** `newH3ProxySession` resolves the Mozilla host and calls `egress.ListenUDP` followed by QUIC directly. It bypasses the TCP dialer entirely. Any WARP mode that relies on Aether's TCP SOCKS5 listener must disable H3 at configuration validation time, including reconnect/fallback paths; it must not report H3 as protected by WARP.
 
 Required tests before enabling a mode: (1) a fake scoped SOCKS5 dialer observes all Mozilla H1/H2 and CONNECT-UDP TCP connections; (2) Guardian/control-plane and the process-wide user upstream remain unchanged; (3) WARP Only never invokes raw direct TCP or UDP egress for app traffic; (4) unsupported UDP is blocked rather than leaked; (5) H3 is rejected/disabled whenever the WARP TCP route is active; and (6) network-change, session rebuild, and server-failover paths retain the scoped dialer.
+
+
+### Android sidecar path handoff (implemented)
+
+The Android host now resolves `libaether.so` only from `ApplicationInfo.nativeLibraryDir` and passes its absolute path to the gomobile core through `mobile.Mobile.setAetherBinaryPath` before starting the daemon. The mobile entry point forwards this optional runtime-only value to `service.NewDaemonWithAetherBinaryPath`; desktop callers continue using `NewDaemon` unchanged. The path is not written to `config.json` or shared storage. This establishes packaging-to-core path discovery only: it does not start Aether, select a WARP mode, or route traffic yet.
