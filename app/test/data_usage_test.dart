@@ -30,7 +30,7 @@ void main() {
     final now = DateTime(2026, 12, 3, 10);
     tracker.record(traffic(100, 200, 30, 40), now: now);
     tracker.record(traffic(160, 290, 50, 70), now: now.add(const Duration(seconds: 2)));
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await tracker.flush();
 
     final today = tracker.totals(days: 1, now: now);
     expect(today.vpnUp, 60);
