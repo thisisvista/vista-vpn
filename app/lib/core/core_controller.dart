@@ -503,9 +503,10 @@ class CoreController extends ChangeNotifier {
     _timer?.cancel();
     _quick?.cancel();
     _api?.close();
-    if (dataUsage != null) {
-      unawaited(dataUsage.flush());
-      dataUsage.dispose();
+    final usageTracker = dataUsage;
+    if (usageTracker != null) {
+      unawaited(usageTracker.flush());
+      usageTracker.dispose();
     }
     super.dispose();
   }
