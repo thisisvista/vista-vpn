@@ -107,6 +107,9 @@ func Start(dataDir string, on bool) error {
 	if err := neverSleep(paths.Config); err != nil {
 		return err
 	}
+	// Probe pidfd support before WARP/Aether can start a child process.
+	// Older Android releases may reject pidfd_open via seccomp (SIGSYS).
+	checkPidfd()
 	if err := useAndroidDashboardPort(paths.Config); err != nil {
 		return err
 	}
