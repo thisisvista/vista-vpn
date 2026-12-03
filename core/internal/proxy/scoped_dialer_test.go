@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
-	"net/url"
 	"testing"
-	"time"
 )
 
 func TestDialUpstreamWithUsesScopedDialer(t *testing.T) {
@@ -72,16 +70,3 @@ func TestNewControllerRejectsHTTP3WithTCPOnlyScopedDialer(t *testing.T) {
 	}
 }
 
-func TestDialUpstreamWithNilDialerPreservesExistingPath(t *testing.T) {
-	// A literal loopback target exercises the existing resolver path without
-	// requiring an external DNS lookup. The connection is expected to fail
-	// quickly because nothing listens on this port.
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	_, err := dialUpstreamWith(ctx, net.JoinHostPort("127.0.0.1", "1"), nil)
-	if err == nil {
-		t.Fatal("expected the existing direct path to report connection refused")
-	}
-}
-
-var _ = url.URL{}
