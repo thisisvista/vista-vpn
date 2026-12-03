@@ -23,6 +23,7 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 	case config.WarpModeFallback:
 		// Direct First starts WARP separately, in parallel with the direct
 		// upstream attempt. This function must not route traffic through it.
+		return nil
 	case config.WarpModeAlways:
 	default:
 		return fmt.Errorf("unsupported WARP mode %q", e.cfg.Warp.Mode)
@@ -69,12 +70,6 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 // gateway and brings up its local SOCKS5 endpoint.
 func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 	e.warpMu.Lock()
-	if e.warpManager != nil && e.warpManager.Running() {
-		done := make(chan struct{})
-		close(done)
-		e.warpMu.Unlock()
-		return done
-	}
 	if e.warpStartDone != nil {
 		select {
 		case <-e.warpStartDone:
@@ -85,6 +80,12 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 			e.warpMu.Unlock()
 			return done
 		}
+	}
+	if e.warpManager != nil && e.warpManager.Running() {
+		done := make(chan struct{})
+		close(done)
+		e.warpMu.Unlock()
+		return done
 	}
 	if d.aetherBinaryPath == "" {
 		e.warpStartErr = errors.New("WARP engine binary is unavailable on this platform")
