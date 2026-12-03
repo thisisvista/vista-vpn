@@ -128,6 +128,25 @@ func TestPersonalAndSharedRelayCanFormFallbackChain(t *testing.T) {
 	}
 }
 
+func TestWarpModes(t *testing.T) {
+	cfg := Default()
+	if cfg.Warp.Mode != WarpModeOff {
+		t.Fatalf("WARP must be disabled by default, got %q", cfg.Warp.Mode)
+	}
+	for _, mode := range []string{WarpModeOff, WarpModeFallback, WarpModeAlways} {
+		cfg.Warp.Mode = mode
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("mode %q: %v", mode, err)
+		}
+	}
+	for _, mode := range []string{"only", "automatic", "Always"} {
+		cfg.Warp.Mode = mode
+		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "warp.mode") {
+			t.Errorf("unsupported mode %q was accepted: %v", mode, err)
+		}
+	}
+}
+
 func TestLoadRejectsInvalidConfig(t *testing.T) {
 	for name, body := range map[string]string{
 		"country and server":     `{"proxy":{"country":"US","server":"us.example:443"}}`,
