@@ -25,7 +25,7 @@ The reference engine release used by Arman's build is `arman-org/Aether`, tag `a
 | Linux x86_64 | `aether-linux-x86_64.tar.gz` | `51df66f794f33f46b5e48b4938957e5cafd2b773f1c446c7147f2d0a7dcfa12b` |
 | macOS arm64 | `aether-macos-arm64.tar.gz` | `8a0468cc52abd15d39a5b5b2b23e813e9b751eeba61874412f74860ce1807740` |
 | macOS x86_64 | `aether-macos-x86_64.tar.gz` | `959e471960416628d1502446cb728aa00b471b933d924d41bcd6624ce4a6d54d` |
-| Windows x86_64 | `aether-windows-x86_64.zip` | `d42beba0c14684b469ddb55dd7d79ec4b4dd93de6ad07f812b5fc2565c881db` |
+| Windows x86_64 | `aether-windows-x86_64.zip` | `d42beba0c14684b469ddb55dd7d79ec4b4dd93de6ad07f8120b5fc2565c881db` |
 
 These are upstream release digests, not yet a Vista packaging approval. Vista must still verify the bytes independently, retain the exact source revision and notices, and must not download a floating `latest` binary in release builds.
 
