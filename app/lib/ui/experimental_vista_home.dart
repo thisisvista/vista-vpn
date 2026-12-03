@@ -98,10 +98,10 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
       if (exit?.ipv4.isNotEmpty == true || exit?.ipv6.isNotEmpty == true) {
         return;
       }
+      // Keep this as a single automatic attempt per enable action; a
+      // failing network must not trigger a connection test on every rebuild.
       _publicIpTestRequested = true;
-      unawaited(widget.core.runTest().catchError((_) {
-        _publicIpTestRequested = false;
-      }));
+      unawaited(widget.core.runTest().catchError((_) {}));
     });
   }
 
