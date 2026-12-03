@@ -114,10 +114,13 @@ class DataUsageTracker extends ChangeNotifier {
   static int _delta(int current, int previous) =>
       current >= previous ? current - previous : current;
 
+  /// Writes the latest totals immediately, for orderly app shutdown and tests.
+  Future<void> flush() => _save();
+
   Future<void> clear() async {
     _days.clear();
     notifyListeners();
-    await _save();
+    await flush();
   }
 
   Future<void> _save() {
