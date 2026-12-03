@@ -383,6 +383,40 @@ func Default() Config {
 	}
 }
 
+// ResetConnection restores connection-related settings to their defaults.
+// It deliberately preserves the user's location, routing region and rules,
+// local proxy address and login, idle sleep, accounts, dashboard, system
+// proxy mode, TUN program exclusions, and log detail. Personal relay and
+// upstream proxy addresses and credentials remain saved but are disabled.
+func ResetConnection(cfg Config) Config {
+	def := Default()
+	cfg.Proxy.Transport = def.Proxy.Transport
+	cfg.Proxy.IPVersion = def.Proxy.IPVersion
+	cfg.Proxy.UpstreamConnections = def.Proxy.UpstreamConnections
+	cfg.Proxy.MaxConnections = def.Proxy.MaxConnections
+
+	n := def.Network
+	n.APIRelay = cfg.Network.APIRelay
+	n.UpstreamProxy = cfg.Network.UpstreamProxy
+	n.UpstreamProxyUsername = cfg.Network.UpstreamProxyUsername
+	n.UpstreamProxyPassword = cfg.Network.UpstreamProxyPassword
+	n.APIRelayEnabled = false
+	n.UpstreamProxyEnabled = false
+	cfg.Network = n
+	cfg.Warp = def.Warp
+	cfg.DNS = def.DNS
+	cfg.Tun.MTU = def.Tun.MTU
+	cfg.Tun.QUIC = def.Tun.QUIC
+
+	// Keep the chosen region and custom routing rules, but restore the
+	// region's standard list sources and refresh interval.
+	src := routing.RegionSource(cfg.Routing.Region)
+	cfg.Routing.GeoSiteURL = src.GeoSiteURL
+	cfg.Routing.GeoIPURL = src.GeoIPURL
+	cfg.Routing.UpdateInterval = def.Routing.UpdateInterval
+	return cfg
+}
+
 // DefaultIdleSleep is how long the proxy waits without a connection
 // through Mozilla before it sleeps (proxy.idle_sleep).
 const DefaultIdleSleep = 15 * time.Minute
