@@ -1021,7 +1021,7 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 	logx.Verbose.Store(next.Logging.Verbose || d.forceVerbose)
 	d.mgr.SetPolicy(accounts.Policy{ThresholdPercent: next.Accounts.SwitchThresholdPercent})
 	change := settingsChange{
-		restartEngine:    next.Proxy != prev.Proxy || next.Network != prev.Network,
+		restartEngine:    next.Proxy != prev.Proxy || next.Network != prev.Network || next.Warp != prev.Warp,
 		restartDashboard: next.Dashboard.Listen != prev.Dashboard.Listen,
 	}
 	logx.Info("settings saved restart_proxy=%v restart_dashboard=%v", change.restartEngine, change.restartDashboard)
