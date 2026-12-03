@@ -632,6 +632,10 @@ class CoreService : VpnService() {
                 File(context.getExternalFilesDir(null), "import").takeIf { it.exists() }?.deleteRecursively()
             }
             try {
+                // Android extracts libaether.so into this app-private native library directory.
+                // The Go core receives the exact path; it does not search shared storage.
+                val aetherBinary = File(context.applicationInfo.nativeLibraryDir, "libaether.so")
+                mobile.Mobile.setAetherBinaryPath(if (aetherBinary.isFile) aetherBinary.absolutePath else "")
                 mobile.Mobile.start(dataDir(context).absolutePath, on)
             } catch (e: Exception) {
                 Log.e(TAG, "the core did not start", e)
