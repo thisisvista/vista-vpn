@@ -21,7 +21,8 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 	case "", config.WarpModeOff:
 		return nil
 	case config.WarpModeFallback:
-		return errors.New("WARP Fallback is not available in this build yet")
+		// Direct First starts WARP separately, in parallel with the direct
+		// upstream attempt. This function must not route traffic through it.
 	case config.WarpModeAlways:
 	default:
 		return fmt.Errorf("unsupported WARP mode %q", e.cfg.Warp.Mode)
@@ -59,5 +60,89 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 	upstream.UseH3 = false
 	e.transport = "h2"
 	logx.Info("WARP Always is ready; Mozilla upstream uses the loopback Aether route")
+	return nil
+}
+
+
+// prewarmWarp starts Aether without making it the active route. The caller
+// can continue its direct connection attempt while Aether discovers a
+// gateway and brings up its local SOCKS5 endpoint.
+func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
+	e.warpMu.Lock()
+	if e.warpManager != nil && e.warpManager.Running() {
+		done := make(chan struct{})
+		close(done)
+		e.warpMu.Unlock()
+		return done
+	}
+	if e.warpStartDone != nil {
+		select {
+		case <-e.warpStartDone:
+			// A completed failed start may be retried on the next wake.
+			e.warpStartDone = nil
+		default:
+			done := e.warpStartDone
+			e.warpMu.Unlock()
+			return done
+		}
+	}
+	if d.aetherBinaryPath == "" {
+		e.warpStartErr = errors.New("WARP engine binary is unavailable on this platform")
+		done := make(chan struct{})
+		close(done)
+		e.warpStartDone = done
+		e.warpMu.Unlock()
+		return done
+	}
+	if e.warpManager == nil {
+		e.warpManager = warp.New(d.aetherBinaryPath, filepath.Join(d.paths.Dir, "warp"))
+	}
+	manager := e.warpManager
+	startCtx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	e.warpStartCancel, e.warpStartDone, e.warpStartErr = cancel, done, nil
+	e.warpMu.Unlock()
+
+	go func() {
+		upstreamURL, err := aetherUpstreamURL(e.cfg.Network)
+		if err == nil {
+			_, err = manager.Start(startCtx, warp.Options{
+				ScanMode:    "balanced",
+				UpstreamURL: upstreamURL,
+			})
+		}
+		e.warpMu.Lock()
+		e.warpStartErr = err
+		e.warpStartCancel = nil
+		e.warpMu.Unlock()
+		if err != nil {
+			logx.Warn("WARP prewarm failed; direct connection remains available: %s", logx.Err(err))
+		} else {
+			logx.Info("WARP prewarm ready; direct connection remains the active route")
+		}
+		close(done)
+	}()
+	return done
+}
+
+// waitWarpPrewarm waits only after the direct route has failed. A failed
+// prewarm never affects the direct connection or causes a direct fallback.
+func (d *Daemon) waitWarpPrewarm(ctx context.Context, e *proxyEngine, done <-chan struct{}) error {
+	if done == nil {
+		return errors.New("WARP prewarm was not started")
+	}
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-done:
+	}
+	e.warpMu.Lock()
+	defer e.warpMu.Unlock()
+	if e.warpStartErr != nil {
+		return e.warpStartErr
+	}
+	if e.warpManager == nil || !e.warpManager.Running() {
+		return errors.New("WARP engine is not running after prewarm")
+	}
 	return nil
 }
