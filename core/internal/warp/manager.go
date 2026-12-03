@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	xproxy "golang.org/x/net/proxy"
+
 	"github.com/thisisvista/vista-vpn/core/internal/securefile"
 )
 
@@ -206,6 +208,30 @@ func (m *Manager) Running() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.child != nil
+}
+
+// DialContext opens a TCP connection through the running Aether SOCKS5
+// endpoint. It never falls back to a direct connection: a stopped engine or
+// unsupported network returns an error so callers can fail closed.
+func (m *Manager) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if network != "tcp" && network != "tcp4" && network != "tcp6" {
+		return nil, fmt.Errorf("WARP SOCKS5 route supports TCP only, not %s", network)
+	}
+	m.mu.Lock()
+	endpoint := m.endpoint
+	m.mu.Unlock()
+	if endpoint == "" {
+		return nil, ErrNotRunning
+	}
+	dialer, err := xproxy.SOCKS5("tcp", endpoint, nil, xproxy.Direct)
+	if err != nil {
+		return nil, fmt.Errorf("create WARP SOCKS5 dialer: %w", err)
+	}
+	contextDialer, ok := dialer.(xproxy.ContextDialer)
+	if !ok {
+		return nil, errors.New("WARP SOCKS5 dialer does not support context cancellation")
+	}
+	return contextDialer.DialContext(ctx, "tcp", address)
 }
 
 func (m *Manager) validate() error {
