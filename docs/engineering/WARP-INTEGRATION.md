@@ -82,3 +82,6 @@ Required tests before enabling a mode: (1) a fake scoped SOCKS5 dialer observes 
 ### Android sidecar path handoff (implemented)
 
 The Android host now resolves `libaether.so` only from `ApplicationInfo.nativeLibraryDir` and passes its absolute path to the gomobile core through `mobile.Mobile.setAetherBinaryPath` before starting the daemon. The mobile entry point forwards this optional runtime-only value to `service.NewDaemonWithAetherBinaryPath`; desktop callers continue using `NewDaemon` unchanged. The path is not written to `config.json` or shared storage. This establishes packaging-to-core path discovery only: it does not start Aether, select a WARP mode, or route traffic yet.
+
+
+Android packaging detail: the manifest explicitly enables `android:extractNativeLibs="true"`. Aether is an executable sidecar, so it must exist as a real app-private filesystem file; loading it from an unextracted APK entry is not sufficient. The Android host resolves it from `nativeLibraryDir` and passes the path to the core.
