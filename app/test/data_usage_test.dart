@@ -44,6 +44,21 @@ void main() {
     loaded.dispose();
   });
 
+  test('restores the counter baseline to include traffic after app restart', () async {
+    final now = DateTime(2026, 12, 3, 10);
+    tracker.record(traffic(100, 200, 30, 40), now: now);
+    await tracker.flush();
+
+    final restarted = await DataUsageTracker.load('${dir.path}/usage.json');
+    restarted.record(
+      traffic(160, 290, 50, 70),
+      now: now.add(const Duration(seconds: 20)),
+    );
+    expect(restarted.totals(days: 1, now: now).total, 200);
+    await restarted.flush();
+    restarted.dispose();
+  });
+
   test('counter reset starts a new core session without negative usage', () {
     final now = DateTime(2026, 12, 3, 10);
     tracker.record(traffic(500, 600, 0, 0), now: now);
