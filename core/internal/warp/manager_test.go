@@ -13,6 +13,7 @@ import (
 
 type fakeProcess struct {
 	startErr error
+	killErr  error
 	waiting  chan struct{}
 	exited   chan struct{}
 	once     sync.Once
@@ -31,7 +32,7 @@ func (p *fakeProcess) Wait() error {
 }
 func (p *fakeProcess) Kill() error {
 	p.once.Do(func() { close(p.exited) })
-	return nil
+	return p.killErr
 }
 
 func testManager(t *testing.T, probe func(context.Context, string) error) (*Manager, *fakeProcess, func() []string, func() []string) {
@@ -126,5 +127,21 @@ func TestStartStopsChildWhenReadinessTimesOut(t *testing.T) {
 	case <-child.exited:
 	default:
 		t.Fatal("child process should be killed after startup timeout")
+	}
+}
+
+func TestStopHandlesChildExitingDuringKill(t *testing.T) {
+	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
+	if _, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	// Model the OS reporting that the process has already exited while
+	// Wait completes concurrently with Stop.
+	child.killErr = errors.New("process already exited")
+	if err := manager.Stop(); err != nil {
+		t.Fatalf("Stop should accept an already-exited child: %v", err)
+	}
+	if manager.Running() {
+		t.Fatal("manager should not retain an exited child")
 	}
 }
