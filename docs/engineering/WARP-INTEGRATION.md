@@ -1,6 +1,6 @@
 # WARP / Aether integration plan
 
-Status: initial Vista-native Aether process manager added; not yet connected to the daemon, traffic routing, app settings, or release packaging. WARP is not enabled in installable builds.
+Status: Aether process manager, Android sidecar packaging, and WARP Always daemon routing are implemented on the draft PR #35 branch. Core/Flutter CI and Android packaging/signature checks passed through run #506. Physical-device and desktop runtime validation, WARP status/settings UI, Fallback, and WARP Only are still incomplete. Do not treat this branch as release-ready.
 
 ## Existing Vista behavior to preserve
 
@@ -37,9 +37,8 @@ The reference build provides Android arm64-v8a, armeabi-v7a and x86_64; Linux ar
 
 1. `core/internal/warp` now contains an initial process manager: it starts/stops one Aether child, stores identity/config under a private per-install directory, binds SOCKS5 to loopback, and checks the SOCKS5 no-auth greeting before reporting ready. It passes upstream credentials via `AETHER_UPSTREAM` rather than argv and selects H2 when a TCP upstream is configured. This package is not yet called by the daemon.
 2. The daemon owns the engine lifecycle. It must stop/restart it on shutdown and network changes, and must not leave orphan child processes.
-3. Vista already has a user-configured SOCKS5 upstream (`Network.UpstreamProxy`) wired through the process-wide resolver. `resolver.SetUpstreamProxy` currently affects both Mozilla and control-plane dials, and `engineTransport` correctly disables H3 when that TCP-only route is active. A controller-scoped `UpstreamDialer` injection now exists for Mozilla H1/H2 sessions and their CONNECT-UDP-over-H2 connections; H3 is rejected when this TCP-only dialer is supplied. `warp.Manager.DialContext` now opens TCP only through its active loopback SOCKS5 endpoint and returns an error when stopped or asked for UDP. This is routing plumbing only: the daemon does not yet create/start the manager or supply the dialer, and explicit precedence for a user-configured upstream plus control-plane/Guardian isolation still need daemon-level wiring and tests. The WARP child remains loopback-only.
-4. The dashboard API exposes availability, mode, readiness, last error, and sanitized diagnostics. Never expose identity files, tokens, proxy credentials, or raw secrets.
-5. The Flutter settings UI is a small mode selector and status view; it must not duplicate engine or routing logic.
+3. Vista already has a user-configured SOCKS5 upstream (`Network.UpstreamProxy`) wired through the process-wide resolver. The controller-scoped `UpstreamDialer` now routes Mozilla H1/H2 sessions and CONNECT-UDP-over-H2 through Aether for WARP Always, without changing Guardian/control-plane routing. `warp.Manager.DialContext` is TCP-only and fails closed when stopped or asked for UDP. H3 is disabled for this TCP-only WARP path. The user's configured upstream is passed to Aether through `AETHER_UPSTREAM`; conversion and validation tests cover credentials and IPv6. Startup/reconnect and shutdown are wired into the engine lifecycle and synchronized against concurrent shutdown.
+4. Dashboard API and Flutter settings UI do not yet expose WARP mode, readiness, or sanitized diagnostics. Add a minimal status/config surface next; never expose identity files, tokens, proxy credentials, or raw secrets.
 
 ## Modes and safety semantics
 
@@ -54,10 +53,9 @@ The reference build provides Android arm64-v8a, armeabi-v7a and x86_64; Linux ar
 
 1. Pin and verify engine release assets, include license/source notices, and add per-platform build packaging.
 2. Finish and validate the process manager with CI tests for start, readiness, timeout, restart, stop, private identity storage, and secret handling; then add the pinned engine packaging.
-3. Wire the scoped dialer into daemon lifecycle and controller creation, with explicit precedence for the user's configured upstream; keep Guardian/control-plane traffic on its existing route.
-4. Add Fallback, Always, and WARP Only state transitions with tests for direct success, direct failure, WARP failure, network changes, shutdown, user upstream precedence, and UDP handling.
-5. Add a minimal Settings/status UI and diagnostics.
-6. Run Go tests, Flutter tests/analyze, signed Android builds for each ABI, and runtime tests on physical Android devices and each desktop OS before declaring platform support.
+3. Completed on PR #35: wire the scoped dialer into daemon lifecycle and controller creation; pass the configured upstream into Aether; keep Guardian/control-plane traffic on its existing route; synchronize sidecar startup and shutdown.
+4. Next: expose WARP mode/readiness/error through a sanitized dashboard status API and add a minimal Settings selector/status UI. Keep Fallback disabled until direct-first retry and recovery transitions are tested. Keep WARP Only hidden until app-wide TCP/UDP routing can be guaranteed fail-closed.
+5. Run Go tests, Flutter tests/analyze, signed Android builds for each ABI, and runtime tests on physical Android devices and each desktop OS before declaring platform support.
 
 ## Explicit non-goals
 
