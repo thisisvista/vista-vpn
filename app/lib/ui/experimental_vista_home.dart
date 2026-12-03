@@ -435,13 +435,7 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
                         letterSpacing: -0.4,
                       ),
                     ),
-                    if (Platform.isAndroid &&
-                    widget.settings.showDataUsageOnHome &&
-                    widget.core.dataUsage != null) ...[
-                  const SizedBox(height: 10),
-                  DataUsageHomeStrip(tracker: widget.core.dataUsage!),
-                ],
-                const Spacer(),
+                    const Spacer(),
                     _HeaderButton(
                       icon: Icons.settings_rounded,
                       onTap: widget.onOpenSettings,
@@ -675,6 +669,12 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
                           ],
                         ),
                       ),
+                if (Platform.isAndroid &&
+                    widget.settings.showDataUsageOnHome &&
+                    widget.core.dataUsage != null) ...[
+                  const SizedBox(height: 10),
+                  DataUsageHomeStrip(tracker: widget.core.dataUsage!),
+                ],
                 const Spacer(),
                 ValueListenableBuilder(
                   valueListenable: Updates.available,
