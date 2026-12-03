@@ -47,10 +47,12 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
   int _selectedAppCount = 0;
   int _proxyPort = 1080;
   late final AnimationController _floatController;
+  bool _publicIpTestRequested = false;
 
   @override
   void initState() {
     super.initState();
+    widget.settings.addListener(_onSettingsChanged);
     _floatController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2600),
@@ -64,6 +66,43 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
       _loadAppRoutingMode();
       _loadProxyPort();
     }
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted) return;
+    if (!widget.settings.showPublicIp) {
+      _publicIpTestRequested = false;
+    }
+    setState(() {});
+    _maybeLoadPublicIp();
+  }
+
+  /// Fetches the public IP through the active VPN tunnel when the user asks
+  /// to show it but the core has not recorded an exit address yet.
+  void _maybeLoadPublicIp() {
+    if (!widget.settings.showPublicIp || _publicIpTestRequested) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          !widget.settings.showPublicIp ||
+          _publicIpTestRequested) {
+        return;
+      }
+      final status = widget.core.status;
+      if (status == null ||
+          !status.proxyOn ||
+          status.state.phase != Phase.running ||
+          status.connectPending) {
+        return;
+      }
+      final exit = status.exit;
+      if (exit?.ipv4.isNotEmpty == true || exit?.ipv6.isNotEmpty == true) {
+        return;
+      }
+      _publicIpTestRequested = true;
+      unawaited(widget.core.runTest().catchError((_) {
+        _publicIpTestRequested = false;
+      }));
+    });
   }
 
   void _syncAppRoutingMode() {
@@ -82,6 +121,7 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
 
   @override
   void dispose() {
+    widget.settings.removeListener(_onSettingsChanged);
     if (Platform.isAndroid) {
       AndroidCore.appRoutingMode.removeListener(_syncAppRoutingMode);
       AndroidCore.mode.removeListener(_syncConnectionMode);
@@ -285,7 +325,13 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
     final selectionLower = selection.toLowerCase();
     final automaticSelection = selection.isEmpty || selectionLower == 'fastest';
     final recommendedSelection = selection.isEmpty;
+    _maybeLoadPublicIp();
     final actualExit = connected ? status.exit : null;
+    final publicIp = widget.settings.showPublicIp
+        ? (actualExit?.ipv4.isNotEmpty == true
+            ? actualExit!.ipv4
+            : actualExit?.ipv6 ?? '')
+        : '';
     final hasActualExit = actualExit?.countryName.isNotEmpty == true;
     final serverName = automaticSelection && hasActualExit
         ? actualExit!.countryName
@@ -538,7 +584,9 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
                       SizedBox(
                         // Keep the content below the connection status at a
                         // fixed vertical position before and after connecting.
-                        height: 60,
+                        height: widget.settings.showPublicIp && connected
+                            ? 82
+                            : 60,
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -597,6 +645,17 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
                                 textAlign: TextAlign.center,
                                 style: baseText.bodySmall?.copyWith(color: muted),
                               ),
+                            if (connected && publicIp.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                '${l.publicIp}: $publicIp',
+                                textDirection: TextDirection.ltr,
+                                style: baseText.labelSmall?.copyWith(
+                                  color: muted,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
                             if (connected && status.proxy?.startedAt != null) ...[
                               const SizedBox(height: 5),
                               Text(
