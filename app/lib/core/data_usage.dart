@@ -33,15 +33,7 @@ class DataUsageTracker extends ChangeNotifier {
             }
           }
         }
-        // Persisting the last sampled counters lets us include traffic that
-        // flowed while the Flutter UI was backgrounded or restarted.
-        final baseline = decoded['baseline'];
-        if (baseline is Map<String, dynamic>) {
-          tracker._lastUp = _readInt(baseline['up']);
-          tracker._lastDown = _readInt(baseline['down']);
-          tracker._lastDirectUp = _readInt(baseline['direct_up']);
-          tracker._lastDirectDown = _readInt(baseline['direct_down']);
-        }
+
       }
     } on FileSystemException {
       // First run.
@@ -124,8 +116,6 @@ class DataUsageTracker extends ChangeNotifier {
   static int _delta(int current, int previous) =>
       current >= previous ? current - previous : current;
 
-  static int? _readInt(Object? value) => value is num ? value.toInt() : null;
-
   /// Writes the latest totals immediately, for orderly app shutdown and tests.
   Future<void> flush() => _save();
 
@@ -139,12 +129,6 @@ class DataUsageTracker extends ChangeNotifier {
     final snapshot = <String, Object?>{
       'days': {
         for (final entry in _days.entries) entry.key: entry.value.toJson(),
-      },
-      'baseline': {
-        if (_lastUp != null) 'up': _lastUp,
-        if (_lastDown != null) 'down': _lastDown,
-        if (_lastDirectUp != null) 'direct_up': _lastDirectUp,
-        if (_lastDirectDown != null) 'direct_down': _lastDirectDown,
       },
     };
     _saveTail = _saveTail.then((_) async {
