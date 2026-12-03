@@ -68,6 +68,7 @@ type Config struct {
 	Accounts  Accounts  `json:"accounts"`
 	Dashboard Dashboard `json:"dashboard"`
 	Network   Network   `json:"network"`
+	Warp      Warp      `json:"warp"`
 	DNS       DNS       `json:"dns"`
 	Routing   Routing   `json:"routing"`
 	// SystemProxy is separate from Proxy so that switching it does not
@@ -299,6 +300,17 @@ type Network struct {
 // itself: Mozilla's Fastly proxy servers and the account, Guardian, and
 // server-list APIs. Names that SOCKS clients send are resolved by Mozilla's
 // exit, not here.
+// Warp selects the optional Aether-backed upstream mode. It is off by default.
+type Warp struct {
+	Mode string `json:"mode"`
+}
+
+const (
+	WarpModeOff      = "off"
+	WarpModeFallback = "fallback"
+	WarpModeAlways   = "always"
+)
+
 type DNS struct {
 	// Servers are queried at the same time and the first answer wins:
 	// https:// URLs (DNS over HTTPS), tls://host (DNS over TLS), or
@@ -344,6 +356,7 @@ func Default() Config {
 			Enabled: true,
 			Listen:  DefaultDashboardListen,
 		},
+		Warp: Warp{Mode: WarpModeOff},
 		Network: Network{
 			APIRelayEnabled:    true,
 			SharedRelayEnabled: false,
@@ -712,6 +725,11 @@ func (c Config) Validate() error {
 	}
 	if err := ValidateUpstreamProxy(c.Network, c.Proxy.Listen); err != nil {
 		return fmt.Errorf("network.upstream_proxy: %w", err)
+	}
+	switch c.Warp.Mode {
+	case "", WarpModeOff, WarpModeFallback, WarpModeAlways:
+	default:
+		return fmt.Errorf("warp.mode %q is not supported; it must be %q, %q, or %q", c.Warp.Mode, WarpModeOff, WarpModeFallback, WarpModeAlways)
 	}
 	r := c.Routing
 	if err := routing.ValidateRegion(r.Region); err != nil {
