@@ -84,7 +84,7 @@ func TestStartUsesHTTP2AndEnvironmentForConfiguredUpstream(t *testing.T) {
 	}
 	defer manager.Stop()
 	joinedArgs := strings.Join(args(), " ")
-	if strings.Contains(joinedArgs, "secret") || !strings.Contains(joinedArgs, "--h2") || strings.Contains(joinedArgs, "--h3") {
+	if strings.Contains(joinedArgs, "secret") || !strings.Contains(joinedArgs, "--h2") || strings.Contains(joinedArgs, "--h3") || !strings.Contains(joinedArgs, "--dual") {
 		t.Fatalf("unexpected command arguments: %q", joinedArgs)
 	}
 	found := false
