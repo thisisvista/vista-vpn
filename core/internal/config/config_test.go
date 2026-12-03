@@ -596,7 +596,7 @@ func TestResetConnectionPreservesPersonalSettings(t *testing.T) {
 	cfg.Tun.MTU = 1400
 	cfg.Tun.QUIC = true
 	cfg.Tun.Programs = []TunProgram{{Name: "browser.exe"}}
-	cfg.Routing.Region = "de"
+	cfg.Routing.Region = "tr"
 	cfg.Routing.Direct = []string{"custom.example"}
 	cfg.Routing.Block = []string{"blocked.example"}
 	cfg.SystemProxy.Mode = SystemProxyTun
