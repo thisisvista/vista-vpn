@@ -60,7 +60,6 @@ type h2ProxySession struct {
 	proxyHost string
 	token     string
 	timeout   time.Duration
-	dialer    UpstreamDialer
 	tokenMu   sync.RWMutex
 	health    sessionFailureTracker
 	closeOnce sync.Once
@@ -130,7 +129,6 @@ func dialH2ProxySessionWithDialer(proxyURL *url.URL, token string, timeout time.
 		proxyHost:     proxyHost,
 		token:         token,
 		timeout:       timeout,
-		dialer:        dialer,
 		stopKeepAlive: cancel,
 	}
 	session.alive.Store(true)
