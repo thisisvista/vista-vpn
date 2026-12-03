@@ -94,6 +94,9 @@ type engineState struct {
 // stopped, waiting for an account, or restarting after a settings change.
 type Daemon struct {
 	paths DataPaths
+	// aetherBinaryPath is an optional Android-packaged sidecar path. It is
+	// runtime-only and deliberately not written to config.json.
+	aetherBinaryPath string
 	// notices outlives engine restarts, so the dashboard can still explain
 	// a refused request after the proxy restarted.
 	notices *proxy.Notices
@@ -229,6 +232,12 @@ type Daemon struct {
 }
 
 func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
+	return NewDaemonWithAetherBinaryPath(paths, forceVerbose, "")
+}
+
+// NewDaemonWithAetherBinaryPath is the mobile entry point for a packaged
+// Aether sidecar. Desktop callers keep using NewDaemon and remain unchanged.
+func NewDaemonWithAetherBinaryPath(paths DataPaths, forceVerbose bool, aetherBinaryPath string) (*Daemon, error) {
 	cfg, err := LoadConfig(paths, forceVerbose)
 	if err != nil {
 		return nil, err
@@ -248,6 +257,7 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 	}
 	d := &Daemon{
 		paths:        paths,
+		aetherBinaryPath: strings.TrimSpace(aetherBinaryPath),
 		sessionKey:   sessionKey,
 		notices:      &proxy.Notices{},
 		conns:        &proxy.Connections{},
