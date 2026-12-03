@@ -13,6 +13,7 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 	"github.com/thisisvista/vista-vpn/core/internal/serverlist"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 // errNoAccounts reports that the service has no enabled account to use.
@@ -31,6 +32,8 @@ type proxyEngine struct {
 	// controller is the upstream: nil while the proxy sleeps.
 	// Use currentController or reserve, not the field.
 	controller *proxy.Controller
+	// warpManager owns the optional Aether process for this engine lifetime.
+	warpManager *warp.Manager
 	// cfg is the configuration the engine was started with.
 	cfg config.Config
 	// upstream is what a controller is built from when the proxy wakes.
@@ -248,6 +251,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		upstream.Failover = d.failover
 		upstream.Fallback = fallback
 	}
+	if err := d.prepareWarp(ctx, e, &upstream); err != nil {
+		return nil, err
+	}
 	withPass := upstream
 	withPass.Auth, withPass.Pass = auth, pass
 	controller, err := proxy.NewController(withPass)
@@ -448,6 +454,11 @@ func (e *proxyEngine) stop() {
 		logx.Warn("writing status file failed path=%s err=%s", e.statusFile, logx.Err(err))
 	}
 	e.routed.Close()
+	if e.warpManager != nil {
+		if err := e.warpManager.Stop(); err != nil {
+			logx.Warn("stopping WARP engine failed: %s", logx.Err(err))
+		}
+	}
 }
 
 // refreshLocations fetches and filters the server list (unless an exact
