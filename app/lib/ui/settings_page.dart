@@ -75,6 +75,7 @@ class SettingsPage extends StatefulWidget {
 enum SettingsSection {
   general,
   network,
+  warp,
   connection,
   relay,
   upstreamProxy,
@@ -110,6 +111,11 @@ List<(String, List<SettingsEntry>)> settingsGroups(
     (
       l.localeName.startsWith('fa') ? 'شبکه' : 'Network',
       [(SettingsSection.network, Icons.shield_outlined, 'Kill Switch')],
+    ),
+  if (Platform.isAndroid)
+    (
+      'WARP',
+      [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
     ),
   (
     l.sectionBypass,
@@ -412,6 +418,7 @@ class _SettingsPageState extends State<SettingsPage> {
               const LinearProgressIndicator()
             else
               switch (open) {
+                SettingsSection.warp => _warp(l),
                 SettingsSection.connection => _connection(l),
                 SettingsSection.relay => _bypass(l),
                 SettingsSection.upstreamProxy => _upstreamProxy(l),
@@ -470,6 +477,42 @@ class _SettingsPageState extends State<SettingsPage> {
       ],
     ),
   );
+
+  Widget _warp(AppLocalizations l) {
+    final mode = _str(['warp', 'mode']);
+    return Panel(
+      title: 'WARP',
+      icon: Icons.public_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _Choice<String>(
+            icon: Icons.route_rounded,
+            title: l.localeName.startsWith('fa') ? 'حالت اتصال' : 'Connection mode',
+            value: mode == 'always' ? 'always' : 'off',
+            onChanged: _saving
+                ? null
+                : (v) => _save({
+                    ['warp', 'mode']: v,
+                  }),
+            options: [
+              ('off', l.localeName.startsWith('fa') ? 'خاموش' : 'Off', null),
+              ('always', 'WARP Always', null),
+            ],
+          ),
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
+            child: Text(
+              l.localeName.startsWith('fa')
+                  ? 'در حالت WARP Always، ارتباط با سرورهای Mozilla از مسیر WARP عبور می‌کند. این گزینه تمام ترافیک گوشی را به‌تنهایی از WARP عبور نمی‌دهد و ممکن است سرعت را کاهش دهد. حالت‌های دیگر هنوز آماده نیستند.'
+                  : 'WARP Always routes the Mozilla connection through WARP. It does not independently route all phone traffic and may reduce speed. Other WARP modes are not available yet.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _general(AppLocalizations l, AppSettings s) => Panel(
     title: l.sectionGeneral,
