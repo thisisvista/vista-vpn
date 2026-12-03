@@ -242,6 +242,11 @@ jobs:
           python3 -m pip install --break-system-packages Pillow
           cd app
           python3 tool/app_icons.py
+      # Aether is an optional sidecar executable, not linked into the Go core.
+      # Keep each verified ABI binary in Android's extracted native-library
+      # directory so the Core can launch it by absolute path in a later step.
+      - name: Package pinned WARP engine
+        uses: ./.github/actions/warp-engine-android
       - name: Build
         run: |
           v='${{ needs.test.outputs.version }}'
