@@ -35,11 +35,17 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 		return fmt.Errorf("WARP cannot use the configured upstream proxy: %w", err)
 	}
 	e.warpMu.Lock()
+	defer e.warpMu.Unlock()
+	e.idle.mu.Lock()
+	stopped := e.idle.stopped
+	e.idle.mu.Unlock()
+	if stopped {
+		return errors.New("cannot start WARP engine after proxy engine stopped")
+	}
 	if e.warpManager == nil {
 		e.warpManager = warp.New(d.aetherBinaryPath, filepath.Join(d.paths.Dir, "warp"))
 	}
 	warpManager := e.warpManager
-	e.warpMu.Unlock()
 	if !warpManager.Running() {
 		if _, err := warpManager.Start(ctx, warp.Options{
 			ScanMode:    "balanced",
