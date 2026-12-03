@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"net"
-	"encoding/binary"
 	"os"
 	"path/filepath"
 	"strings"
