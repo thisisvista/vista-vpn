@@ -489,7 +489,11 @@ class _SettingsPageState extends State<SettingsPage> {
           _Choice<String>(
             icon: Icons.route_rounded,
             title: l.localeName.startsWith('fa') ? 'حالت اتصال' : 'Connection mode',
-            value: mode == 'always' ? 'always' : 'off',
+            value: mode == 'always'
+                ? 'always'
+                : mode == 'fallback'
+                ? 'fallback'
+                : 'off',
             onChanged: _saving
                 ? null
                 : (v) => _save({
@@ -497,6 +501,7 @@ class _SettingsPageState extends State<SettingsPage> {
                   }),
             options: [
               ('off', l.localeName.startsWith('fa') ? 'خاموش' : 'Off', null),
+              ('fallback', 'Direct + WARP Fallback', null),
               ('always', 'WARP Always', null),
             ],
           ),
@@ -504,8 +509,16 @@ class _SettingsPageState extends State<SettingsPage> {
             padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
             child: Text(
               l.localeName.startsWith('fa')
-                  ? 'در حالت WARP Always، ارتباط با سرورهای Mozilla از مسیر WARP عبور می‌کند. این گزینه تمام ترافیک گوشی را به‌تنهایی از WARP عبور نمی‌دهد و ممکن است سرعت را کاهش دهد. حالت‌های دیگر هنوز آماده نیستند.'
-                  : 'WARP Always routes the Mozilla connection through WARP. It does not independently route all phone traffic and may reduce speed. Other WARP modes are not available yet.',
+                  ? (mode == 'fallback'
+                      ? 'در حالت Direct + WARP، اتصال مستقیم اول امتحان می‌شود و WARP هم‌زمان در پس‌زمینه آماده می‌ماند. فقط اگر اتصال مستقیم برقرار نشود، مسیر WARP امتحان می‌شود.'
+                      : mode == 'always'
+                      ? 'در حالت WARP Always، ارتباط با سرورهای Mozilla از مسیر WARP عبور می‌کند. این گزینه تمام ترافیک گوشی را به‌تنهایی از WARP عبور نمی‌دهد و ممکن است سرعت را کاهش دهد.'
+                      : 'در حالت خاموش، اتصال فقط از مسیر عادی Vista انجام می‌شود.')
+                  : (mode == 'fallback'
+                      ? 'Direct is tried first while WARP prepares in the background. WARP is used only if the direct upstream connection fails.'
+                      : mode == 'always'
+                      ? 'WARP Always routes the Mozilla connection through WARP. It does not independently route all phone traffic and may reduce speed.'
+                      : 'Off keeps Vista on its normal direct connection path.'),
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
