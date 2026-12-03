@@ -83,7 +83,6 @@ type Controller struct {
 	sessionFactory func(token string) (proxySession, error)
 	refreshSession func() error
 	accounts       *AccountPool
-	dialUpstream   UpstreamDialer
 	// udp holds the connections that carry UDP (udp.go), opened when a client
 	// first sends some.
 	udp udpUpstream
@@ -128,7 +127,10 @@ type Controller struct {
 
 func NewController(cfg ControllerConfig) (*Controller, error) {
 	var baseFactory func(target *url.URL, token string) (proxySession, error)
-	if cfg.UseH3 && cfg.DialUpstream != nil {\n\t\treturn nil, errors.New("HTTP/3 cannot use a TCP-only scoped upstream dialer")\n\t}\n\tif cfg.UseH3 {
+	if cfg.UseH3 && cfg.DialUpstream != nil {
+		return nil, errors.New("HTTP/3 cannot use a TCP-only scoped upstream dialer")
+	}
+	if cfg.UseH3 {
 		baseFactory = func(target *url.URL, token string) (proxySession, error) {
 			return newH3ProxySession(target, token, cfg.Timeout)
 		}
@@ -182,7 +184,6 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 		auth:           cfg.Auth,
 		statusFile:     cfg.StatusFile,
 		accounts:       cfg.Accounts,
-		dialUpstream:   cfg.DialUpstream,
 		udp: udpUpstream{dial: func(target *url.URL, timeout time.Duration) (*udpH2Conn, error) {
 			return dialUDPH2WithDialer(target, timeout, cfg.DialUpstream)
 		}},
