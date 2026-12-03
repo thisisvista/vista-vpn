@@ -34,8 +34,11 @@ type proxyEngine struct {
 	// Use currentController or reserve, not the field.
 	controller *proxy.Controller
 	// warpManager owns the optional Aether process for this engine lifetime.
-	warpMu      sync.Mutex
-	warpManager *warp.Manager
+	warpMu         sync.Mutex
+	warpManager    *warp.Manager
+	warpStartCancel context.CancelFunc
+	warpStartDone   chan struct{}
+	warpStartErr    error
 	// cfg is the configuration the engine was started with.
 	cfg config.Config
 	// upstream is what a controller is built from when the proxy wakes.
@@ -164,6 +167,10 @@ func (d *Daemon) expectedSelection(cfg config.Config) (proxy.Candidate, string) 
 // builds the controller with its first H2/H3 session. idle.wakeMu is held.
 func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
 	cfg := e.cfg
+	var warpReady <-chan struct{}
+	if cfg.Warp.Mode == config.WarpModeFallback {
+		warpReady = d.prewarmWarp(e)
+	}
 	server := strings.TrimSpace(cfg.Proxy.Server)
 	country := strings.TrimSpace(cfg.Proxy.Country)
 
@@ -285,6 +292,26 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			}
 		}
 	}
+	if err != nil && ctx.Err() == nil && cfg.Warp.Mode == config.WarpModeFallback {
+		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
+			e.warpMu.Lock()
+			manager := e.warpManager
+			e.warpMu.Unlock()
+			warpConfig := withPass
+			warpConfig.DialUpstream = manager.DialContext
+			// Aether's local SOCKS5 route is TCP-only; use H2 over TCP.
+			warpConfig.UseH3, warpConfig.UseH1 = false, false
+			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
+				controller, err = alternate, nil
+				e.fellBackToH2.Store(true)
+				logx.Info("direct upstream failed; connected through the prewarmed WARP route")
+			} else {
+				logx.Warn("direct and WARP fallback connections failed direct_err=%s warp_err=%s", logx.Err(err), logx.Err(warpConnectErr))
+			}
+		} else {
+			logx.Warn("direct upstream failed and WARP was not ready: %s", logx.Err(warpErr))
+		}
+	}
 	if err != nil {
 		// A server that keeps failing to connect gives way to another of
 		// the location, saved as the persisted choice that the next wake
@@ -317,6 +344,10 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 // and session for the same server (or the one the failover moved to),
 // without selecting or measuring again. idle.wakeMu is held.
 func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
+	var warpReady <-chan struct{}
+	if e.cfg.Warp.Mode == config.WarpModeFallback {
+		warpReady = d.prewarmWarp(e)
+	}
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
 	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
 	cancel()
@@ -336,6 +367,25 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	}
 	cfg.Auth, cfg.Pass = auth, pass
 	controller, err := proxy.NewController(cfg)
+	if err != nil && ctx.Err() == nil && e.cfg.Warp.Mode == config.WarpModeFallback {
+		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
+			e.warpMu.Lock()
+			manager := e.warpManager
+			e.warpMu.Unlock()
+			warpConfig := cfg
+			warpConfig.DialUpstream = manager.DialContext
+			warpConfig.UseH3, warpConfig.UseH1 = false, false
+			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
+				controller, err = alternate, nil
+				e.fellBackToH2.Store(true)
+				logx.Info("direct reconnect failed; reconnected through the prewarmed WARP route")
+			} else {
+				logx.Warn("direct reconnect and WARP fallback failed direct_err=%s warp_err=%s", logx.Err(err), logx.Err(warpConnectErr))
+			}
+		} else {
+			logx.Warn("direct reconnect failed and WARP was not ready: %s", logx.Err(warpErr))
+		}
+	}
 	if err != nil {
 		if next, ok := cfg.Failover.Failed(cfg.Location, fallbackList(cfg.Fallback), cfg.Server, err); ok {
 			e.serverSwitched(next)
@@ -461,7 +511,15 @@ func (e *proxyEngine) stop() {
 	e.routed.Close()
 	e.warpMu.Lock()
 	warpManager := e.warpManager
+	cancelWarpStart := e.warpStartCancel
+	warpStartDone := e.warpStartDone
+	if cancelWarpStart != nil {
+		cancelWarpStart()
+	}
 	e.warpMu.Unlock()
+	if warpStartDone != nil {
+		<-warpStartDone
+	}
 	if warpManager != nil {
 		if err := warpManager.Stop(); err != nil && !errors.Is(err, warp.ErrNotRunning) {
 			logx.Warn("stopping WARP engine failed: %s", logx.Err(err))
