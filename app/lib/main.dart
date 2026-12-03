@@ -7,6 +7,7 @@ import 'app_settings.dart';
 import 'core/android_core.dart';
 import 'core/core_api.dart';
 import 'core/core_controller.dart';
+import 'core/data_usage.dart';
 import 'core/updates.dart';
 import 'core/core_process.dart';
 import 'core/ports.dart';
@@ -23,6 +24,7 @@ Future<void> main(List<String> args) async {
   if (Platform.isAndroid) return runAndroid();
   final dataDir = CoreLocator.dataDir(args);
   final settings = await AppSettings.load(dataDir);
+  final dataUsage = await DataUsageTracker.load('$dataDir${Platform.pathSeparator}data-usage.json');
   final process = CoreProcess(
     executable: CoreProcess.executableFrom(args),
     dataDir: dataDir,
@@ -39,6 +41,7 @@ Future<void> main(List<String> args) async {
     tunService: Platform.isWindows || Platform.isLinux || Platform.isMacOS
         ? TunService.besideCore(process.executable)
         : null,
+    dataUsage: dataUsage,
   )..start();
   // Back in front: the core tries again at once, not after a wait.
   AppLifecycleListener(
@@ -79,6 +82,7 @@ Future<void> runAndroid() async {
   );
   final dataDir = await AndroidCore.dataDir();
   final settings = await AppSettings.load(dataDir);
+  final dataUsage = await DataUsageTracker.load('$dataDir${Platform.pathSeparator}data-usage.json');
   await AndroidCore.loadMode();
   await AndroidCore.prepareFirstRunRouting(
     settings,
@@ -88,6 +92,7 @@ Future<void> runAndroid() async {
   final core = CoreController(
     AndroidCore(dataDir).connect,
     turnOn: AndroidCore.setOn,
+    dataUsage: dataUsage,
   )..start();
   AppLifecycleListener(
     onResume: core.retryNow,

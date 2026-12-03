@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import 'core_api.dart';
+import 'data_usage.dart';
 import 'remote_flags.dart';
 import 'models.dart';
 import 'ports.dart';
@@ -18,10 +19,14 @@ class CoreController extends ChangeNotifier {
     this.retryStoppedCore,
     this.turnOn,
     this.tunService,
+    this.dataUsage,
   });
 
   /// Installs and removes the TUN mode's service (Windows); null elsewhere.
   final TunService? tunService;
+
+  /// Records daily VPN and Direct traffic totals when enabled by the app.
+  final DataUsageTracker? dataUsage;
 
   /// The TUN service is being installed or removed: Windows may be showing
   /// its administrator prompt.
@@ -125,6 +130,7 @@ class CoreController extends ChangeNotifier {
       final readAccounts = accountsToo || accounts == null || _tick % 3 == 0;
       _tick++;
       status = next;
+      dataUsage?.record(next.traffic);
       // The phone's VPN while on; the computer's proxy, which always runs,
       // in either mode.
       if (turnOn != null || next.systemProxySupported) {
@@ -497,6 +503,11 @@ class CoreController extends ChangeNotifier {
     _timer?.cancel();
     _quick?.cancel();
     _api?.close();
+    final usageTracker = dataUsage;
+    if (usageTracker != null) {
+      unawaited(usageTracker.flush());
+      usageTracker.dispose();
+    }
     super.dispose();
   }
 }
