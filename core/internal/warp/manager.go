@@ -183,10 +183,12 @@ func (m *Manager) Stop() error {
 	if err := child.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		select {
 		case <-done:
+			// The child may have exited between the caller's state check
+			// and Kill. A completed Wait means there is nothing left to stop.
+			return nil
 		case <-time.After(2 * time.Second):
 			return fmt.Errorf("stop WARP engine: %w", err)
 		}
-		return fmt.Errorf("stop WARP engine: %w", err)
 	}
 	<-done
 	return nil
