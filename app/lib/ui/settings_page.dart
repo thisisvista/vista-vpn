@@ -18,6 +18,7 @@ import 'connection_mode.dart';
 import 'format.dart';
 import 'port_dialog.dart';
 import 'relay_test_dialog.dart';
+import 'reset_settings.dart';
 import 'widgets.dart';
 
 /// The program file the user picks in the system's open dialog (title, the
@@ -622,6 +623,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ),
+        const Divider(height: 1),
+        ResetSettingsTile(core: _core, onReset: _load),
       ],
     ),
   );
