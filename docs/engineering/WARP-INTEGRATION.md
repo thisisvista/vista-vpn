@@ -1,6 +1,6 @@
 # WARP / Aether integration plan
 
-Status: design and compatibility review; no WARP runtime code is enabled yet.
+Status: initial Vista-native Aether process manager added; not yet connected to the daemon, traffic routing, app settings, or release packaging. WARP is not enabled in installable builds.
 
 ## Existing Vista behavior to preserve
 
@@ -35,7 +35,7 @@ The reference build provides Android arm64-v8a, armeabi-v7a and x86_64; Linux ar
 
 ## Runtime architecture
 
-1. A Vista-owned Go package resolves the engine path, starts/stops the child process, keeps its identity in a private per-install data directory, captures sanitized status, and verifies that the local SOCKS5 listener is ready.
+1. `core/internal/warp` now contains an initial process manager: it starts/stops one Aether child, stores identity/config under a private per-install directory, binds SOCKS5 to loopback, and checks the SOCKS5 no-auth greeting before reporting ready. It passes upstream credentials via `AETHER_UPSTREAM` rather than argv and selects H2 when a TCP upstream is configured. This package is not yet called by the daemon.
 2. The daemon owns the engine lifecycle. It must stop/restart it on shutdown and network changes, and must not leave orphan child processes.
 3. Vista already has a user-configured SOCKS5 upstream (`Network.UpstreamProxy`) wired through the process-wide resolver. `resolver.SetUpstreamProxy` currently affects both Mozilla and control-plane dials, and `engineTransport` correctly disables H3 when that TCP-only route is active. WARP must not overwrite this user setting or blindly reuse the global resolver: the integration needs a scoped dialer for the Mozilla session, explicit precedence for a user-supplied upstream, and tests proving control-plane/Guardian recovery does not loop through the WARP listener. This scoped dialer is the intended injection point; the WARP child itself remains loopback-only.
 4. The dashboard API exposes availability, mode, readiness, last error, and sanitized diagnostics. Never expose identity files, tokens, proxy credentials, or raw secrets.
@@ -47,13 +47,13 @@ The reference build provides Android arm64-v8a, armeabi-v7a and x86_64; Linux ar
 - **Always:** use WARP as the upstream to Mozilla from the start. This is not the same as routing all device traffic directly through Cloudflare.
 - **WARP Only:** use the WARP SOCKS5 tunnel as the exit without the Mozilla proxy. This has different privacy, location, quota and protocol behavior and must be clearly labelled.
 - WARP is not assumed to be faster. Keep direct mode available and do not silently force WARP when it worsens latency.
-- The current reference SOCKS5 path is TCP-oriented. UDP behavior must be explicitly tested and must fail closed in WARP Only rather than silently leaking traffic outside the selected route.
+- The current Aether SOCKS5 listener is TCP-oriented. Its gateway discovery is configured dual-stack (IPv4/IPv6); UDP behavior must be explicitly tested and must fail closed in WARP Only rather than silently leaking traffic outside the selected route.
 - When WARP is used as a TCP upstream, validate compatibility with the selected Mozilla transport; do not silently claim H3/QUIC is carried through a TCP-only SOCKS5 path.
 
 ## Implementation and test sequence
 
 1. Pin and verify engine release assets, include license/source notices, and add per-platform build packaging.
-2. Implement the Vista-native process manager with unit tests for start, readiness, timeout, restart, stop, private identity storage, and redaction.
+2. Finish and validate the process manager with CI tests for start, readiness, timeout, restart, stop, private identity storage, and secret handling; then add the pinned engine packaging.
 3. Add daemon configuration/API and route only the intended upstream connections through SOCKS5.
 4. Add Fallback, Always, and WARP Only state transitions with tests for direct success, direct failure, WARP failure, network changes, shutdown, user upstream precedence, and UDP handling.
 5. Add a minimal Settings/status UI and diagnostics.
