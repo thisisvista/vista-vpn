@@ -1,0 +1,46 @@
+name: Pinned Aether engine
+description: Downloads and verifies the pinned Aether binaries for Android ABIs.
+runs:
+  using: composite
+  steps:
+    - name: Download and verify Android Aether binaries
+      shell: bash
+      run: |
+        set -euo pipefail
+        release="https://github.com/arman-org/Aether/releases/download/arman-v2.4.0-1"
+        install_engine() {
+          archive="$1"
+          abi="$2"
+          expected="$3"
+          tmp="$RUNNER_TEMP/$archive"
+          curl -fsSL --retry 3 -o "$tmp" "$release/$archive"
+          actual="$(sha256sum "$tmp" | awk '{print $1}')"
+          if [[ "$actual" != "$expected" ]]; then
+            echo "::error::$archive SHA-256 mismatch: $actual"
+            return 1
+          fi
+          destination="app/android/app/src/main/jniLibs/$abi"
+          mkdir -p "$destination"
+          python3 - "$tmp" "$destination/libaether.so" <<'PY'
+        import os, sys, tarfile
+        archive, output = sys.argv[1:]
+        with tarfile.open(archive, "r:gz") as bundle:
+            member = next((m for m in bundle.getmembers()
+                           if m.isfile() and m.name.removeprefix("./") == "aether"), None)
+            if member is None:
+                raise SystemExit("pinned archive does not contain root aether executable")
+            source = bundle.extractfile(member)
+            if source is None:
+                raise SystemExit("cannot read Aether executable")
+            data = source.read()
+        if not data.startswith(b"\\x7fELF"):
+            raise SystemExit("Aether payload is not an ELF executable")
+        with open(output, "wb") as target:
+            target.write(data)
+        os.chmod(output, 0o755)
+        PY
+          echo "Verified and staged Aether for $abi"
+        }
+        install_engine aether-android-arm64-v8a.tar.gz arm64-v8a abf96a03b09835538d934de05ce3eda42535f2b0a7441b8f99bc0ad7c854d934
+        install_engine aether-android-armeabi-v7a.tar.gz armeabi-v7a 6c74401549f53b0772833d55dfd05f8a079ceb72ccf5c951aede10d9ae6bcddc
+        install_engine aether-android-x86_64.tar.gz x86_64 b8aa6a0ab206b9f3d6c06a37cd1b7bdf2c1e597e7c30305ec5dcf11dc52fd6b0
