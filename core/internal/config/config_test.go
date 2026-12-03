@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"testing"
+	"testing"\n\t"time"
 )
 
 func TestLoadCreatesDefaultConfig(t *testing.T) {
@@ -574,5 +574,56 @@ func TestIPVersionDefaultsToAuto(t *testing.T) {
 		if err := cfg.Validate(); err != nil {
 			t.Errorf("%q refused: %v", v, err)
 		}
+	}
+}
+
+func TestResetConnectionPreservesPersonalSettings(t *testing.T) {
+	cfg := Default()
+	cfg.Proxy.Listen = "127.0.0.1:19090"
+	cfg.Proxy.Username = "local-user"
+	cfg.Proxy.Password = "local-pass"
+	cfg.Proxy.Country = "DE"
+	cfg.Proxy.Server = "server.example:443"
+	cfg.Proxy.IdleSleep = Duration(7 * time.Minute)
+	cfg.Network.APIRelay = "https://relay.example/"
+	cfg.Network.APIRelayEnabled = true
+	cfg.Network.UpstreamProxy = "127.0.0.1:1080"
+	cfg.Network.UpstreamProxyUsername = "up-user"
+	cfg.Network.UpstreamProxyPassword = "up-pass"
+	cfg.Network.UpstreamProxyEnabled = true
+	cfg.Warp.Mode = WarpModeAlways
+	cfg.DNS.Servers = []string{"1.1.1.1"}
+	cfg.Tun.MTU = 1400
+	cfg.Tun.QUIC = true
+	cfg.Tun.Programs = []TunProgram{{Name: "browser.exe"}}
+	cfg.Routing.Region = "de"
+	cfg.Routing.Direct = []string{"custom.example"}
+	cfg.Routing.Block = []string{"blocked.example"}
+	cfg.SystemProxy.Mode = SystemProxyTun
+	cfg.Logging.Verbose = true
+	cfg.Accounts.SwitchThresholdPercent = 80
+	cfg.Dashboard.Listen = "127.0.0.1:18080"
+
+	got := ResetConnection(cfg)
+	if got.Proxy.Listen != cfg.Proxy.Listen || got.Proxy.Username != cfg.Proxy.Username || got.Proxy.Password != cfg.Proxy.Password || got.Proxy.Country != cfg.Proxy.Country || got.Proxy.Server != cfg.Proxy.Server || got.Proxy.IdleSleep != cfg.Proxy.IdleSleep {
+		t.Fatalf("local proxy/location/idle settings were not preserved: %+v", got.Proxy)
+	}
+	if got.Network.APIRelay != cfg.Network.APIRelay || got.Network.UpstreamProxy != cfg.Network.UpstreamProxy || got.Network.UpstreamProxyUsername != cfg.Network.UpstreamProxyUsername || got.Network.UpstreamProxyPassword != cfg.Network.UpstreamProxyPassword {
+		t.Fatalf("personal relay/proxy credentials were not preserved: %+v", got.Network)
+	}
+	if got.Network.APIRelayEnabled || got.Network.UpstreamProxyEnabled || got.Warp.Mode != WarpModeOff {
+		t.Fatalf("network routes and WARP should reset to disabled defaults: %+v warp=%+v", got.Network, got.Warp)
+	}
+	if got.DNS.FallbackToSystem != Default().DNS.FallbackToSystem || !slices.Equal(got.DNS.Servers, Default().DNS.Servers) {
+		t.Fatalf("DNS did not reset: %+v", got.DNS)
+	}
+	if got.Tun.MTU != Default().Tun.MTU || got.Tun.QUIC != Default().Tun.QUIC || !slices.Equal(got.Tun.Programs, cfg.Tun.Programs) {
+		t.Fatalf("TUN settings reset incorrectly: %+v", got.Tun)
+	}
+	if got.Routing.Region != cfg.Routing.Region || !slices.Equal(got.Routing.Direct, cfg.Routing.Direct) || !slices.Equal(got.Routing.Block, cfg.Routing.Block) {
+		t.Fatalf("user routing rules were not preserved: %+v", got.Routing)
+	}
+	if got.SystemProxy != cfg.SystemProxy || got.Logging != cfg.Logging || got.Accounts.SwitchThresholdPercent != cfg.Accounts.SwitchThresholdPercent || got.Dashboard.Listen != cfg.Dashboard.Listen {
+		t.Fatal("system proxy, logging, account policy, or dashboard settings were not preserved")
 	}
 }
