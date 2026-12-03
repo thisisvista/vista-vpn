@@ -47,7 +47,7 @@ class ResetSettingsTile extends StatelessWidget {
               foregroundColor: colors.onError,
             ),
             onPressed: () => Navigator.pop(context, true),
-            child: Text(l.reset),
+            child: Text(l.resetSettings),
           ),
         ],
       ),
