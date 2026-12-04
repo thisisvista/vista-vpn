@@ -209,7 +209,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	go func() { listed <- d.refreshLocations(cfg) }()
 	var preferredTransport http.RoundTripper
 	warpPassAttempted := false
-	if knownWarp {
+	if knownWarp && warpPassUsed {
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
 			e.warpMu.Lock()
 			manager := e.warpManager
@@ -222,7 +222,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		}
 	}
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-	auth, pass, err := d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
+	auth, pass, warpPassUsed, err := d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
 	cancel()
 	if err != nil && cfg.Warp.Mode == config.WarpModeFallback && !warpPassAttempted {
 		if warpReady == nil {
