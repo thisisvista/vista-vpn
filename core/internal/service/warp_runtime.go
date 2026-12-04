@@ -14,6 +14,61 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
+// WarpStatus is a sanitized view of the optional WARP sidecar. It never
+// includes endpoint credentials, identity paths, or raw engine logs.
+type WarpStatus struct {
+	Mode   string `json:"mode"`
+	State  string `json:"state"`
+	Ready  bool   `json:"ready"`
+	Active bool   `json:"active"`
+}
+
+func warpStatusState(ready, starting, active bool, startErr error) string {
+	switch {
+	case active:
+		return "active"
+	case startErr != nil:
+		return "error"
+	case starting:
+		return "starting"
+	case ready:
+		return "ready"
+	default:
+		return "idle"
+	}
+}
+
+// warpStatus snapshots the sidecar state without exposing private details.
+func (d *Daemon) warpStatus(mode string, engine *proxyEngine) *WarpStatus {
+	if mode == "" || mode == config.WarpModeOff {
+		return nil
+	}
+	if engine == nil {
+		return &WarpStatus{Mode: mode, State: "idle"}
+	}
+	engine.warpMu.Lock()
+	manager := engine.warpManager
+	startErr := engine.warpStartErr
+	starting := false
+	if engine.warpStartDone != nil {
+		select {
+		case <-engine.warpStartDone:
+		default:
+			starting = true
+		}
+	}
+	engine.warpMu.Unlock()
+	ready := manager != nil && manager.Running()
+	active := false
+	if controller := engine.currentController(); controller != nil {
+		active = controller.UsesScopedUpstream()
+	}
+	return &WarpStatus{
+		Mode: mode, State: warpStatusState(ready, starting, active, startErr),
+		Ready: ready, Active: active,
+	}
+}
+
 // prepareWarp configures the Aether sidecar for WARP Always and scopes
 // Mozilla's upstream dials to its loopback SOCKS5 endpoint. Guardian and
 // control-plane requests keep using the existing resolver. Fallback is
@@ -55,9 +110,11 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 			ScanMode:    "balanced",
 			UpstreamURL: upstreamURL,
 		}); err != nil {
+			e.warpStartErr = err
 			return fmt.Errorf("starting WARP engine: %w", err)
 		}
 	}
+	e.warpStartErr = nil
 	upstream.DialUpstream = warpManager.DialContext
 	// The scoped TCP dialer is TCP-only, so Mozilla's TCP sessions use H2.
 	// UDP uses the separate local SOCKS5 UDP ASSOCIATE route below.
