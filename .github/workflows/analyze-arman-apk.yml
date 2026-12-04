@@ -1,6 +1,9 @@
 name: Analyze Arman VPN APK (static only)
 
 on:
+  push:
+    branches:
+      - analysis/arman-apk-1.0.22
   workflow_dispatch:
 
 permissions:
@@ -20,7 +23,7 @@ jobs:
           set -euo pipefail
           mkdir -p analysis/input analysis/output
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends curl unzip openjdk-17-jre-headless apktool binutils python3
+          sudo apt-get install -y --no-install-recommends curl unzip zip openjdk-17-jre-headless apktool binutils python3
       - name: Download the published ARM64 APK and verify its published digest
         working-directory: analysis/input
         run: |
@@ -48,7 +51,7 @@ jobs:
         run: |
           set -euo pipefail
           apktool d -f -s -o analysis/output/apktool \
-            analysis/input/arman-vpn-1.0.22-arm64.apk
+            analysis/input/arman-vpn-1.0.22-arm64-v8a.apk
           cp analysis/output/apktool/AndroidManifest.xml analysis/output/AndroidManifest.xml
           find analysis/output/apktool/res -maxdepth 3 -type f 2>/dev/null | sort \
             > analysis/output/resource-files.txt || true
