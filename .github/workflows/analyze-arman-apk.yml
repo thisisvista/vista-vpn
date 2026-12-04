@@ -1,0 +1,102 @@
+name: Analyze Arman VPN APK (static only)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: arman-apk-static-analysis
+  cancel-in-progress: true
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Prepare isolated workspace
+        run: |
+          set -euo pipefail
+          mkdir -p analysis/input analysis/output
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl unzip openjdk-17-jre-headless apktool binutils python3
+      - name: Download the published ARM64 APK and verify its published digest
+        working-directory: analysis/input
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            'https://github.com/armanlife/arman-vpn-client/releases/download/v1.0.22/Arman-VPN-1.0.22-Android-arm64-v8a.apk' \
+            --output arman-vpn-1.0.22-arm64.apk
+          echo 'e3d4732e9ce3567a1dc910e67b43cc848e86b02add8c306723b33fe494e9119c  arman-vpn-1.0.22-arm64.apk' | sha256sum --check
+          sha256sum arman-vpn-1.0.22-arm64.apk > ../output/apk-sha256.txt
+          stat --printf='APK size: %s bytes\n' arman-vpn-1.0.22-arm64.apk > ../output/apk-size.txt
+      - name: Inventory APK without executing it
+        run: |
+          set -euo pipefail
+          APK='analysis/input/arman-vpn-1.0.22-arm64.apk'
+          unzip -l "$APK" > analysis/output/archive-inventory.txt
+          unzip -q "$APK" -d analysis/output/apk-contents
+          find analysis/output/apk-contents/lib -type f -name '*.so' -print 2>/dev/null | sort > analysis/output/native-libraries.txt || true
+          while IFS= read -r lib; do
+            [ -n "$lib" ] || continue
+            printf '\n### %s\n' "$lib" >> analysis/output/native-library-details.txt
+            file "$lib" >> analysis/output/native-library-details.txt
+            readelf -h "$lib" 2>&1 | grep -E 'Class:|Machine:|Type:' >> analysis/output/native-library-details.txt || true
+          done < analysis/output/native-libraries.txt
+      - name: Decode resources and manifest with Apktool
+        run: |
+          set -euo pipefail
+          apktool d -f -s -o analysis/output/apktool \
+            analysis/input/arman-vpn-1.0.22-arm64.apk
+          cp analysis/output/apktool/AndroidManifest.xml analysis/output/AndroidManifest.xml
+          find analysis/output/apktool/res -maxdepth 3 -type f 2>/dev/null | sort \
+            > analysis/output/resource-files.txt || true
+      - name: Decompile DEX to Java-like source with JADX
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 \
+            'https://github.com/skylot/jadx/releases/download/v1.5.2/jadx-1.5.2.zip' \
+            --output /tmp/jadx.zip
+          unzip -q /tmp/jadx.zip -d /tmp/jadx
+          chmod +x /tmp/jadx/bin/jadx
+          /tmp/jadx/bin/jadx --version
+          /tmp/jadx/bin/jadx --no-res --threads-count 2 \
+            -d analysis/output/jadx \
+            analysis/input/arman-vpn-1.0.22-arm64-v8a.apk
+      - name: Extract useful WARP, Guardian and network references
+        run: |
+          set -euo pipefail
+          grep -RniE 'warp|masque|guardian|networkoperator|networkneeded|networknote|networkstart|networkready|fastly|mozilla|proxy|socks5|upstream|retry|reconnect|tunnel' \
+            analysis/output/jadx analysis/output/apktool 2>/dev/null \
+            > analysis/output/network-warp-hits.txt || true
+          cat > analysis/output/README.md <<'EOF'
+          # Arman VPN 1.0.22 ARM64 — static analysis
+
+          The APK was downloaded from the public GitHub Release and its SHA-256 was
+          checked against the digest published by GitHub. The APK was never installed
+          or executed. Apktool decoded resources/manifest; JADX produced a
+          Java-like decompilation of DEX bytecode. Decompilation is approximate and
+          may omit or misrepresent obfuscated/native behavior.
+
+          Key files:
+          - AndroidManifest.xml: decoded manifest
+          - native-libraries.txt / native-library-details.txt: bundled native libraries
+          - network-warp-hits.txt: keyword index for follow-up inspection
+          - jadx/: decompiled classes
+          - apktool/: decoded resources and smali
+          EOF
+      - name: Package static-analysis results
+        if: always()
+        run: |
+          set -euo pipefail
+          cd analysis/output
+          zip -qr ../../arman-vpn-1.0.22-static-analysis.zip .
+      - name: Upload report artifact
+        if: always()
+        uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08
+        with:
+          name: arman-vpn-1.0.22-static-analysis
+          path: arman-vpn-1.0.22-static-analysis.zip
+          if-no-files-found: warn
+          retention-days: 7
