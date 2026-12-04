@@ -354,6 +354,18 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	}
 	withPass.Auth, withPass.Pass = auth, pass
 	controller, err := proxy.NewController(withPass)
+	if err != nil && knownWarp && ctx.Err() == nil {
+		// A saved preference is not a permanent lock: if WARP is unavailable
+		// today, give the ordinary Direct route a chance before failing.
+		directConfig := upstream
+		directConfig.Auth, directConfig.Pass = auth, pass
+		if directController, directErr := proxy.NewController(directConfig); directErr == nil {
+			controller, err, withPass = directController, nil, directConfig
+			logx.Warn("saved WARP route failed on this attempt; Direct recovered the connection")
+		} else {
+			err = directErr
+		}
+	}
 	if err != nil && ctx.Err() == nil && upstream.UseH3 {
 		// Networks that filter QUIC (UDP), as in Iran, often let the same
 		// server through over TCP: HTTP/2 for this engine instead.
