@@ -41,8 +41,9 @@ type udpTunnelOpener interface {
 // warpUDPRoute is the optional per-engine SOCKS5 UDP path through Aether.
 // When all is false, only ports Mozilla does not carry use this path.
 type warpUDPRoute struct {
-	open func(context.Context, string) (UDPTunnel, error)
-	all  bool
+	open   func(context.Context, string) (UDPTunnel, error)
+	all    bool
+	active func() bool
 }
 
 // ErrUDPPort is UDP to a port Mozilla's proxy refuses, refused here without
@@ -325,16 +326,23 @@ func (t countedUDPTunnel) WritePacket(p []byte) error {
 }
 
 // SetWarpUDP installs or clears the WARP UDP route for this engine.
-func (o *RoutedOpener) SetWarpUDP(open func(context.Context, string) (UDPTunnel, error), all bool) {
+func (o *RoutedOpener) SetWarpUDP(open func(context.Context, string) (UDPTunnel, error), all bool, active ...func() bool) {
 	if open == nil {
 		o.warpUDP.Store(nil)
 		return
 	}
-	o.warpUDP.Store(&warpUDPRoute{open: open, all: all})
+	var isActive func() bool
+	if len(active) > 0 {
+		isActive = active[0]
+	}
+	o.warpUDP.Store(&warpUDPRoute{open: open, all: all, active: isActive})
 }
 
 // WarpCarriesUDP reports whether this engine currently has a usable WARP UDP route.
-func (o *RoutedOpener) WarpCarriesUDP() bool { return o.warpUDP.Load() != nil }
+func (o *RoutedOpener) WarpCarriesUDP() bool {
+	route := o.warpUDP.Load()
+	return route != nil && (route.active == nil || route.active())
+}
 
 // OpenUDP routes a client's UDP as OpenTunnelForClient routes its TCP:
 // directly or not at all by the rules; DNS answered here (Mozilla does not
@@ -375,7 +383,7 @@ func (o *RoutedOpener) OpenUDP(authority, clientKey string) (UDPTunnel, error) {
 	if port == DNSPort && o.exchange != nil {
 		return countedUDPTunnel{UDPTunnel: newDNSUDPTunnel(o.exchange), up: &o.meter.up, down: &o.meter.down, route: RouteVPN}, nil
 	}
-	if warp := o.warpUDP.Load(); warp != nil && (warp.all || !UDPPortAllowed(port)) {
+	if warp := o.warpUDP.Load(); warp != nil && (warp.active == nil || warp.active()) && (warp.all || !UDPPortAllowed(port)) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		tunnel, err := warp.open(ctx, authority)
