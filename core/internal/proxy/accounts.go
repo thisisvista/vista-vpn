@@ -93,6 +93,20 @@ func (p *AccountPool) ActiveName() string {
 // outage, region refusal) are returned without trying other accounts. An
 // account set aside at the switch threshold goes on with the pass it
 // supplied when no other account supplies one after all.
+// AcquirePassPreferred tries the supplied route first when prefer is true,
+// then falls back to the ordinary control-plane route. The account-pool
+// selection and retry policy remain shared by both attempts.
+func (p *AccountPool) AcquirePassPreferred(ctx context.Context, endpoint string, transport http.RoundTripper, prefer bool) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
+	if prefer && transport != nil {
+		auth, pass, err := p.AcquirePassWithTransport(ctx, endpoint, transport)
+		if err == nil {
+			return auth, pass, nil
+		}
+		logx.Warn("preferred Guardian route failed; retrying with the default route err=%s", logx.Err(err))
+	}
+	return p.AcquirePass(ctx, endpoint)
+}
+
 func (p *AccountPool) AcquirePass(ctx context.Context, endpoint string) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
 	return p.AcquirePassWithTransport(ctx, endpoint, nil)
 }
