@@ -193,48 +193,12 @@ func (d *Daemon) SetTunStatus(s TunStatus) {
 	}
 }
 
-// TunUDPPorts are the UDP destination ports the desktop TUN sends to the
-// core. While WARP carries the upstream, it can carry UDP on every port;
-// otherwise the core's normal Mozilla UDP port list applies.
+// TunUDPPorts are the UDP ports the TUN can safely send to the core.
+// Aether's current SOCKS5 path is TCP-only, so WARP does not widen this
+// list; it remains Mozilla's supported UDP ports until a real WARP UDP
+// transport is implemented.
 func (d *Daemon) TunUDPPorts() []proxy.PortRange {
-	cfg := d.config()
-	e := d.currentEngine()
-	warpActive := false
-	if e != nil {
-		switch e.cfg.Warp.Mode {
-		case config.WarpModeAlways:
-			e.warpMu.Lock()
-			manager := e.warpManager
-			e.warpMu.Unlock()
-			warpActive = manager != nil && manager.Running()
-		case config.WarpModeFallback:
-			warpActive = e.fellBackToH2.Load()
-		}
-	}
-	return tunUDPPorts(cfg, warpActive)
-}
-
-// tunUDPPorts is the route-aware UDP port set, separated for direct tests.
-func tunUDPPorts(cfg config.Config, warpActive bool) []proxy.PortRange {
-	if !warpActive {
-		ports := proxy.UDPPorts()
-		if cfg.Tun.QUIC {
-			return ports
-		}
-		// Mozilla does not carry QUIC by default; apps fall back to TCP.
-		out := make([]proxy.PortRange, 0, len(ports))
-		for _, r := range ports {
-			if r.From == 443 && r.To == 443 {
-				continue
-			}
-			out = append(out, r)
-		}
-		return out
-	}
-	if cfg.Tun.QUIC {
-		return []proxy.PortRange{{From: 1, To: 65535}}
-	}
-	return []proxy.PortRange{{From: 1, To: 442}, {From: 444, To: 65535}}
+	return d.VPNUDPPorts()
 }
 
 // TunMTU is tun.mtu: the VPN interface's MTU, 0 for its own.
