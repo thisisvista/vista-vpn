@@ -1,8 +1,10 @@
 package proxy
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -332,5 +334,45 @@ func TestProxyControllerSkipsRebuildWhenSessionAlreadyReplaced(t *testing.T) {
 	}
 	if rebuilds.Load() != 0 {
 		t.Fatalf("expected rebuild to be skipped, got %d rebuilds", rebuilds.Load())
+	}
+}
+
+
+// TestDialSessionSwitchesToFallbackAfterDirectFailure exercises the live
+// rebuild path: the direct factory fails, the callback supplies WARP, and
+// the same controller's next session is created on the scoped route.
+func TestDialSessionSwitchesToFallbackAfterDirectFailure(t *testing.T) {
+	route := newUpstreamRoute(nil)
+	var directAttempts, fallbackRequests int
+	controller := &Controller{
+		upstreamRoute: route,
+		onUpstreamFailure: func(error) (UpstreamDialer, error) {
+			fallbackRequests++
+			return func(context.Context, string, string) (net.Conn, error) {
+				return nil, errors.New("dialer is only a route marker in this test")
+			}, nil
+		},
+	}
+	controller.sessionFactory = func(string) (proxySession, error) {
+		if !route.UsingScoped() {
+			directAttempts++
+			return nil, errors.New("direct route unavailable")
+		}
+		return &fakeProxySession{}, nil
+	}
+
+	session, err := controller.dialSession("test-token")
+	if err != nil {
+		t.Fatalf("dialSession did not recover through fallback: %v", err)
+	}
+	_ = session.Close()
+	if directAttempts != 1 || fallbackRequests != 1 || !route.UsingScoped() {
+		t.Fatalf("direct=%d fallback_requests=%d scoped=%t", directAttempts, fallbackRequests, route.UsingScoped())
+	}
+	controller.udp.mu.Lock()
+	generation := controller.udp.generation
+	controller.udp.mu.Unlock()
+	if generation != 1 {
+		t.Fatalf("expected UDP upstream connections to reset on route switch, generation=%d", generation)
 	}
 }

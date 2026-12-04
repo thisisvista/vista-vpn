@@ -162,6 +162,31 @@ func (d *Daemon) expectedSelection(cfg config.Config) (proxy.Candidate, string) 
 	return proxy.Candidate{}, ""
 }
 
+// configureWarpFallback lets a live controller switch from Direct to the
+// already-started Aether route if a later session rebuild fails. WARP remains
+// opt-in and is not selected until the direct session has failed.
+func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConfig) {
+	if e.cfg.Warp.Mode != config.WarpModeFallback {
+		return
+	}
+	cfg.OnUpstreamFailure = func(directErr error) (proxy.UpstreamDialer, error) {
+		ready := d.prewarmWarp(e)
+		waitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cancel()
+		if err := d.waitWarpPrewarm(waitCtx, e, ready); err != nil {
+			return nil, fmt.Errorf("waiting for WARP fallback: %w", err)
+		}
+		e.warpMu.Lock()
+		manager := e.warpManager
+		e.warpMu.Unlock()
+		if manager == nil {
+			return nil, errors.New("WARP engine is unavailable")
+		}
+		logx.Warn("direct upstream session failed; preparing TCP and UDP sessions to use WARP fallback err=%s", logx.Err(directErr))
+		return manager.DialContext, nil
+	}
+}
+
 // connectEngine is the first wake: it fetches the server list and a pass
 // (together), resolves "fastest" with that pass, selects the upstream, and
 // builds the controller with its first H2/H3 session. idle.wakeMu is held.
@@ -263,6 +288,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	if err := d.prepareWarp(ctx, e, &upstream); err != nil {
 		return nil, err
 	}
+	d.configureWarpFallback(e, &upstream)
 	withPass := upstream
 	withPass.Auth, withPass.Pass = auth, pass
 	controller, err := proxy.NewController(withPass)
@@ -365,6 +391,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	if err := d.prepareWarp(ctx, e, &cfg); err != nil {
 		return nil, err
 	}
+	d.configureWarpFallback(e, &cfg)
 	cfg.Auth, cfg.Pass = auth, pass
 	controller, err := proxy.NewController(cfg)
 	if err != nil && ctx.Err() == nil && e.cfg.Warp.Mode == config.WarpModeFallback {

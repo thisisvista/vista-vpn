@@ -102,6 +102,54 @@ func stepName(step string) string {
 // Guardian, account, DNS, or other control-plane connections.
 type UpstreamDialer func(context.Context, string, string) (net.Conn, error)
 
+// upstreamRoute is the controller's shared, replaceable route for new
+// Mozilla TCP sessions and CONNECT-UDP-over-H2 connections. Existing
+// connections are never migrated in place.
+type upstreamRoute struct {
+	current atomic.Pointer[UpstreamDialer]
+	initial UpstreamDialer
+}
+
+func newUpstreamRoute(initial UpstreamDialer) *upstreamRoute {
+	r := &upstreamRoute{initial: initial}
+	r.Set(initial)
+	return r
+}
+
+func (r *upstreamRoute) Set(dialer UpstreamDialer) {
+	if r == nil {
+		return
+	}
+	if dialer == nil {
+		r.current.Store(nil)
+		return
+	}
+	copy := dialer
+	r.current.Store(&copy)
+}
+
+func (r *upstreamRoute) Reset() {
+	if r != nil {
+		r.Set(r.initial)
+	}
+}
+
+func (r *upstreamRoute) UsingScoped() bool {
+	return r != nil && r.current.Load() != nil
+}
+
+// DialContext resolves the current route at dial time, so TCP and UDP
+// session factories observe the same route switch without rebuilding the
+// controller itself.
+func (r *upstreamRoute) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if r != nil {
+		if dialer := r.current.Load(); dialer != nil {
+			return (*dialer)(ctx, network, address)
+		}
+	}
+	return dialUpstream(ctx, address)
+}
+
 // dialUpstreamWith uses a controller-scoped route when supplied; otherwise it
 // preserves Vista's existing user-proxy and IP-version behavior.
 func dialUpstreamWith(ctx context.Context, address string, dialer UpstreamDialer) (net.Conn, error) {
@@ -162,4 +210,69 @@ func upstreamAddrs(ctx context.Context, host, step string) ([]netip.Addr, error)
 // noAddrsError is a step's lookup that found no address of its version.
 func noAddrsError(host, step string) error {
 	return fmt.Errorf("%s has no %s address", host, stepName(step))
+}
+
+
+// TestUpstreamRouteSwitchesDialerForNewConnections verifies that the shared
+// route selector changes the dialer seen by every newly created TCP-based
+// upstream connection, and can return to the original direct route.
+func TestUpstreamRouteSwitchesDialerForNewConnections(t *testing.T) {
+	var directCalls, warpCalls int
+	var peers []net.Conn
+	makeDialer := func(calls *int) UpstreamDialer {
+		return func(_ context.Context, network, address string) (net.Conn, error) {
+			if network != "tcp" || address != "mozilla.example:443" {
+				t.Fatalf("unexpected dial target: %s %s", network, address)
+			}
+			*calls = *calls + 1
+			local, peer := net.Pipe()
+			peers = append(peers, peer)
+			return local, nil
+		}
+	}
+	defer func() {
+		for _, peer := range peers {
+			_ = peer.Close()
+		}
+	}()
+
+	direct := makeDialer(&directCalls)
+	warp := makeDialer(&warpCalls)
+	route := newUpstreamRoute(direct)
+	dialer := UpstreamDialer(route.DialContext)
+
+	conn, err := dialUpstreamWith(context.Background(), "mozilla.example:443", dialer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+	if directCalls != 1 || warpCalls != 0 {
+		t.Fatalf("initial route calls: direct=%d WARP=%d", directCalls, warpCalls)
+	}
+
+	route.Set(warp)
+	if !route.UsingScoped() {
+		t.Fatal("expected scoped route to be active")
+	}
+	conn, err = dialUpstreamWith(context.Background(), "mozilla.example:443", dialer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+	if directCalls != 1 || warpCalls != 1 {
+		t.Fatalf("fallback route calls: direct=%d WARP=%d", directCalls, warpCalls)
+	}
+
+	route.Reset()
+	if route.UsingScoped() {
+		t.Fatal("expected reset to restore the initial direct route")
+	}
+	conn, err = dialUpstreamWith(context.Background(), "mozilla.example:443", dialer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.Close()
+	if directCalls != 2 || warpCalls != 1 {
+		t.Fatalf("restored route calls: direct=%d WARP=%d", directCalls, warpCalls)
+	}
 }

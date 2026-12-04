@@ -61,6 +61,10 @@ type ControllerConfig struct {
 	// DialUpstream routes only Mozilla TCP sessions through a scoped upstream.
 	// Nil preserves the existing process-wide resolver behavior.
 	DialUpstream UpstreamDialer
+	// OnUpstreamFailure may return a scoped route after a direct session
+	// rebuild fails. It is called only while the controller is still on its
+	// initial route; the callback must not change process-wide networking.
+	OnUpstreamFailure func(error) (UpstreamDialer, error)
 }
 
 type Controller struct {
@@ -80,9 +84,11 @@ type Controller struct {
 	failover *ServerFailover
 	fallback func() []Candidate
 
-	sessionFactory func(token string) (proxySession, error)
-	refreshSession func() error
-	accounts       *AccountPool
+	sessionFactory    func(token string) (proxySession, error)
+	refreshSession    func() error
+	accounts          *AccountPool
+	upstreamRoute     *upstreamRoute
+	onUpstreamFailure func(error) (UpstreamDialer, error)
 	// udp holds the connections that carry UDP (udp.go), opened when a client
 	// first sends some.
 	udp udpUpstream
@@ -126,22 +132,22 @@ type Controller struct {
 }
 
 func NewController(cfg ControllerConfig) (*Controller, error) {
-	var baseFactory func(target *url.URL, token string) (proxySession, error)
 	if cfg.UseH3 && cfg.DialUpstream != nil {
 		return nil, errors.New("HTTP/3 cannot use a TCP-only scoped upstream dialer")
 	}
-	if cfg.UseH3 {
-		baseFactory = func(target *url.URL, token string) (proxySession, error) {
+	route := newUpstreamRoute(cfg.DialUpstream)
+	routeDialer := UpstreamDialer(route.DialContext)
+	// Keep the configured direct transport until a scoped TCP-only route is
+	// selected. If WARP becomes the fallback later, new sessions switch to H2
+	// while already-open sessions drain normally.
+	baseFactory := func(target *url.URL, token string) (proxySession, error) {
+		if cfg.UseH3 && !route.UsingScoped() {
 			return newH3ProxySession(target, token, cfg.Timeout)
 		}
-	} else if cfg.UseH1 {
-		baseFactory = func(target *url.URL, token string) (proxySession, error) {
-			return newH1ProxySessionWithDialer(target, token, cfg.Timeout, cfg.DialUpstream)
+		if cfg.UseH1 && !route.UsingScoped() {
+			return newH1ProxySessionWithDialer(target, token, cfg.Timeout, routeDialer)
 		}
-	} else {
-		baseFactory = func(target *url.URL, token string) (proxySession, error) {
-			return newH2ProxySessionWithDialer(target, token, cfg.Timeout, cfg.DialUpstream)
-		}
+		return newH2ProxySessionWithDialer(target, token, cfg.Timeout, routeDialer)
 	}
 	sessions := cfg.Sessions
 	if sessions < 1 {
@@ -183,9 +189,11 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 		timeout:        cfg.Timeout,
 		auth:           cfg.Auth,
 		statusFile:     cfg.StatusFile,
-		accounts:       cfg.Accounts,
+		accounts:          cfg.Accounts,
+		upstreamRoute:     route,
+		onUpstreamFailure: cfg.OnUpstreamFailure,
 		udp: udpUpstream{dial: func(target *url.URL, timeout time.Duration) (*udpH2Conn, error) {
-			return dialUDPH2WithDialer(target, timeout, cfg.DialUpstream)
+			return dialUDPH2WithDialer(target, timeout, routeDialer)
 		}},
 		chosenLocation: cfg.ChosenLocation,
 		location:       cfg.Location,
@@ -210,6 +218,36 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 	}
 	controller.writeStatus("startup")
 	return controller, nil
+}
+
+// SetUpstreamDialer changes the route used by new TCP and
+// CONNECT-UDP-over-H2 upstream connections. Existing TCP tunnels drain; UDP
+// upstream connections are closed so their flows reopen through the new route.
+func (c *Controller) SetUpstreamDialer(dialer UpstreamDialer) {
+	c.mu.Lock()
+	if c.closed || c.upstreamRoute == nil {
+		c.mu.Unlock()
+		return
+	}
+	c.upstreamRoute.Set(dialer)
+	c.mu.Unlock()
+	c.udp.reset()
+}
+
+// resetUpstreamDialer restores the route configured when this controller was
+// created. A network-change reconnect therefore tries Direct first again in
+// Fallback mode, while WARP Always retains its configured WARP route.
+func (c *Controller) resetUpstreamDialer() {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return
+	}
+	if c.upstreamRoute != nil {
+		c.upstreamRoute.Reset()
+	}
+	c.mu.Unlock()
+	c.udp.reset()
 }
 
 func (c *Controller) OpenTunnel(authority string) (net.Conn, error) {
@@ -442,6 +480,9 @@ func (c *Controller) RetryNow() {
 // connection belongs to a network that is gone, and finding that out
 // request by request takes time. No new pass is needed.
 func (c *Controller) Reconnect() error {
+	c.renewMu.Lock()
+	defer c.renewMu.Unlock()
+
 	c.mu.Lock()
 	old := c.current
 	if c.closed || old == nil || old.rawToken == "" || !time.Now().Before(old.expiresAt) {
@@ -450,8 +491,8 @@ func (c *Controller) Reconnect() error {
 	}
 	token, expiresAt := old.rawToken, old.expiresAt
 	c.mu.Unlock()
-	c.udp.reset()
-	session, err := c.sessionFactory(token)
+	c.resetUpstreamDialer()
+	session, err := c.dialSession(token)
 	if err != nil {
 		return err
 	}
