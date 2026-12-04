@@ -300,7 +300,7 @@ type Network struct {
 // itself: Mozilla's Fastly proxy servers and the account, Guardian, and
 // server-list APIs. Names that SOCKS clients send are resolved by Mozilla's
 // exit, not here.
-// Warp selects the optional Aether-backed upstream mode. It is off by default.
+// Warp selects the Aether-backed upstream mode. Android defaults to Direct-first automatic fallback.
 type Warp struct {
 	Mode string `json:"mode"`
 }
@@ -356,7 +356,7 @@ func Default() Config {
 			Enabled: true,
 			Listen:  DefaultDashboardListen,
 		},
-		Warp: Warp{Mode: WarpModeOff},
+		Warp: Warp{Mode: WarpModeFallback},
 		Network: Network{
 			APIRelayEnabled:    true,
 			SharedRelayEnabled: false,
@@ -497,6 +497,13 @@ func Load(path string) (cfg Config, created bool, err error) {
 	}
 	if cfg.Version > CurrentVersion {
 		return Config{}, false, fmt.Errorf("%s has config version %d; this build supports up to %d", path, cfg.Version, CurrentVersion)
+	}
+	// WARP fallback is automatic by default. Older releases persisted
+	// "off" as their default, so migrate that legacy value instead of
+	// leaving existing Android installs in manual-off mode.
+	if cfg.Warp.Mode == "" || cfg.Warp.Mode == WarpModeOff {
+		cfg.Warp.Mode = WarpModeFallback
+		rewrite = true
 	}
 	// The recommended location is the empty country; "REC" (its server-list
 	// code) and "recommended" mean the same.
