@@ -59,7 +59,8 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 		}
 	}
 	upstream.DialUpstream = warpManager.DialContext
-	// Aether's local SOCKS5 route is TCP-only; never try QUIC/H3 through it.
+	// The scoped TCP dialer is TCP-only, so Mozilla's TCP sessions use H2.
+	// UDP uses the separate local SOCKS5 UDP ASSOCIATE route below.
 	upstream.UseH3 = false
 	e.transport = "h2"
 	logx.Info("WARP Always is ready; Mozilla upstream uses the loopback Aether route")
