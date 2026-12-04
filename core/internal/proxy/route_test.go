@@ -397,10 +397,16 @@ func TestWARPUDPRouteCarriesOnlyUnlistedPortsByDefault(t *testing.T) {
 		return emptyRouteTestUDPTunnel{}, nil
 	}, false, func() bool { return warpActive.Load() })
 
+	if routed.WarpCarriesUDP() {
+		t.Fatal("prewarmed WARP was reported as carrying UDP")
+	}
 	if _, err := routed.OpenUDP("1.2.3.4:19302", ""); !errors.Is(err, ErrUDPPort) {
 		t.Fatalf("prewarmed WARP carried UDP before activation: %v", err)
 	}
 	warpActive.Store(true)
+	if !routed.WarpCarriesUDP() {
+		t.Fatal("active WARP UDP route was not reported")
+	}
 	for _, authority := range []string{"1.2.3.4:19302", "1.2.3.4:3478"} {
 		tunnel, err := routed.OpenUDP(authority, "")
 		if err != nil {
@@ -416,6 +422,9 @@ func TestWARPUDPRouteCarriesOnlyUnlistedPortsByDefault(t *testing.T) {
 	}
 
 	warpActive.Store(false)
+	if routed.WarpCarriesUDP() {
+		t.Fatal("inactive WARP UDP route was still reported")
+	}
 	if _, err := routed.OpenUDP("1.2.3.4:19302", ""); !errors.Is(err, ErrUDPPort) {
 		t.Fatalf("an unlisted port without WARP was not refused: %v", err)
 	}
