@@ -96,15 +96,16 @@ func (p *AccountPool) ActiveName() string {
 // AcquirePassPreferred tries the supplied route first when prefer is true,
 // then falls back to the ordinary control-plane route. The account-pool
 // selection and retry policy remain shared by both attempts.
-func (p *AccountPool) AcquirePassPreferred(ctx context.Context, endpoint string, transport http.RoundTripper, prefer bool) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
+func (p *AccountPool) AcquirePassPreferred(ctx context.Context, endpoint string, transport http.RoundTripper, prefer bool) (*runtimeAuth, *guardian.ProxyPassInfo, bool, error) {
 	if prefer && transport != nil {
 		auth, pass, err := p.AcquirePassWithTransport(ctx, endpoint, transport)
 		if err == nil {
-			return auth, pass, nil
+			return auth, pass, true, nil
 		}
 		logx.Warn("preferred Guardian route failed; retrying with the default route err=%s", logx.Err(err))
 	}
-	return p.AcquirePass(ctx, endpoint)
+	auth, pass, err := p.AcquirePass(ctx, endpoint)
+	return auth, pass, false, err
 }
 
 func (p *AccountPool) AcquirePass(ctx context.Context, endpoint string) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
