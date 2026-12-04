@@ -34,7 +34,7 @@ func (h *fakeHost) TunPrograms() []config.TunProgram {
 	defer h.mu.Unlock()
 	return slices.Clone(h.programs)
 }
-func (h *fakeHost) VPNUDPPorts() []proxy.PortRange { return []proxy.PortRange{{From: 3478, To: 3478}} }
+func (h *fakeHost) TunUDPPorts() []proxy.PortRange { return []proxy.PortRange{{From: 3478, To: 3478}} }
 func (h *fakeHost) setPrograms(p ...config.TunProgram) {
 	h.mu.Lock()
 	h.programs = p
