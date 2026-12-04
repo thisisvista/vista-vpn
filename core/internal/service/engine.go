@@ -184,6 +184,7 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 			return nil, errors.New("WARP engine is unavailable")
 		}
 		logx.Warn("direct upstream session failed; preparing TCP and UDP sessions to use WARP fallback err=%s", logx.Err(directErr))
+		d.rememberCurrentNetworkNeedsWarp()
 		return manager.DialContext, nil
 	}
 }
@@ -194,7 +195,9 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
 	cfg := e.cfg
 	var warpReady <-chan struct{}
-	if cfg.Warp.Mode == config.WarpModeFallback {
+	if cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp() {
+		// Networks previously recorded as requiring WARP get it ready early;
+		// unknown networks remain Direct-first without a background sidecar.
 		warpReady = d.prewarmWarp(e)
 	}
 	server := strings.TrimSpace(cfg.Proxy.Server)
@@ -206,6 +209,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
 	cancel()
 	if err != nil && cfg.Warp.Mode == config.WarpModeFallback {
+		if warpReady == nil {
+			warpReady = d.prewarmWarp(e)
+		}
 		logx.Warn("Guardian pass request failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
 			e.warpMu.Lock()
@@ -219,6 +225,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 				transport := controlplane.NewTransport(manager.DialContext)
 				auth, pass, err = d.pool.AcquirePassWithTransport(retryCtx, e.upstream.Guardian, transport)
 				retryCancel()
+				if err == nil {
+					d.rememberCurrentNetworkNeedsWarp()
+				}
 			}
 			if err != nil {
 				logx.Warn("Guardian pass retry after WARP startup failed err=%s", logx.Err(err))
