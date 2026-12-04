@@ -212,6 +212,19 @@ func NetworkChanged(connected bool) {
 	netstate.Report(connected)
 }
 
+// NetworkChangedWithIdentity reports a one-way Android network fingerprint.
+// The fingerprint is generated locally; raw network details are not sent.
+func NetworkChangedWithIdentity(connected bool, identity string) {
+	mu.Lock()
+	d := running
+	mu.Unlock()
+	if d != nil {
+		d.NetworkChangedWithIdentity(connected, identity)
+		return
+	}
+	netstate.Report(connected)
+}
+
 // LastError is why the core last stopped by itself, or "".
 func LastError() string {
 	mu.Lock()
