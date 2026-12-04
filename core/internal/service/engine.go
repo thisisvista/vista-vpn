@@ -503,7 +503,16 @@ func (d *Daemon) updateWarpUDP(engine *proxyEngine, controller *proxy.Controller
 		manager := engine.warpManager
 		engine.warpMu.Unlock()
 		if manager != nil && manager.Running() && manager.Endpoint() != "" {
-			engine.routed.SetWarpUDP(d.warpUDPOpener(engine), false)
+			active := func() bool {
+				if !controller.UsesScopedUpstream() {
+					return false
+				}
+				engine.warpMu.Lock()
+				current := engine.warpManager
+				engine.warpMu.Unlock()
+				return current != nil && current.Running() && current.Endpoint() != ""
+			}
+			engine.routed.SetWarpUDP(d.warpUDPOpener(engine), false, active)
 			return
 		}
 	}
