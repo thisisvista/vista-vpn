@@ -36,7 +36,7 @@ type tunHost interface {
 	ReconnectUpstream()
 	TunPrograms() []config.TunProgram
 	TunMTU() int
-	VPNUDPPorts() []proxy.PortRange
+	TunUDPPorts() []proxy.PortRange
 	NoteRefusedUDP(program, path string)
 }
 
@@ -195,7 +195,7 @@ func (t *tunSync) syncUDPPorts() {
 	if t.conn == nil || t.protocol < 4 {
 		return
 	}
-	ports := tunUDPPorts(t.host.VPNUDPPorts())
+	ports := tunUDPPorts(t.host.TunUDPPorts())
 	if slices.Equal(ports, t.udpPorts) {
 		return
 	}
@@ -252,7 +252,7 @@ func (t *tunSync) start(ctx context.Context) {
 	}
 	// A service of an older protocol ignores the programs, or the UDP.
 	programs := tunPrograms(t.host.TunPrograms())
-	udpPorts := tunUDPPorts(t.host.VPNUDPPorts())
+	udpPorts := tunUDPPorts(t.host.TunUDPPorts())
 	// tun.mtu; a service of an older protocol keeps its own.
 	reply, err := t.ask(conn, tunapi.Message{Type: tunapi.TypeOpen, Proxy: addr, Username: user, Password: password, Programs: programs, UDPPorts: udpPorts, MTU: t.host.TunMTU()})
 	if err == nil && (reply.Type != tunapi.TypeOpened || reply.Interface == nil) {
