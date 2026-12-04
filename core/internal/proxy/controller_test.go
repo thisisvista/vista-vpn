@@ -376,3 +376,30 @@ func TestDialSessionSwitchesToFallbackAfterDirectFailure(t *testing.T) {
 		t.Fatalf("expected UDP upstream connections to reset on route switch, generation=%d", generation)
 	}
 }
+
+
+func TestSwitchUpstreamToFallbackIsIdempotent(t *testing.T) {
+	route := newUpstreamRoute(nil)
+	var callbackCalls int
+	controller := &Controller{
+		upstreamRoute: route,
+		onUpstreamFailure: func(error) (UpstreamDialer, error) {
+			callbackCalls++
+			return func(context.Context, string, string) (net.Conn, error) {
+				return nil, errors.New("test dialer")
+			}, nil
+		},
+	}
+
+	switched, err := controller.switchUpstreamToFallback(errors.New("direct route failed"))
+	if err != nil || !switched {
+		t.Fatalf("first fallback switch = (%t, %v), want (true, nil)", switched, err)
+	}
+	switched, err = controller.switchUpstreamToFallback(errors.New("another direct route failed"))
+	if err != nil || switched {
+		t.Fatalf("second fallback switch = (%t, %v), want (false, nil)", switched, err)
+	}
+	if callbackCalls != 1 {
+		t.Fatalf("fallback callback called %d times, want once", callbackCalls)
+	}
+}

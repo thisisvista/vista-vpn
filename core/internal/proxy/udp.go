@@ -227,7 +227,9 @@ func (c *Controller) OpenUDP(authority, _ string) (UDPTunnel, error) {
 					return nil, fmt.Errorf("switching UDP upstream to WARP fallback: %w", fallbackErr)
 				} else if switched {
 					// The shared route and UDP connection pool were reset;
-					// retry this flow on the WARP-backed H2 connection.
+					// retry once on the WARP-backed H2 connection, even if
+					// the direct attempt used the final retry slot.
+					attempt--
 					continue
 				}
 				continue
