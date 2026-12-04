@@ -152,12 +152,11 @@ class CoreService : VpnService() {
                 val identity = networkFingerprint(
                     getSystemService(ConnectivityManager::class.java), network
                 )
-                if (identity.isNotEmpty()) {
-                    mobile.Mobile.networkChangedWithIdentity(true, identity)
-                } else if (changed) {
-                    mobile.Mobile.networkChanged(true)
-                }
-                if (changed || identity.isNotEmpty()) reportedDown = false
+                // Always send the identity, including an empty one: if Android
+                // cannot fingerprint this network, clear any previous network's
+                // preference rather than accidentally reusing it.
+                mobile.Mobile.networkChangedWithIdentity(true, identity)
+                reportedDown = false
                 if (offline) {
                     offline = false
                     refreshNotification()
