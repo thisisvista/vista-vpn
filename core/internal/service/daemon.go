@@ -615,6 +615,7 @@ var networkSettleSteps = []time.Duration{0, time.Second, 2 * time.Second, 4 * ti
 // another engine, or another controller takes over.
 func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Controller, change uint64) {
 	controller.RetryNow()
+	engine.fellBackToH2.Store(false)
 	var err error
 	for _, wait := range networkSettleSteps {
 		select {

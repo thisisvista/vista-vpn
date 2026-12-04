@@ -183,6 +183,7 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 			return nil, errors.New("WARP engine is unavailable")
 		}
 		logx.Warn("direct upstream session failed; preparing TCP and UDP sessions to use WARP fallback err=%s", logx.Err(directErr))
+		e.fellBackToH2.Store(true)
 		return manager.DialContext, nil
 	}
 }
@@ -387,6 +388,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			}
 		}
 	}
+	e.fellBackToH2.Store(false)
 	cfg := e.upstream
 	if err := d.prepareWarp(ctx, e, &cfg); err != nil {
 		return nil, err

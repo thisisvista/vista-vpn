@@ -102,6 +102,7 @@ type Controller struct {
 	trafficSinceReading atomic.Int64
 	quotaCheckNow       chan struct{}
 
+	routeMu    sync.Mutex
 	renewMu    sync.Mutex
 	mu         sync.Mutex
 	auth       *runtimeAuth
@@ -220,24 +221,62 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 	return controller, nil
 }
 
-// SetUpstreamDialer changes the route used by new TCP and
-// CONNECT-UDP-over-H2 upstream connections. Existing TCP tunnels drain; UDP
-// upstream connections are closed so their flows reopen through the new route.
-func (c *Controller) SetUpstreamDialer(dialer UpstreamDialer) {
+// setUpstreamDialer changes the shared route for new TCP and
+// CONNECT-UDP-over-H2 connections. Existing TCP tunnels drain; UDP upstream
+// connections are closed so their flows reopen through the new route.
+func (c *Controller) setUpstreamDialer(dialer UpstreamDialer) bool {
 	c.mu.Lock()
 	if c.closed || c.upstreamRoute == nil {
 		c.mu.Unlock()
-		return
+		return false
 	}
 	c.upstreamRoute.Set(dialer)
 	c.mu.Unlock()
 	c.udp.reset()
+	return true
+}
+
+// SetUpstreamDialer changes the route used by new upstream connections.
+func (c *Controller) SetUpstreamDialer(dialer UpstreamDialer) {
+	c.routeMu.Lock()
+	defer c.routeMu.Unlock()
+	c.setUpstreamDialer(dialer)
+}
+
+// switchUpstreamToFallback serializes fallback activation so concurrent TCP
+// and UDP failures cannot race to replace the route or reset its connections.
+func (c *Controller) switchUpstreamToFallback(cause error) (bool, error) {
+	c.routeMu.Lock()
+	defer c.routeMu.Unlock()
+
+	c.mu.Lock()
+	closed, route, callback := c.closed, c.upstreamRoute, c.onUpstreamFailure
+	c.mu.Unlock()
+	if closed {
+		return false, ErrNoUsableSession
+	}
+	if route == nil || callback == nil || route.UsingScoped() {
+		return false, nil
+	}
+	dialer, err := callback(cause)
+	if err != nil {
+		return false, err
+	}
+	if dialer == nil {
+		return false, nil
+	}
+	if !c.setUpstreamDialer(dialer) {
+		return false, ErrNoUsableSession
+	}
+	return true, nil
 }
 
 // resetUpstreamDialer restores the route configured when this controller was
 // created. A network-change reconnect therefore tries Direct first again in
 // Fallback mode, while WARP Always retains its configured WARP route.
 func (c *Controller) resetUpstreamDialer() {
+	c.routeMu.Lock()
+	defer c.routeMu.Unlock()
 	c.mu.Lock()
 	if c.closed {
 		c.mu.Unlock()

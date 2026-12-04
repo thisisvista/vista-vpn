@@ -220,6 +220,16 @@ func (c *Controller) OpenUDP(authority, _ string) (UDPTunnel, error) {
 				if errors.Is(err, errUDPBusy) || errors.Is(err, ErrNoUsableSession) {
 					return nil, err
 				}
+				if switched, fallbackErr := c.switchUpstreamToFallback(err); fallbackErr != nil {
+					if errors.Is(fallbackErr, ErrNoUsableSession) {
+						return nil, fallbackErr
+					}
+					return nil, fmt.Errorf("switching UDP upstream to WARP fallback: %w", fallbackErr)
+				} else if switched {
+					// The shared route and UDP connection pool were reset;
+					// retry this flow on the WARP-backed H2 connection.
+					continue
+				}
 				continue
 			}
 			switch connectErr.statusCode {

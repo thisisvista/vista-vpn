@@ -580,23 +580,19 @@ func (c *Controller) dialSession(token string) (proxySession, error) {
 	// A direct route can fail after a session was already established. Ask
 	// the service for its prewarmed fallback, atomically switch the shared
 	// TCP/UDP dialer, and retry this session on the same controller.
-	if c.onUpstreamFailure != nil && c.upstreamRoute != nil && !c.upstreamRoute.UsingScoped() {
-		fallbackDialer, fallbackErr := c.onUpstreamFailure(err)
-		if fallbackErr != nil {
-			logx.Warn("direct upstream failed and its fallback is unavailable err=%s fallback_err=%s", logx.Err(err), logx.Err(fallbackErr))
-		} else if fallbackDialer != nil {
-			c.SetUpstreamDialer(fallbackDialer)
-			if c.isClosed() {
-				return nil, ErrNoUsableSession
-			}
-			fallbackSession, warpErr := c.sessionFactory(token)
-			if warpErr == nil {
-				logx.Info("upstream session recovered through the fallback route")
-				return fallbackSession, nil
-			}
-			err = fmt.Errorf("direct upstream failed: %w; fallback session failed: %v", err, warpErr)
-			logx.Warn("upstream fallback session failed err=%s", logx.Err(warpErr))
+	if switched, fallbackErr := c.switchUpstreamToFallback(err); fallbackErr != nil {
+		if errors.Is(fallbackErr, ErrNoUsableSession) {
+			return nil, fallbackErr
 		}
+		logx.Warn("direct upstream failed and its fallback is unavailable err=%s fallback_err=%s", logx.Err(err), logx.Err(fallbackErr))
+	} else if switched {
+		fallbackSession, warpErr := c.sessionFactory(token)
+		if warpErr == nil {
+			logx.Info("upstream session recovered through the fallback route")
+			return fallbackSession, nil
+		}
+		err = fmt.Errorf("direct upstream failed: %w; fallback session failed: %v", err, warpErr)
+		logx.Warn("upstream fallback session failed err=%s", logx.Err(warpErr))
 	}
 	return nil, err
 }

@@ -124,8 +124,8 @@ func TestUpstreamRouteSwitchesDialerForNewConnections(t *testing.T) {
 	}
 
 	route.Reset()
-	if route.UsingScoped() {
-		t.Fatal("expected reset to restore the initial direct route")
+	if !route.UsingScoped() {
+		t.Fatal("expected reset to restore the configured initial dialer")
 	}
 	conn, err = dialUpstreamWith(context.Background(), "mozilla.example:443", dialer)
 	if err != nil {
