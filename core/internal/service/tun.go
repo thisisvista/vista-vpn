@@ -211,6 +211,11 @@ func (d *Daemon) TunUDPPorts() []proxy.PortRange {
 			warpActive = e.fellBackToH2.Load()
 		}
 	}
+	return tunUDPPorts(cfg, warpActive)
+}
+
+// tunUDPPorts is the route-aware UDP port set, separated for direct tests.
+func tunUDPPorts(cfg config.Config, warpActive bool) []proxy.PortRange {
 	if !warpActive {
 		ports := proxy.UDPPorts()
 		if cfg.Tun.QUIC {
