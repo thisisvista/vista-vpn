@@ -59,9 +59,13 @@ func (d *Daemon) warpStatus(mode string, engine *proxyEngine) *WarpStatus {
 	}
 	engine.warpMu.Unlock()
 	ready := manager != nil && manager.Running()
-	active := false
+	usingScoped := false
 	if controller := engine.currentController(); controller != nil {
-		active = controller.UsesScopedUpstream()
+		usingScoped = controller.UsesScopedUpstream()
+	}
+	active := ready && usingScoped
+	if usingScoped && !ready && startErr == nil {
+		startErr = errors.New("WARP route selected while the engine is not running")
 	}
 	return &WarpStatus{
 		Mode: mode, State: warpStatusState(ready, starting, active, startErr),
