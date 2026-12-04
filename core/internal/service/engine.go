@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -206,9 +207,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 
 	listed := make(chan []serverlist.Country, 1)
 	go func() { listed <- d.refreshLocations(cfg) }()
-	var auth proxy.Auth
-	var pass proxy.Pass
-	var err error
+	var preferredTransport http.RoundTripper
 	warpPassAttempted := false
 	if knownWarp {
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
@@ -216,19 +215,15 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			manager := e.warpManager
 			e.warpMu.Unlock()
 			if manager != nil {
+				preferredTransport = controlplane.NewTransport(manager.DialContext)
 				warpPassAttempted = true
 				logx.Info("this network previously needed WARP; requesting the Guardian pass through WARP first")
-				passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-				auth, pass, err = d.pool.AcquirePassWithTransport(passCtx, e.upstream.Guardian, controlplane.NewTransport(manager.DialContext))
-				cancel()
 			}
 		}
 	}
-	if !warpPassAttempted || err != nil {
-		passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-		auth, pass, err = d.pool.AcquirePass(passCtx, e.upstream.Guardian)
-		cancel()
-	}
+	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
+	auth, pass, err := d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
+	cancel()
 	if err != nil && cfg.Warp.Mode == config.WarpModeFallback && !warpPassAttempted {
 		if warpReady == nil {
 			warpReady = d.prewarmWarp(e)
