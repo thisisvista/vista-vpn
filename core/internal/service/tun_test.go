@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
+	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
 // status is the TUN's state as GET /api/status reports it.
@@ -96,5 +97,34 @@ func TestTheRefusedProgramShowsWhileTheTUNRuns(t *testing.T) {
 	d.SetTunStatus(TunStatus{State: TunOn})
 	if s := status(t, d); s.RefusedUDP != "" {
 		t.Fatalf("the TUN off kept %q", s.RefusedUDP)
+	}
+}
+
+func TestTUNUDPPortsFollowTheActiveRoute(t *testing.T) {
+	cfg := config.Default()
+	normal := tunUDPPorts(cfg, false)
+	wantNormal := []proxy.PortRange{
+		{From: 80, To: 80},
+		{From: 3478, To: 3478},
+		{From: 8080, To: 8080},
+		{From: 8443, To: 8443},
+		{From: 49152, To: 65534},
+	}
+	if !slices.Equal(normal, wantNormal) {
+		t.Fatalf("normal UDP ports %+v, want %+v", normal, wantNormal)
+	}
+
+	warp := tunUDPPorts(cfg, true)
+	wantWarp := []proxy.PortRange{{From: 1, To: 442}, {From: 444, To: 65535}}
+	if !slices.Equal(warp, wantWarp) {
+		t.Fatalf("WARP UDP ports %+v, want %+v", warp, wantWarp)
+	}
+
+	cfg.Tun.QUIC = true
+	if got, want := tunUDPPorts(cfg, false), proxy.UDPPorts(); !slices.Equal(got, want) {
+		t.Fatalf("normal QUIC UDP ports %+v, want %+v", got, want)
+	}
+	if got, want := tunUDPPorts(cfg, true), []proxy.PortRange{{From: 1, To: 65535}}; !slices.Equal(got, want) {
+		t.Fatalf("WARP QUIC UDP ports %+v, want %+v", got, want)
 	}
 }
