@@ -357,7 +357,13 @@ func (o *RoutedOpener) OpenUDP(authority, clientKey string) (UDPTunnel, error) {
 		return countedUDPTunnel{UDPTunnel: newDNSUDPTunnel(o.exchange), up: &o.meter.up, down: &o.meter.down, route: RouteVPN}, nil
 	}
 	if !UDPPortAllowed(port) {
-		return nil, ErrUDPPort
+		// A scoped Aether/WARP route carries UDP through CONNECT-UDP over
+		// H2 on ports beyond Mozilla's normal allowlist. Direct routes keep
+		// the ordinary Mozilla port restriction.
+		scoped, ok := o.upstream.(interface{ UsesScopedUpstream() bool })
+		if !ok || !scoped.UsesScopedUpstream() {
+			return nil, ErrUDPPort
+		}
 	}
 	opener, ok := o.upstream.(udpTunnelOpener)
 	if !ok {
