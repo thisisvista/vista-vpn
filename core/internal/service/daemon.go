@@ -628,6 +628,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		}
 		if err = controller.Reconnect(); err == nil {
 			engine.fellBackToH2.Store(controller.UsesScopedUpstream())
+			d.updateWarpUDP(engine, controller)
 			logx.Info("reconnected to Mozilla on the new network")
 			d.autoTest(engine, "network changed")
 			return
