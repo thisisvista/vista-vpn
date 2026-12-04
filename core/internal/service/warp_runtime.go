@@ -14,10 +14,10 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
-// prepareWarp starts the optional Aether sidecar for WARP Always and scopes
+// prepareWarp configures the Aether sidecar for WARP Always and scopes
 // Mozilla's upstream dials to its loopback SOCKS5 endpoint. Guardian and
-// control-plane requests keep using the existing resolver. Fallback remains
-// deliberately unavailable until direct-first retry and recovery are wired.
+// control-plane requests keep using the existing resolver. Fallback is
+// prewarmed separately and is selected only after the direct route fails.
 func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *proxy.ControllerConfig) error {
 	switch e.cfg.Warp.Mode {
 	case "", config.WarpModeOff:
