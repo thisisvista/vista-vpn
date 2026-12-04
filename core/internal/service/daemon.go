@@ -188,6 +188,10 @@ type Daemon struct {
 	// program's system proxy, nil while this program's is in place.
 	systemProxyTaken atomic.Pointer[SystemProxyTaken]
 
+	networkIdentityMu sync.RWMutex
+	networkIdentity   string
+	networkMemoryMu   sync.Mutex
+
 	mu  sync.Mutex
 	cfg config.Config
 	// off keeps the proxy engine stopped (SetOn); Off sets it before Run.
@@ -537,8 +541,29 @@ func (d *Daemon) ProxyEndpoint() (addr, user, password string) {
 // (network.wait_for_network). Either way the last connection test no longer
 // says anything about the connection (StatusView.NetworkChangedAt).
 func (d *Daemon) NetworkChanged(up bool) {
+	if !up {
+		d.networkIdentityMu.Lock()
+		d.networkIdentity = ""
+		d.networkIdentityMu.Unlock()
+	}
 	netstate.Report(up)
 	d.networkChange(up)
+}
+
+// NetworkChangedWithIdentity reports Android's current network using a
+// one-way local fingerprint. Raw gateway and DNS values never leave Android.
+func (d *Daemon) NetworkChangedWithIdentity(up bool, identity string) {
+	if !validNetworkIdentity(identity) {
+		identity = ""
+	}
+	d.networkIdentityMu.Lock()
+	changed := d.networkIdentity != identity
+	d.networkIdentity = identity
+	d.networkIdentityMu.Unlock()
+	netstate.Report(up)
+	if changed || !up {
+		d.networkChange(up)
+	}
 }
 
 // networkChange acts on a network change, reported by the phone or seen by
