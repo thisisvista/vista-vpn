@@ -17,6 +17,7 @@
 // Protocol 2 added the programs that skip the VPN (open's Programs, and
 // programs to change them while the TUN runs) and udp_refused. Protocol 3
 // added open's UDPPorts: the UDP the core takes, on the proxy's UDP ASSOCIATE.
+// Protocol 4 added udp_ports, to change them while the TUN runs.
 package tunapi
 
 import (
