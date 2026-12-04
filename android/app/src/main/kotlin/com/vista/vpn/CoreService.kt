@@ -10,6 +10,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -161,6 +162,14 @@ class CoreService : VpnService() {
                     offline = false
                     refreshNotification()
                 }
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                if (network != current) return
+                val identity = networkFingerprint(
+                    getSystemService(ConnectivityManager::class.java), network
+                )
+                mobile.Mobile.networkChangedWithIdentity(true, identity)
             }
 
             override fun onLost(network: Network) {
