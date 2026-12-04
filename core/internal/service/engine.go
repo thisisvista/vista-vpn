@@ -491,6 +491,25 @@ func (e *proxyEngine) serverSwitched(next proxy.Candidate) {
 	e.idle.mu.Unlock()
 }
 
+// updateWarpUDP activates the per-engine Aether UDP route only while the
+// controller actually uses the scoped WARP upstream. A prewarmed fallback
+// must not carry UDP while Direct is still active.
+func (d *Daemon) updateWarpUDP(engine *proxyEngine, controller *proxy.Controller) {
+	if engine == nil || engine.routed == nil {
+		return
+	}
+	if controller != nil && controller.UsesScopedUpstream() {
+		engine.warpMu.Lock()
+		manager := engine.warpManager
+		engine.warpMu.Unlock()
+		if manager != nil && manager.Running() && manager.Endpoint() != "" {
+			engine.routed.SetWarpUDP(d.warpUDPOpener(engine), false)
+			return
+		}
+	}
+	engine.routed.SetWarpUDP(nil, false)
+}
+
 // runController makes controller the engine's upstream and starts its
 // renewal and quota loops. It returns false, closing controller, when the
 // engine has stopped meanwhile.
@@ -499,6 +518,7 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 	controller.OnSessionRebuilt = func() {
 		if engine.currentController() == controller && d.currentEngine() == engine {
 			engine.fellBackToH2.Store(controller.UsesScopedUpstream())
+			d.updateWarpUDP(engine, controller)
 			d.autoTest(engine, "session rebuilt")
 		}
 	}
@@ -514,6 +534,7 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 	engine.idle.wakeErr, engine.idle.wakeCode, engine.idle.wakeFailedAt = nil, "", time.Time{}
 	engine.idle.wakeRetryAt, engine.idle.wakeFailures, engine.idle.wakeLasting = time.Time{}, 0, false
 	engine.idle.mu.Unlock()
+	d.updateWarpUDP(engine, controller)
 	go controller.RunRenewalLoop()
 	go controller.RunQuotaMonitorLoop()
 	// The startup routing update may have run while the engine was asleep,
