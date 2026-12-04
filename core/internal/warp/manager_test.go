@@ -78,26 +78,29 @@ func TestStartWaitsForSOCKSReadinessAndStopReapsChild(t *testing.T) {
 	}
 }
 
-func TestStartUsesHTTP2AndEnvironmentForConfiguredUpstream(t *testing.T) {
-	manager, _, args, env := testManager(t, func(context.Context, string) error { return nil })
-	upstream := "socks5://user:secret@127.0.0.1:1080"
-	_, err := manager.Start(context.Background(), Options{UpstreamURL: upstream})
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer manager.Stop()
-	joinedArgs := strings.Join(args(), " ")
-	if strings.Contains(joinedArgs, "secret") || !strings.Contains(joinedArgs, "--h2") || strings.Contains(joinedArgs, "--h3") || !strings.Contains(joinedArgs, "--dual") {
-		t.Fatalf("unexpected command arguments: %q", joinedArgs)
-	}
-	found := false
-	for _, item := range env() {
-		if item == "AETHER_UPSTREAM="+upstream {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("expected upstream URL in AETHER_UPSTREAM environment")
+func TestStartUsesHTTP2ForDirectAndConfiguredUpstream(t *testing.T) {
+	for _, upstream := range []string{"", "socks5://user:secret@127.0.0.1:1080"} {
+		t.Run(map[bool]string{true: "configured_upstream", false: "direct"}[upstream != ""], func(t *testing.T) {
+			manager, _, args, env := testManager(t, func(context.Context, string) error { return nil })
+			_, err := manager.Start(context.Background(), Options{UpstreamURL: upstream})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer manager.Stop()
+			joinedArgs := strings.Join(args(), " ")
+			if strings.Contains(joinedArgs, "secret") || !strings.Contains(joinedArgs, "--h2") || strings.Contains(joinedArgs, "--h3") || !strings.Contains(joinedArgs, "--dual") {
+				t.Fatalf("unexpected command arguments: %q", joinedArgs)
+			}
+			found := false
+			for _, item := range env() {
+				if item == "AETHER_UPSTREAM="+upstream {
+					found = true
+				}
+			}
+			if found != (upstream != "") {
+				t.Fatalf("AETHER_UPSTREAM present=%v, want %v", found, upstream != "")
+			}
+		})
 	}
 }
 
