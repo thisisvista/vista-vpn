@@ -38,3 +38,23 @@ func TestValidNetworkIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkWarpMemoryPersistsAcrossDaemonRestart(t *testing.T) {
+	dir := t.TempDir()
+	identity := strings.Repeat("c", 64)
+
+	first := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: identity}
+	first.rememberCurrentNetworkNeedsWarp()
+
+	restarted := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: identity}
+	if !restarted.networkNeedsWarp() {
+		t.Fatal("expected WARP preference to survive a daemon restart")
+	}
+
+	restarted.networkIdentityMu.Lock()
+	restarted.networkIdentity = strings.Repeat("d", 64)
+	restarted.networkIdentityMu.Unlock()
+	if restarted.networkNeedsWarp() {
+		t.Fatal("persisted WARP preference must not apply to a different network")
+	}
+}
