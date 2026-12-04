@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
+	"github.com/thisisvista/vista-vpn/core/internal/controlplane"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 	"github.com/thisisvista/vista-vpn/core/internal/serverlist"
@@ -207,10 +208,18 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	if err != nil && cfg.Warp.Mode == config.WarpModeFallback {
 		logx.Warn("Guardian pass request failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
-			logx.Info("WARP is ready; retrying the Guardian pass request on its direct control-plane route")
-			retryCtx, retryCancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-			auth, pass, err = d.pool.AcquirePass(retryCtx, e.upstream.Guardian)
-			retryCancel()
+			e.warpMu.Lock()
+			manager := e.warpManager
+			e.warpMu.Unlock()
+			if manager == nil {
+				err = errors.New("WARP engine is unavailable for Guardian fallback")
+			} else {
+				logx.Info("WARP is ready; retrying the Guardian pass request through WARP")
+				retryCtx, retryCancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
+				transport := controlplane.NewTransport(manager.DialContext)
+				auth, pass, err = d.pool.AcquirePassWithTransport(retryCtx, e.upstream.Guardian, transport)
+				retryCancel()
+			}
 			if err != nil {
 				logx.Warn("Guardian pass retry after WARP startup failed err=%s", logx.Err(err))
 			} else {
@@ -396,10 +405,18 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	if err != nil && e.cfg.Warp.Mode == config.WarpModeFallback {
 		logx.Warn("Guardian pass renewal failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
-			logx.Info("WARP is ready; retrying the Guardian pass renewal on its direct control-plane route")
-			retryCtx, retryCancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-			auth, pass, err = d.pool.AcquirePass(retryCtx, e.upstream.Guardian)
-			retryCancel()
+			e.warpMu.Lock()
+			manager := e.warpManager
+			e.warpMu.Unlock()
+			if manager == nil {
+				err = errors.New("WARP engine is unavailable for Guardian renewal fallback")
+			} else {
+				logx.Info("WARP is ready; retrying the Guardian pass renewal through WARP")
+				retryCtx, retryCancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
+				transport := controlplane.NewTransport(manager.DialContext)
+				auth, pass, err = d.pool.AcquirePassWithTransport(retryCtx, e.upstream.Guardian, transport)
+				retryCancel()
+			}
 			if err != nil {
 				logx.Warn("Guardian pass renewal retry after WARP startup failed err=%s", logx.Err(err))
 			} else {
