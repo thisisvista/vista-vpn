@@ -13,6 +13,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
 // The desktop TUN mode (system_proxy.mode "tun"): the TUN service
@@ -190,6 +191,33 @@ func (d *Daemon) SetTunStatus(s TunStatus) {
 	if changed {
 		logx.Info("TUN state=%s code=%s message=%q", s.State, s.Code, s.Message)
 	}
+}
+
+// TunUDPPorts are the UDP destination ports the desktop TUN sends to the
+// core. While WARP carries the upstream, it can carry UDP on every port;
+// otherwise the core's normal Mozilla UDP port list applies.
+func (d *Daemon) TunUDPPorts() []proxy.PortRange {
+	cfg := d.config()
+	e := d.currentEngine()
+	warpActive := false
+	if e != nil {
+		switch e.cfg.Warp.Mode {
+		case config.WarpModeAlways:
+			e.warpMu.Lock()
+			manager := e.warpManager
+			e.warpMu.Unlock()
+			warpActive = manager != nil && manager.Running()
+		case config.WarpModeFallback:
+			warpActive = e.fellBackToH2.Load()
+		}
+	}
+	if !warpActive {
+		return proxy.UDPPorts()
+	}
+	if cfg.Tun.QUIC {
+		return []proxy.PortRange{{From: 1, To: 65535}}
+	}
+	return []proxy.PortRange{{From: 1, To: 442}, {From: 444, To: 65535}}
 }
 
 // TunMTU is tun.mtu: the VPN interface's MTU, 0 for its own.
