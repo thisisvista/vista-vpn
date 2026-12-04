@@ -142,7 +142,7 @@ func TestLegacyWarpOffMigratesToAutomaticFallback(t *testing.T) {
 		t.Fatalf("legacy off setting was not migrated: %q", cfg.Warp.Mode)
 	}
 	data, err := os.ReadFile(path)
-	if err != nil || !strings.Contains(string(data), `"mode":"fallback"`) {
+	if err != nil || !strings.Contains(string(data), `"mode": "fallback"`) {
 		t.Fatalf("migrated config was not saved: %s (%v)", data, err)
 	}
 }
@@ -630,7 +630,7 @@ func TestResetConnectionPreservesPersonalSettings(t *testing.T) {
 	if got.Network.APIRelay != cfg.Network.APIRelay || got.Network.UpstreamProxy != cfg.Network.UpstreamProxy || got.Network.UpstreamProxyUsername != cfg.Network.UpstreamProxyUsername || got.Network.UpstreamProxyPassword != cfg.Network.UpstreamProxyPassword {
 		t.Fatalf("personal relay/proxy credentials were not preserved: %+v", got.Network)
 	}
-	if got.Network.APIRelayEnabled || got.Network.UpstreamProxyEnabled || got.Warp.Mode != WarpModeOff {
+	if got.Network.APIRelayEnabled || got.Network.UpstreamProxyEnabled || got.Warp.Mode != WarpModeFallback {
 		t.Fatalf("network routes and WARP should reset to disabled defaults: %+v warp=%+v", got.Network, got.Warp)
 	}
 	if got.DNS.FallbackToSystem != Default().DNS.FallbackToSystem || !slices.Equal(got.DNS.Servers, Default().DNS.Servers) {
