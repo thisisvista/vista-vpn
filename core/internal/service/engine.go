@@ -469,6 +469,9 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 				transport := controlplane.NewTransport(manager.DialContext)
 				auth, pass, err = d.pool.AcquirePassWithTransport(retryCtx, e.upstream.Guardian, transport)
 				retryCancel()
+				if err == nil {
+					d.rememberCurrentNetworkNeedsWarp()
+				}
 			}
 			if err != nil {
 				logx.Warn("Guardian pass renewal retry after WARP startup failed err=%s", logx.Err(err))
@@ -507,6 +510,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			warpConfig.UseH3, warpConfig.UseH1 = false, false
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
 				controller, err = alternate, nil
+				d.rememberCurrentNetworkNeedsWarp()
 				e.fellBackToH2.Store(true)
 				logx.Info("direct reconnect failed; reconnected through the prewarmed WARP route")
 			} else {
