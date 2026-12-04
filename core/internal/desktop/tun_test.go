@@ -24,6 +24,7 @@ type fakeHost struct {
 	log      []string
 	status   service.TunStatus
 	programs []config.TunProgram
+	udpPorts []proxy.PortRange
 	refused  []string
 }
 
@@ -34,7 +35,19 @@ func (h *fakeHost) TunPrograms() []config.TunProgram {
 	defer h.mu.Unlock()
 	return slices.Clone(h.programs)
 }
-func (h *fakeHost) TunUDPPorts() []proxy.PortRange { return []proxy.PortRange{{From: 3478, To: 3478}} }
+func (h *fakeHost) TunUDPPorts() []proxy.PortRange {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.udpPorts == nil {
+		return []proxy.PortRange{{From: 3478, To: 3478}}
+	}
+	return slices.Clone(h.udpPorts)
+}
+func (h *fakeHost) setUDPPorts(p ...proxy.PortRange) {
+	h.mu.Lock()
+	h.udpPorts = p
+	h.mu.Unlock()
+}
 func (h *fakeHost) setPrograms(p ...config.TunProgram) {
 	h.mu.Lock()
 	h.programs = p
@@ -295,6 +308,51 @@ func TestTheServiceGetsTheProgramsThatSkipTheVPN(t *testing.T) {
 		if got != tunapi.TypeClose {
 			t.Errorf("a service of protocol 1 got %q before the close", got)
 		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the TUN was not closed")
+	}
+}
+
+// Protocol 4 receives UDP port updates while the TUN session is live.
+func TestTheTUNReceivesLiveUDPPortUpdates(t *testing.T) {
+	host, svc := setup(t, true)
+	host.setUDPPorts(proxy.PortRange{From: 3478, To: 3478})
+	changed, closed := make(chan []tunapi.PortRange, 1), make(chan struct{})
+	svc.handlers <- func(c *tunapi.Conn) {
+		expect(t, c, tunapi.TypeHello)
+		c.Send(tunapi.Hello("2.0.0"))
+		open := expect(t, c, tunapi.TypeOpen)
+		if want := []tunapi.PortRange{{From: 3478, To: 3478}}; !slices.Equal(open.UDPPorts, want) {
+			t.Errorf("opened with UDP ports %+v, want %+v", open.UDPPorts, want)
+		}
+		c.Send(tunapi.Message{Type: tunapi.TypeOpened, Interface: &tunapi.Interface{Name: "Vista VPN", Index: 7, LUID: 9}})
+		expect(t, c, tunapi.TypeRoute)
+		c.Send(tunapi.Message{Type: tunapi.TypeRouted})
+		m := expect(t, c, tunapi.TypeUDPPorts)
+		c.Send(tunapi.Message{Type: tunapi.TypeUDPPortsSet})
+		changed <- m.UDPPorts
+		if m, err := c.Receive(); err == nil && m.Type == tunapi.TypeClose {
+			c.Send(tunapi.Message{Type: tunapi.TypeClosed})
+			close(closed)
+		}
+	}
+	host.wanted.Store(true)
+	stop := runSync(t, host, "")
+	defer stop()
+	waitState(t, host, service.TunOn, "")
+	host.setUDPPorts(proxy.PortRange{From: 1000, To: 2000}, proxy.PortRange{From: 3000, To: 4000})
+	select {
+	case got := <-changed:
+		want := []tunapi.PortRange{{From: 1000, To: 2000}, {From: 3000, To: 4000}}
+		if !slices.Equal(got, want) {
+			t.Fatalf("updated UDP ports %+v, want %+v", got, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the changed UDP port ranges were not sent")
+	}
+	host.wanted.Store(false)
+	select {
+	case <-closed:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the TUN was not closed")
 	}
