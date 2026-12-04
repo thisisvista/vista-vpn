@@ -353,6 +353,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		}
 	}
 	if err != nil && ctx.Err() == nil && cfg.Warp.Mode == config.WarpModeFallback {
+		if warpReady == nil {
+			warpReady = d.prewarmWarp(e)
+		}
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
 			e.warpMu.Lock()
 			manager := e.warpManager
