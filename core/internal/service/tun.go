@@ -212,7 +212,19 @@ func (d *Daemon) TunUDPPorts() []proxy.PortRange {
 		}
 	}
 	if !warpActive {
-		return proxy.UDPPorts()
+		ports := proxy.UDPPorts()
+		if cfg.Tun.QUIC {
+			return ports
+		}
+		// Mozilla does not carry QUIC by default; apps fall back to TCP.
+		out := make([]proxy.PortRange, 0, len(ports))
+		for _, r := range ports {
+			if r.From == 443 && r.To == 443 {
+				continue
+			}
+			out = append(out, r)
+		}
+		return out
 	}
 	if cfg.Tun.QUIC {
 		return []proxy.PortRange{{From: 1, To: 65535}}
