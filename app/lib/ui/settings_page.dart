@@ -523,6 +523,59 @@ class _SettingsPageState extends State<SettingsPage> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
+          if (_core.status?.warp case final warp?) ...[
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8),
+              child: Row(
+                children: [
+                  Icon(
+                    warp.state == 'active'
+                        ? Icons.check_circle_rounded
+                        : warp.state == 'error'
+                        ? Icons.error_outline_rounded
+                        : warp.state == 'starting'
+                        ? Icons.sync_rounded
+                        : Icons.info_outline_rounded,
+                    size: 18,
+                    color: warp.state == 'error'
+                        ? Theme.of(context).colorScheme.error
+                        : warp.state == 'active'
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l.localeName.startsWith('fa')
+                          ? switch (warp.state) {
+                              'starting' => 'در حال آماده‌سازی WARP…',
+                              'ready' => mode == 'fallback'
+                                  ? 'WARP آماده است؛ اتصال مستقیم همچنان فعال است.'
+                                  : 'WARP آماده است.',
+                              'active' => 'مسیر WARP فعال است.',
+                              'error' => mode == 'fallback'
+                                  ? 'آماده‌سازی WARP ناموفق بود؛ مسیر مستقیم در اولویت می‌ماند.'
+                                  : 'آماده‌سازی WARP ناموفق بود.',
+                              _ => 'WARP هنوز شروع نشده است.',
+                            }
+                          : switch (warp.state) {
+                              'starting' => 'Preparing WARP…',
+                              'ready' => mode == 'fallback'
+                                  ? 'WARP is ready; the direct route is still active.'
+                                  : 'WARP is ready.',
+                              'active' => 'WARP route is active.',
+                              'error' => mode == 'fallback'
+                                  ? 'WARP could not start; Direct remains the preferred route.'
+                                  : 'WARP could not start.',
+                              _ => 'WARP has not started yet.',
+                            },
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ],
       ),
     );
