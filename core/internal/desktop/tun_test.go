@@ -313,6 +313,49 @@ func TestTheServiceGetsTheProgramsThatSkipTheVPN(t *testing.T) {
 	}
 }
 
+// A protocol-3 service gets the UDP port list at open, but no live
+// udp_ports message it does not understand.
+func TestProtocol3ServiceKeepsItsOpenUDPPortList(t *testing.T) {
+	host, svc := setup(t, true)
+	host.setUDPPorts(proxy.PortRange{From: 3478, To: 3478})
+	next, closed := make(chan string, 1), make(chan struct{})
+	svc.handlers <- func(c *tunapi.Conn) {
+		expect(t, c, tunapi.TypeHello)
+		c.Send(tunapi.Message{Type: tunapi.TypeHello, Protocol: 3, MinProtocol: 1, Version: "2.0.0"})
+		open := expect(t, c, tunapi.TypeOpen)
+		if want := []tunapi.PortRange{{From: 3478, To: 3478}}; !slices.Equal(open.UDPPorts, want) {
+			t.Errorf("opened with UDP ports %+v, want %+v", open.UDPPorts, want)
+		}
+		c.Send(tunapi.Message{Type: tunapi.TypeOpened, Interface: &tunapi.Interface{Name: "Vista VPN", Index: 7, LUID: 9}})
+		expect(t, c, tunapi.TypeRoute)
+		c.Send(tunapi.Message{Type: tunapi.TypeRouted})
+		m := expect(t, c, tunapi.TypeClose)
+		next <- m.Type
+		c.Send(tunapi.Message{Type: tunapi.TypeClosed})
+		close(closed)
+	}
+	host.wanted.Store(true)
+	stop := runSync(t, host, "")
+	defer stop()
+	waitState(t, host, service.TunOn, "")
+	host.setUDPPorts(proxy.PortRange{From: 1000, To: 2000})
+	time.Sleep(50 * time.Millisecond)
+	host.wanted.Store(false)
+	select {
+	case got := <-next:
+		if got != tunapi.TypeClose {
+			t.Fatalf("protocol-3 service received unexpected live update %q", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("protocol-3 TUN did not close")
+	}
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("protocol-3 TUN close was not acknowledged")
+	}
+}
+
 // Protocol 4 receives UDP port updates while the TUN session is live.
 func TestTheTUNReceivesLiveUDPPortUpdates(t *testing.T) {
 	host, svc := setup(t, true)
