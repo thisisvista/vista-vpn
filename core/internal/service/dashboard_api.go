@@ -162,7 +162,8 @@ type StatusView struct {
 	// TunSupported: system_proxy.mode can be "tun" (the desktop app's
 	// core on Windows); Tun is then the TUN mode's state.
 	TunSupported bool       `json:"tun_supported,omitempty"`
-	Tun          *TunStatus `json:"tun,omitempty"`
+	Tun          *TunStatus  `json:"tun,omitempty"`
+	Warp         *WarpStatus `json:"warp,omitempty"`
 	// Update is the desktop app's update (update.go), when this copy
 	// updates itself.
 	Update *update.Status `json:"update,omitempty"`
@@ -239,6 +240,7 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	}
 	d.mu.Unlock()
 
+	view.Warp = d.warpStatus(cfg.Warp.Mode, engine)
 	if engine != nil {
 		if controller := engine.currentController(); controller != nil {
 			status := controller.CurrentStatus("")
