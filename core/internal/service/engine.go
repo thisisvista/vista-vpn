@@ -194,8 +194,9 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 // builds the controller with its first H2/H3 session. idle.wakeMu is held.
 func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
 	cfg := e.cfg
+	knownWarp := cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
 	var warpReady <-chan struct{}
-	if cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp() {
+	if knownWarp {
 		// Networks previously recorded as requiring WARP get it ready early;
 		// unknown networks remain Direct-first without a background sidecar.
 		warpReady = d.prewarmWarp(e)
@@ -205,10 +206,30 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 
 	listed := make(chan []serverlist.Country, 1)
 	go func() { listed <- d.refreshLocations(cfg) }()
-	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
-	cancel()
-	if err != nil && cfg.Warp.Mode == config.WarpModeFallback {
+	var auth proxy.Auth
+	var pass proxy.Pass
+	var err error
+	warpPassAttempted := false
+	if knownWarp {
+		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
+			e.warpMu.Lock()
+			manager := e.warpManager
+			e.warpMu.Unlock()
+			if manager != nil {
+				warpPassAttempted = true
+				logx.Info("this network previously needed WARP; requesting the Guardian pass through WARP first")
+				passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
+				auth, pass, err = d.pool.AcquirePassWithTransport(passCtx, e.upstream.Guardian, controlplane.NewTransport(manager.DialContext))
+				cancel()
+			}
+		}
+	}
+	if !warpPassAttempted || err != nil {
+		passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
+		auth, pass, err = d.pool.AcquirePass(passCtx, e.upstream.Guardian)
+		cancel()
+	}
+	if err != nil && cfg.Warp.Mode == config.WarpModeFallback && !warpPassAttempted {
 		if warpReady == nil {
 			warpReady = d.prewarmWarp(e)
 		}
@@ -324,6 +345,18 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	}
 	d.configureWarpFallback(e, &upstream)
 	withPass := upstream
+	if knownWarp {
+		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
+			e.warpMu.Lock()
+			manager := e.warpManager
+			e.warpMu.Unlock()
+			if manager != nil {
+				withPass.DialUpstream = manager.DialContext
+				withPass.UseH3, withPass.UseH1 = false, false
+				logx.Info("reusing this network's saved WARP preference for the Mozilla upstream")
+			}
+		}
+	}
 	withPass.Auth, withPass.Pass = auth, pass
 	controller, err := proxy.NewController(withPass)
 	if err != nil && ctx.Err() == nil && upstream.UseH3 {
@@ -367,6 +400,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
 				controller, err = alternate, nil
 				e.fellBackToH2.Store(true)
+				d.rememberCurrentNetworkNeedsWarp()
 				logx.Info("direct upstream failed; connected through the prewarmed WARP route")
 			} else {
 				logx.Warn("direct and WARP fallback connections failed direct_err=%s warp_err=%s", logx.Err(err), logx.Err(warpConnectErr))
