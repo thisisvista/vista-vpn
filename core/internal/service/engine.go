@@ -183,7 +183,6 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 			return nil, errors.New("WARP engine is unavailable")
 		}
 		logx.Warn("direct upstream session failed; preparing TCP and UDP sessions to use WARP fallback err=%s", logx.Err(directErr))
-		e.fellBackToH2.Store(true)
 		return manager.DialContext, nil
 	}
 }
@@ -499,6 +498,7 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 	// Set before the loops start, which may rebuild the session.
 	controller.OnSessionRebuilt = func() {
 		if engine.currentController() == controller && d.currentEngine() == engine {
+			engine.fellBackToH2.Store(controller.UsesScopedUpstream())
 			d.autoTest(engine, "session rebuilt")
 		}
 	}
