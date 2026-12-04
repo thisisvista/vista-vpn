@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"testing"
+
+	"github.com/thisisvista/vista-vpn/core/internal/config"
 )
 
 func TestWarpStatusState(t *testing.T) {
@@ -26,5 +28,16 @@ func TestWarpStatusState(t *testing.T) {
 				t.Fatalf("warpStatusState() = %q, want %q", got, tt.want)
 			}
 		})
+	}
+}
+
+func TestWarpStatusOmitsOffModeAndReportsIdleBeforeEngineStarts(t *testing.T) {
+	d := &Daemon{}
+	if got := d.warpStatus(config.WarpModeOff, nil); got != nil {
+		t.Fatalf("Off mode returned WARP status %+v", got)
+	}
+	got := d.warpStatus(config.WarpModeAlways, nil)
+	if got == nil || got.Mode != config.WarpModeAlways || got.State != "idle" || got.Ready || got.Active {
+		t.Fatalf("WARP status before engine start = %+v", got)
 	}
 }
