@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
+	"github.com/thisisvista/vista-vpn/core/internal/tun"
 	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
@@ -145,5 +147,53 @@ func (d *Daemon) waitWarpPrewarm(ctx context.Context, e *proxyEngine, done <-cha
 	if e.warpManager == nil || !e.warpManager.Running() {
 		return errors.New("WARP engine is not running after prewarm")
 	}
+	return nil
+}
+
+ 
+// warpUDPOpener opens one SOCKS5 UDP association through Aether for the
+// requested destination. Aether's SOCKS5 listener supports UDP ASSOCIATE
+// when its upstream is direct or SOCKS5 (Vista's configured upstream type).
+func (d *Daemon) warpUDPOpener(e *proxyEngine) func(context.Context, string) (proxy.UDPTunnel, error) {
+	return func(ctx context.Context, authority string) (proxy.UDPTunnel, error) {
+		e.warpMu.Lock()
+		manager := e.warpManager
+		e.warpMu.Unlock()
+		if manager == nil || !manager.Running() {
+			return nil, errors.New("WARP engine is not running")
+		}
+		endpoint := manager.Endpoint()
+		if endpoint == "" {
+			return nil, errors.New("WARP SOCKS5 endpoint is unavailable")
+		}
+		assoc, err := tun.SOCKS5Associate(ctx, endpoint, "", "")
+		if err != nil {
+			return nil, fmt.Errorf("opening WARP UDP association: %w", err)
+		}
+		return &warpUDPTunnel{assoc: assoc, target: authority}, nil
+	}
+}
+
+// warpUDPTunnel is one destination's UDP flow through Aether's SOCKS5
+// UDP ASSOCIATE endpoint.
+type warpUDPTunnel struct {
+	assoc  *tun.UDPAssociation
+	target string
+}
+
+func (t *warpUDPTunnel) ReadPacket(p []byte) (int, error) {
+	n, _, err := t.assoc.Recv(p)
+	return n, err
+}
+
+func (t *warpUDPTunnel) WritePacket(p []byte) error {
+	if err := t.assoc.Send(t.target, p); errors.Is(err, net.ErrClosed) {
+		return err
+	}
+	return nil
+}
+
+func (t *warpUDPTunnel) Close() error {
+	t.assoc.Close()
 	return nil
 }
