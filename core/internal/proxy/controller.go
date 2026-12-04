@@ -295,6 +295,16 @@ func (c *Controller) switchUpstreamToFallback(cause error) (bool, error) {
 // resetUpstreamDialer restores the route configured when this controller was
 // created. A network-change reconnect therefore tries Direct first again in
 // Fallback mode, while WARP Always retains its configured WARP route.
+// UsesScopedUpstream reports whether new upstream connections currently use
+// the controller-scoped dialer (for example, the WARP fallback route).
+func (c *Controller) UsesScopedUpstream() bool {
+	c.mu.Lock()
+	route := c.upstreamRoute
+	closed := c.closed
+	c.mu.Unlock()
+	return !closed && route != nil && route.UsingScoped()
+}
+
 func (c *Controller) resetUpstreamDialer() {
 	c.routeMu.Lock()
 	defer c.routeMu.Unlock()
