@@ -246,18 +246,24 @@ func (c *Controller) SetUpstreamDialer(dialer UpstreamDialer) {
 // switchUpstreamToFallback serializes fallback activation so concurrent TCP
 // and UDP failures cannot race to replace the route or reset its connections.
 func (c *Controller) switchUpstreamToFallback(cause error) (bool, error) {
+	// Snapshot the direct route, but do not hold routeMu while the service
+	// waits for WARP startup. A network-change reconnect must be able to reset
+	// the route to Direct during that wait.
 	c.routeMu.Lock()
-	defer c.routeMu.Unlock()
-
 	c.mu.Lock()
 	closed, route, callback := c.closed, c.upstreamRoute, c.onUpstreamFailure
 	c.mu.Unlock()
 	if closed {
+		c.routeMu.Unlock()
 		return false, ErrNoUsableSession
 	}
 	if route == nil || callback == nil || route.UsingScoped() {
+		c.routeMu.Unlock()
 		return false, nil
 	}
+	generation := route.Generation()
+	c.routeMu.Unlock()
+
 	dialer, err := callback(cause)
 	if err != nil {
 		return false, err
@@ -265,9 +271,24 @@ func (c *Controller) switchUpstreamToFallback(cause error) (bool, error) {
 	if dialer == nil {
 		return false, nil
 	}
-	if !c.setUpstreamDialer(dialer) {
+
+	// Another failure may already have selected WARP, or a network change
+	// may have restored Direct while startup was in progress. Never let this
+	// older fallback attempt overwrite a newer route decision.
+	c.routeMu.Lock()
+	defer c.routeMu.Unlock()
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
 		return false, ErrNoUsableSession
 	}
+	if c.upstreamRoute != route || route.Generation() != generation || route.UsingScoped() {
+		c.mu.Unlock()
+		return false, nil
+	}
+	route.Set(dialer)
+	c.mu.Unlock()
+	c.udp.reset()
 	return true, nil
 }
 

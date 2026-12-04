@@ -106,8 +106,9 @@ type UpstreamDialer func(context.Context, string, string) (net.Conn, error)
 // Mozilla TCP sessions and CONNECT-UDP-over-H2 connections. Existing
 // connections are never migrated in place.
 type upstreamRoute struct {
-	current atomic.Pointer[UpstreamDialer]
-	initial UpstreamDialer
+	current    atomic.Pointer[UpstreamDialer]
+	generation atomic.Uint64
+	initial    UpstreamDialer
 }
 
 func newUpstreamRoute(initial UpstreamDialer) *upstreamRoute {
@@ -126,6 +127,7 @@ func (r *upstreamRoute) Set(dialer UpstreamDialer) {
 	}
 	copy := dialer
 	r.current.Store(&copy)
+	r.generation.Add(1)
 }
 
 func (r *upstreamRoute) Reset() {
@@ -136,6 +138,13 @@ func (r *upstreamRoute) Reset() {
 
 func (r *upstreamRoute) UsingScoped() bool {
 	return r != nil && r.current.Load() != nil
+}
+
+func (r *upstreamRoute) Generation() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.generation.Load()
 }
 
 // DialContext resolves the current route at dial time, so TCP and UDP

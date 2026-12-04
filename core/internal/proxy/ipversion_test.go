@@ -75,7 +75,7 @@ func TestStepErrorKeepsTheIPv4One(t *testing.T) {
 
 // TestUpstreamRouteSwitchesDialerForNewConnections verifies that the shared
 // route selector changes the dialer seen by every newly created TCP-based
-// upstream connection, and can return to the original direct route.
+// upstream connection, and can return to its configured initial route.
 func TestUpstreamRouteSwitchesDialerForNewConnections(t *testing.T) {
 	var directCalls, warpCalls int
 	var peers []net.Conn
