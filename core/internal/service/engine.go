@@ -204,6 +204,22 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
 	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
 	cancel()
+	if err != nil && cfg.Warp.Mode == config.WarpModeFallback {
+		logx.Warn("Guardian pass request failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
+		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
+			logx.Info("WARP is ready; retrying the Guardian pass request on its direct control-plane route")
+			retryCtx, retryCancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
+			auth, pass, err = d.pool.AcquirePass(retryCtx, e.upstream.Guardian)
+			retryCancel()
+			if err != nil {
+				logx.Warn("Guardian pass retry after WARP startup failed err=%s", logx.Err(err))
+			} else {
+				logx.Info("Guardian pass request succeeded after WARP startup; Mozilla connection will continue")
+			}
+		} else {
+			logx.Warn("Guardian pass retry skipped because WARP did not become ready: %s", logx.Err(warpErr))
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -377,6 +393,22 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
 	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
 	cancel()
+	if err != nil && e.cfg.Warp.Mode == config.WarpModeFallback {
+		logx.Warn("Guardian pass renewal failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
+		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
+			logx.Info("WARP is ready; retrying the Guardian pass renewal on its direct control-plane route")
+			retryCtx, retryCancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
+			auth, pass, err = d.pool.AcquirePass(retryCtx, e.upstream.Guardian)
+			retryCancel()
+			if err != nil {
+				logx.Warn("Guardian pass renewal retry after WARP startup failed err=%s", logx.Err(err))
+			} else {
+				logx.Info("Guardian pass renewal succeeded after WARP startup")
+			}
+		} else {
+			logx.Warn("Guardian pass renewal retry skipped because WARP did not become ready: %s", logx.Err(warpErr))
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
