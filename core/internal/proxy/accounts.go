@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"net/http"
 
 	"github.com/thisisvista/vista-vpn/core/internal/accounts"
 	"github.com/thisisvista/vista-vpn/core/internal/fxa"
@@ -93,6 +94,12 @@ func (p *AccountPool) ActiveName() string {
 // account set aside at the switch threshold goes on with the pass it
 // supplied when no other account supplies one after all.
 func (p *AccountPool) AcquirePass(ctx context.Context, endpoint string) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
+	return p.AcquirePassWithTransport(ctx, endpoint, nil)
+}
+
+// AcquirePassWithTransport routes Guardian requests only; Firefox Accounts
+// token refresh continues using its ordinary configured control-plane route.
+func (p *AccountPool) AcquirePassWithTransport(ctx context.Context, endpoint string, transport http.RoundTripper) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
 	previous, hadActive := p.mgr.Active()
 	tried := make(map[string]bool)
 	// setAside is the first account this call set aside at the switch
@@ -105,7 +112,7 @@ func (p *AccountPool) AcquirePass(ctx context.Context, endpoint string) (*runtim
 		}
 		tried[acc.ID] = true
 
-		auth, pass, err := p.passFor(ctx, endpoint, acc)
+		auth, pass, err := p.passFor(ctx, endpoint, acc, transport)
 		switch outcome := p.Record(acc, pass, err); outcome {
 		case accountUsable:
 			if err := p.mgr.Activate(acc.ID); err != nil {
@@ -164,7 +171,7 @@ func (p *AccountPool) logSelected(acc, previous accounts.Account, hadActive bool
 
 // passFor refreshes the account's credentials when needed and fetches a
 // pass, recovering from Guardian rejections with the existing OAuth tokens.
-func (p *AccountPool) passFor(ctx context.Context, endpoint string, acc accounts.Account) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
+func (p *AccountPool) passFor(ctx context.Context, endpoint string, acc accounts.Account, transport http.RoundTripper) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
 	auth, err := p.AuthFor(acc)
 	if err != nil {
 		return nil, nil, fmt.Errorf("%w: loading credentials: %w", fxa.ErrReauthRequired, err)
@@ -173,10 +180,15 @@ func (p *AccountPool) passFor(ctx context.Context, endpoint string, acc accounts
 	if err != nil {
 		return nil, nil, err
 	}
-	pass, err := fetchProxyPassCtx(ctx, endpoint, auth.Token.AccessToken)
+	var pass *guardian.ProxyPassInfo
+	if transport != nil {
+		pass, err = fetchProxyPassCtx(ctx, endpoint, auth.Token.AccessToken, transport)
+	} else {
+		pass, err = fetchProxyPassCtx(ctx, endpoint, auth.Token.AccessToken)
+	}
 	if errors.Is(err, guardian.ErrTokenInvalid) {
 		previous := auth
-		auth, pass, err = recoverGuardianRejection(ctx, endpoint, auth, err, nil)
+		auth, pass, err = recoverGuardianRejection(ctx, endpoint, auth, err, nil, transport)
 		if auth != previous && errors.Is(err, guardian.ErrTokenInvalid) && !errors.Is(err, guardian.ErrNotEntitled) {
 			return nil, nil, fmt.Errorf("%w: %w", fxa.ErrReauthRequired, err)
 		}
