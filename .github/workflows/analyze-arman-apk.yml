@@ -103,3 +103,5 @@ jobs:
           path: arman-vpn-1.0.22-static-analysis.zip
           if-no-files-found: warn
           retention-days: 7
+
+# Trigger analysis workflow on the dedicated analysis branch only.
