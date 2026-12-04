@@ -126,13 +126,11 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		"--quick-reconnect",
 		"--dual",
 	}
-	if upstream != "" {
-		// SOCKS5/HTTP upstreams carry TCP. Use MASQUE over HTTP/2 instead
-		// of attempting QUIC/UDP through that upstream.
-		args = append(args, "--h2")
-	} else {
-		args = append(args, "--h3")
-	}
+	// Use MASQUE over HTTP/2 for both direct and proxied starts. Many
+	// mobile carriers filter QUIC/UDP even when ordinary TCP works; Direct
+	// remains the first route for Mozilla, but WARP itself must use TCP so
+	// it can recover on those networks too.
+	args = append(args, "--h2")
 
 	env := withoutEnv(os.Environ(), "AETHER_UPSTREAM")
 	if upstream != "" {
