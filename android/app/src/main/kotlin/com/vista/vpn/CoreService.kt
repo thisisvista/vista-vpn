@@ -20,6 +20,7 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import java.io.File
+import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -148,10 +149,15 @@ class CoreService : VpnService() {
                 current = network
                 lost = false
                 setUnderlyingNetworks(arrayOf(network))
-                if (changed) {
+                val identity = networkFingerprint(
+                    getSystemService(ConnectivityManager::class.java), network
+                )
+                if (identity.isNotEmpty()) {
+                    mobile.Mobile.networkChangedWithIdentity(true, identity)
+                } else if (changed) {
                     mobile.Mobile.networkChanged(true)
-                    reportedDown = false
                 }
+                if (changed || identity.isNotEmpty()) reportedDown = false
                 if (offline) {
                     offline = false
                     refreshNotification()
@@ -191,6 +197,23 @@ class CoreService : VpnService() {
         } catch (e: Exception) {
             Log.w(TAG, "watching the network failed", e)
         }
+    }
+
+    /**
+     * Local-only fingerprint of the network transport, default gateway and DNS.
+     * Raw addresses are never passed to Go or persisted.
+     */
+    private fun networkFingerprint(connectivity: ConnectivityManager, network: Network): String {
+        val caps = connectivity.getNetworkCapabilities(network) ?: return ""
+        val links = connectivity.getLinkProperties(network) ?: return ""
+        val transports = caps.transportTypes.sorted().joinToString(",")
+        val gateways = links.routes.filter { it.isDefaultRoute }
+            .mapNotNull { it.gateway?.hostAddress }.sorted().joinToString(",")
+        val dns = links.dnsServers.mapNotNull { it.hostAddress }.sorted().joinToString(",")
+        if (gateways.isEmpty() && dns.isEmpty()) return ""
+        val input = "vista-network-v1|$transports|$gateways|$dns"
+        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }
     }
 
     /** Whether a network other than a VPN can reach the internet. */
