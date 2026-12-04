@@ -20,7 +20,6 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import java.io.File
-import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -133,31 +132,6 @@ class CoreService : VpnService() {
      * mobile data reached no one, the VPN stayed on the Wi-Fi that was gone,
      * and apps said "Waiting for network".
      */
-    /**
-     * Makes a local, one-way fingerprint of the active physical network.
-     * Only transport, interface, default gateway and DNS are hashed; raw
-     * values are never passed to Go or persisted. An unavailable/unknown
-     * network returns an empty identity and is never remembered.
-     */
-    private fun networkIdentity(network: Network): String {
-        val connectivity = getSystemService(ConnectivityManager::class.java)
-        val caps = connectivity.getNetworkCapabilities(network) ?: return ""
-        val link = connectivity.getLinkProperties(network) ?: return ""
-        val transport = when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
-            else -> return ""
-        }
-        val gateway = link.routes.firstOrNull { it.isDefaultRoute }?.gateway?.hostAddress.orEmpty()
-        val dns = link.dnsServers.mapNotNull { it.hostAddress }.sorted().joinToString(",")
-        if (gateway.isBlank() && dns.isBlank()) return ""
-        val material = listOf("vista-network-v1", transport, link.interfaceName.orEmpty(), gateway, dns)
-            .joinToString("|")
-        val digest = MessageDigest.getInstance("SHA-256").digest(material.toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
-    }
-
     private fun watchNetwork() {
         if (networkCallback != null) return
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -174,8 +148,10 @@ class CoreService : VpnService() {
                 current = network
                 lost = false
                 setUnderlyingNetworks(arrayOf(network))
-                if (changed) reportedDown = false
-                mobile.Mobile.networkChangedWithIdentity(true, networkIdentity(network))
+                if (changed) {
+                    mobile.Mobile.networkChanged(true)
+                    reportedDown = false
+                }
                 if (offline) {
                     offline = false
                     refreshNotification()
@@ -187,7 +163,7 @@ class CoreService : VpnService() {
                 current = null
                 lost = true
                 setUnderlyingNetworks(null)
-                mobile.Mobile.networkChangedWithIdentity(false, "")
+                mobile.Mobile.networkChanged(false)
                 reportedDown = true
                 offline = true
                 refreshNotification()
