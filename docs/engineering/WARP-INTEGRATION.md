@@ -1,6 +1,6 @@
 # WARP / Aether integration plan
 
-Status (2026-12-04): Aether process manager, Android sidecar packaging, WARP Always, and Direct-first WARP Fallback routing are implemented on the draft PR #35 branch. Current-head Core tests and signed Android packaging/signature checks passed in CI run #531. Physical-device runtime validation, desktop runtime validation, and a live WARP readiness/error status view remain incomplete. WARP Only remains intentionally unavailable. Do not treat this branch as release-ready.
+Status (2026-12-04): Aether process manager, Android sidecar packaging, WARP Always, and Direct-first WARP Fallback routing are implemented on the draft PR #35 branch. Current-head Core tests and signed Android packaging/signature checks passed in CI run #47319381986. Desktop TUN protocol 4 now supports live UDP-port-range updates, with protocol 3 compatibility retained. Physical-device runtime validation, desktop runtime validation, and a live WARP readiness/error status view remain incomplete. WARP Only remains intentionally unavailable. Do not treat this branch as release-ready.
 
 ## Existing Vista behavior to preserve
 
@@ -38,7 +38,7 @@ The reference build provides Android arm64-v8a, armeabi-v7a and x86_64; Linux ar
 1. `core/internal/warp` contains the Aether process manager: it starts/stops one child, stores identity/config under a private per-install directory, binds SOCKS5 to loopback, and checks the SOCKS5 no-auth greeting before reporting ready. It passes upstream credentials via `AETHER_UPSTREAM` rather than argv and selects H2 when a TCP upstream is configured.
 2. The daemon owns the engine lifecycle. It must stop/restart it on shutdown and network changes, and must not leave orphan child processes.
 3. Vista already has a user-configured SOCKS5 upstream (`Network.UpstreamProxy`) wired through the process-wide resolver. The controller-scoped `UpstreamDialer` now routes Mozilla H1/H2 sessions and CONNECT-UDP-over-H2 through Aether for WARP Always, without changing Guardian/control-plane routing. `warp.Manager.DialContext` is TCP-only and fails closed when stopped or asked for UDP. H3 is disabled for this TCP-only WARP path. The user's configured upstream is passed to Aether through `AETHER_UPSTREAM`; conversion and validation tests cover credentials and IPv6. Startup/reconnect and shutdown are wired into the engine lifecycle and synchronized against concurrent shutdown.
-4. Android Settings exposes Off / Direct + WARP Fallback / WARP Always; changing the mode restarts the proxy engine. Fallback prewarms Aether while trying Direct, switches to the scoped WARP TCP route after direct session/rebuild failure, and resets to Direct-first on network reconnect. The shared route selector covers both Mozilla TCP sessions and CONNECT-UDP-over-H2. A live readiness/error status view and sanitized diagnostics are still outstanding. Never expose identity files, tokens, proxy credentials, or raw secrets.
+4. Android Settings exposes Off / Direct + WARP Fallback / WARP Always; changing the mode restarts the proxy engine. Fallback prewarms Aether while trying Direct, switches to the scoped WARP TCP route after direct session/rebuild failure, and resets to Direct-first on network reconnect. The shared route selector covers Mozilla TCP sessions and CONNECT-UDP-over-H2; the active Aether SOCKS5 UDP association carries proxied UDP ports outside Mozilla's normal allowlist. A live readiness/error status view and sanitized diagnostics are still outstanding. Never expose identity files, tokens, proxy credentials, or raw secrets.
 
 ## Modes and safety semantics
 
@@ -46,7 +46,7 @@ The reference build provides Android arm64-v8a, armeabi-v7a and x86_64; Linux ar
 - **Always:** use WARP as the upstream to Mozilla from the start. This is not the same as routing all device traffic directly through Cloudflare.
 - **WARP Only:** use the WARP SOCKS5 tunnel as the exit without the Mozilla proxy. This has different privacy, location, quota and protocol behavior and must be clearly labelled.
 - WARP is not assumed to be faster. Keep direct mode available and do not silently force WARP when it worsens latency.
-- The current Aether SOCKS5 listener is TCP-oriented. Its gateway discovery is configured dual-stack (IPv4/IPv6); UDP behavior must be explicitly tested and must fail closed in WARP Only rather than silently leaking traffic outside the selected route.
+- Aether exposes a loopback SOCKS5 endpoint for TCP and UDP ASSOCIATE. Vista uses its UDP association for proxied UDP ports outside Mozilla's standard UDP allowlist while the scoped WARP route is active; normal Mozilla CONNECT-UDP remains available for supported ports. Direct routing rules remain direct by design. This is not app-wide WARP Only routing.
 - When WARP is used as a TCP upstream, validate compatibility with the selected Mozilla transport; do not silently claim H3/QUIC is carried through a TCP-only SOCKS5 path.
 
 ## Implementation and test sequence
@@ -54,7 +54,7 @@ The reference build provides Android arm64-v8a, armeabi-v7a and x86_64; Linux ar
 1. Pin and verify engine release assets, include license/source notices, and add per-platform build packaging.
 2. Finish and validate the process manager with CI tests for start, readiness, timeout, restart, stop, private identity storage, and secret handling; then add the pinned engine packaging.
 3. Completed on PR #35: wire the scoped dialer into daemon lifecycle and controller creation; pass the configured upstream into Aether; keep Guardian/control-plane traffic on its existing route; synchronize sidecar startup and shutdown.
-4. Next: expose WARP readiness/error through a sanitized dashboard status API and show live state in Settings. Add desktop TUN protocol 4 support for live UDP-port-range updates and ensure the Aether process is excluded from the desktop TUN to prevent routing loops; this is a desktop-only follow-up and must remain backward-compatible with protocol 3 services. Keep WARP Only hidden until app-wide TCP/UDP routing can be guaranteed fail-closed.
+4. Next: expose WARP readiness/error through a sanitized dashboard status API and show live state in Settings. Desktop TUN protocol 4 live UDP-port-range updates are implemented and covered by CI; protocol 3 services retain their startup UDP-port list and do not receive live-update messages. If/when Aether is packaged for desktop, exclude its process from the desktop TUN to prevent routing loops. Keep WARP Only hidden until app-wide TCP/UDP routing can be guaranteed fail-closed.
 5. Run Go tests, Flutter tests/analyze, signed Android builds for each ABI, and runtime tests on physical Android devices and each desktop OS before declaring platform support.
 
 ## Explicit non-goals
