@@ -78,6 +78,7 @@ type tunSync struct {
 	// programs that skip the VPN as the service last got them.
 	protocol int
 	programs []tunapi.Program
+	udpPorts []tunapi.PortRange
 }
 
 func newTunSync(host tunHost, bundled string) *tunSync {
@@ -143,6 +144,7 @@ func (t *tunSync) run(ctx context.Context) {
 			t.host.SetTunStatus(service.TunStatus{State: service.TunOff})
 		}
 		t.syncPrograms()
+		t.syncUDPPorts()
 		var events <-chan tunapi.Message
 		if t.conn != nil {
 			events = t.events
@@ -175,6 +177,32 @@ func tunPrograms(programs []config.TunProgram) []tunapi.Program {
 		out = append(out, tunapi.Program{Name: p.Name, UDPOnly: p.UDPOnly})
 	}
 	return out
+}
+
+// tunUDPPorts converts the UDP port ranges the core currently carries.
+func tunUDPPorts(ports []proxy.PortRange) []tunapi.PortRange {
+	out := make([]tunapi.PortRange, 0, len(ports))
+	for _, r := range ports {
+		out = append(out, tunapi.PortRange{From: r.From, To: r.To})
+	}
+	return out
+}
+
+// syncUDPPorts updates a running protocol-4 TUN when the active upstream
+// route changes the UDP ports the core can carry. Older services keep the
+// ranges supplied when the session opened.
+func (t *tunSync) syncUDPPorts() {
+	if t.conn == nil || t.protocol < 4 {
+		return
+	}
+	ports := tunUDPPorts(t.host.VPNUDPPorts())
+	if slices.Equal(ports, t.udpPorts) {
+		return
+	}
+	if t.conn.Send(tunapi.Message{Type: tunapi.TypeUDPPorts, UDPPorts: ports}) == nil {
+		t.udpPorts = ports
+		logx.Info("TUN: UDP ports through the VPN updated ranges=%d", len(ports))
+	}
 }
 
 // syncPrograms gives a running TUN the programs that skip the VPN again
@@ -224,10 +252,7 @@ func (t *tunSync) start(ctx context.Context) {
 	}
 	// A service of an older protocol ignores the programs, or the UDP.
 	programs := tunPrograms(t.host.TunPrograms())
-	var udpPorts []tunapi.PortRange
-	for _, r := range t.host.VPNUDPPorts() {
-		udpPorts = append(udpPorts, tunapi.PortRange{From: r.From, To: r.To})
-	}
+	udpPorts := tunUDPPorts(t.host.VPNUDPPorts())
 	// tun.mtu; a service of an older protocol keeps its own.
 	reply, err := t.ask(conn, tunapi.Message{Type: tunapi.TypeOpen, Proxy: addr, Username: user, Password: password, Programs: programs, UDPPorts: udpPorts, MTU: t.host.TunMTU()})
 	if err == nil && (reply.Type != tunapi.TypeOpened || reply.Interface == nil) {
@@ -278,7 +303,7 @@ func (t *tunSync) start(ctx context.Context) {
 		}
 	}()
 	t.conn, t.events = conn, events
-	t.protocol, t.programs = tunapi.Common(peer.Protocol, peer.MinProtocol), programs
+	t.protocol, t.programs, t.udpPorts = tunapi.Common(peer.Protocol, peer.MinProtocol), programs, udpPorts
 	t.failures, t.retryAt = 0, time.Time{}
 	logx.Info("TUN on adapter=%q index=%d", iface.Name, iface.Index)
 	t.host.SetTunStatus(service.TunStatus{State: service.TunOn, ServiceVersion: serviceVersion})
