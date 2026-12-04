@@ -480,46 +480,18 @@ class _SettingsPageState extends State<SettingsPage> {
   );
 
   Widget _warp(AppLocalizations l) {
-    final mode = _str(['warp', 'mode']);
     return Panel(
       title: 'WARP',
       icon: Icons.public_rounded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _Choice<String>(
-            icon: Icons.route_rounded,
-            title: l.localeName.startsWith('fa') ? 'حالت اتصال' : 'Connection mode',
-            value: mode == 'always'
-                ? 'always'
-                : mode == 'fallback'
-                ? 'fallback'
-                : 'off',
-            onChanged: _saving
-                ? null
-                : (v) => _save({
-                    ['warp', 'mode']: v,
-                  }),
-            options: [
-              ('off', l.localeName.startsWith('fa') ? 'خاموش' : 'Off', null),
-              ('fallback', 'Direct + WARP Fallback', null),
-              ('always', 'WARP Always', null),
-            ],
-          ),
           Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
             child: Text(
               l.localeName.startsWith('fa')
-                  ? (mode == 'fallback'
-                      ? 'در حالت Direct + WARP، اتصال مستقیم اول امتحان می‌شود و WARP هم‌زمان در پس‌زمینه آماده می‌ماند. فقط اگر اتصال مستقیم برقرار نشود، مسیر WARP امتحان می‌شود.'
-                      : mode == 'always'
-                      ? 'در حالت WARP Always، ارتباط با سرورهای Mozilla از مسیر WARP عبور می‌کند. این گزینه تمام ترافیک گوشی را به‌تنهایی از WARP عبور نمی‌دهد و ممکن است سرعت را کاهش دهد.'
-                      : 'در حالت خاموش، اتصال فقط از مسیر عادی Vista انجام می‌شود.')
-                  : (mode == 'fallback'
-                      ? 'Direct is tried first while WARP prepares in the background. WARP is used only if the direct upstream connection fails.'
-                      : mode == 'always'
-                      ? 'WARP Always routes the Mozilla connection through WARP. It does not independently route all phone traffic and may reduce speed.'
-                      : 'Off keeps Vista on its normal direct connection path.'),
+                  ? 'حالت خودکار فعاله: Vista اول اتصال مستقیم رو امتحان می‌کنه و اگر برقرار نشه، خودش WARP رو فعال می‌کنه. نیازی به تنظیم دستی نیست.'
+                  : 'Automatic mode is on: Vista tries Direct first and starts WARP itself if the direct connection fails. No manual setup is needed.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
@@ -549,24 +521,16 @@ class _SettingsPageState extends State<SettingsPage> {
                       l.localeName.startsWith('fa')
                           ? switch (warp.state) {
                               'starting' => 'در حال آماده‌سازی WARP…',
-                              'ready' => mode == 'fallback'
-                                  ? 'WARP آماده است؛ اتصال مستقیم همچنان فعال است.'
-                                  : 'WARP آماده است.',
-                              'active' => 'مسیر WARP فعال است.',
-                              'error' => mode == 'fallback'
-                                  ? 'آماده‌سازی WARP ناموفق بود؛ مسیر مستقیم در اولویت می‌ماند.'
-                                  : 'آماده‌سازی WARP ناموفق بود.',
+                              'ready' => 'WARP آماده است؛ اتصال مستقیم هنوز در اولویته.',
+                              'active' => 'اتصال از مسیر WARP فعاله.',
+                              'error' => 'آماده‌سازی WARP ناموفق بود؛ اتصال مستقیم همچنان امتحان می‌شه.',
                               _ => 'WARP هنوز شروع نشده است.',
                             }
                           : switch (warp.state) {
                               'starting' => 'Preparing WARP…',
-                              'ready' => mode == 'fallback'
-                                  ? 'WARP is ready; the direct route is still active.'
-                                  : 'WARP is ready.',
+                              'ready' => 'WARP is ready; Direct remains preferred.',
                               'active' => 'WARP route is active.',
-                              'error' => mode == 'fallback'
-                                  ? 'WARP could not start; Direct remains the preferred route.'
-                                  : 'WARP could not start.',
+                              'error' => 'WARP could not start; Direct is still attempted.',
                               _ => 'WARP has not started yet.',
                             },
                       style: Theme.of(context).textTheme.bodySmall,
