@@ -364,6 +364,9 @@ func (s *Server) udpPorts(c *tunapi.Conn, ports []tunapi.PortRange) tunapi.Messa
 	if sess == nil || sess.dev == nil {
 		return tunapi.Errorf(tunapi.CodeBadRequest, "open the TUN session first")
 	}
+	if sess.protocol < 4 {
+		return tunapi.Errorf(tunapi.CodeBadRequest, "live UDP port updates require TUN protocol 4")
+	}
 	sess.setUDPPorts(ports)
 	logx.Info("TUN: UDP ports through the VPN updated ranges=%d", len(ports))
 	return tunapi.Message{Type: tunapi.TypeUDPPortsSet}
