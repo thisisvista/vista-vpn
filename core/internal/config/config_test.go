@@ -129,10 +129,28 @@ func TestPersonalAndSharedRelayCanFormFallbackChain(t *testing.T) {
 	}
 }
 
+func TestLegacyWarpOffMigratesToAutomaticFallback(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := os.WriteFile(path, []byte(`{"warp":{"mode":"off"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Warp.Mode != WarpModeFallback {
+		t.Fatalf("legacy off setting was not migrated: %q", cfg.Warp.Mode)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || !strings.Contains(string(data), `"mode":"fallback"`) {
+		t.Fatalf("migrated config was not saved: %s (%v)", data, err)
+	}
+}
+
 func TestWarpModes(t *testing.T) {
 	cfg := Default()
-	if cfg.Warp.Mode != WarpModeOff {
-		t.Fatalf("WARP must be disabled by default, got %q", cfg.Warp.Mode)
+	if cfg.Warp.Mode != WarpModeFallback {
+		t.Fatalf("WARP must default to automatic Direct-first fallback, got %q", cfg.Warp.Mode)
 	}
 	for _, mode := range []string{WarpModeOff, WarpModeFallback, WarpModeAlways} {
 		cfg.Warp.Mode = mode
