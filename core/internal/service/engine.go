@@ -704,6 +704,12 @@ func (e *proxyEngine) stop(preserveWarp bool) *warp.Manager {
 	if warpStartDone != nil {
 		<-warpStartDone
 	}
+	// Startup may have assigned the manager while stop was waiting. Refresh
+	// the pointer after the completion signal or a just-ready WARP process
+	// would be lost during a location-only proxy restart.
+	e.warpMu.Lock()
+	warpManager = e.warpManager
+	e.warpMu.Unlock()
 	if preserveWarp && warpManager != nil && warpManager.Running() {
 		logx.Info("keeping the ready WARP engine across a proxy location restart")
 		return warpManager
