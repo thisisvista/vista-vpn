@@ -35,10 +35,12 @@ type connectAttempt struct {
 // bounded by connectWindow; Android keeps trying while the VPN remains on,
 // including through periods with no physical network.
 func (d *Daemon) Connect() {
-	ctx, cancel := context.WithCancel(context.Background())
+	var ctx context.Context
+	var cancel context.CancelFunc
 	if connectHasDeadline {
-		cancel()
 		ctx, cancel = context.WithTimeout(context.Background(), connectWindow)
+	} else {
+		ctx, cancel = context.WithCancel(context.Background())
 	}
 	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
 	d.mu.Lock()
