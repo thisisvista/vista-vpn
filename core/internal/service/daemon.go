@@ -24,6 +24,7 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/serverlist"
 	"github.com/thisisvista/vista-vpn/core/internal/update"
 	"github.com/thisisvista/vista-vpn/core/internal/version"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 // engineStartRetry spaces attempts to start the proxy after an error that
