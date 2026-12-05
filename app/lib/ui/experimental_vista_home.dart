@@ -46,11 +46,14 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
   String _connectionMode = 'vpn';
   int _selectedAppCount = 0;
   int _proxyPort = 1080;
+  String _lastPublicIpTestKey = '';
   late final AnimationController _floatController;
 
   @override
   void initState() {
     super.initState();
+    widget.core.addListener(_onCoreChanged);
+    widget.settings.addListener(_onSettingsChanged);
     _floatController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2600),
@@ -64,6 +67,54 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
       _loadAppRoutingMode();
       _loadProxyPort();
     }
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _maybeLoadPublicIp();
+  }
+
+  void _onCoreChanged() {
+    if (!mounted) return;
+    final status = widget.core.status;
+    if (status == null ||
+        !status.proxyOn ||
+        status.connectPending ||
+        status.state.phase != Phase.running) {
+      _lastPublicIpTestKey = '';
+    } else {
+      final key = '${status.proxy?.startedAt?.millisecondsSinceEpoch ?? 0}|${status.proxy?.upstream ?? ''}|${status.selection}';
+      if (key != _lastPublicIpTestKey) {
+        _lastPublicIpTestKey = key;
+        if (widget.settings.showPublicIp) {
+          unawaited(widget.core.runTest().catchError((_) {}));
+        }
+      }
+    }
+    setState(() {});
+  }
+
+  void _maybeLoadPublicIp() {
+    if (!widget.settings.showPublicIp) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.settings.showPublicIp) return;
+      final status = widget.core.status;
+      if (status == null ||
+          !status.proxyOn ||
+          status.connectPending ||
+          status.state.phase != Phase.running) {
+        return;
+      }
+      final exit = status.exit;
+      if (exit?.ipv4.isNotEmpty == true || exit?.ipv6.isNotEmpty == true) {
+        return;
+      }
+      final key = '${status.proxy?.startedAt?.millisecondsSinceEpoch ?? 0}|${status.proxy?.upstream ?? ''}|${status.selection}';
+      if (key == _lastPublicIpTestKey) return;
+      _lastPublicIpTestKey = key;
+      unawaited(widget.core.runTest().catchError((_) {}));
+    });
   }
 
   void _syncAppRoutingMode() {
@@ -82,6 +133,8 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
 
   @override
   void dispose() {
+    widget.core.removeListener(_onCoreChanged);
+    widget.settings.removeListener(_onSettingsChanged);
     if (Platform.isAndroid) {
       AndroidCore.appRoutingMode.removeListener(_syncAppRoutingMode);
       AndroidCore.mode.removeListener(_syncConnectionMode);
@@ -196,6 +249,7 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    _maybeLoadPublicIp();
     final status = widget.core.status;
     final theme = Theme.of(context);
     final baseText = theme.textTheme;
@@ -286,6 +340,11 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
     final automaticSelection = selection.isEmpty || selectionLower == 'fastest';
     final recommendedSelection = selection.isEmpty;
     final actualExit = connected ? status.exit : null;
+    final publicIp = widget.settings.showPublicIp
+        ? (actualExit?.ipv4.isNotEmpty == true
+            ? actualExit!.ipv4
+            : actualExit?.ipv6 ?? '')
+        : '';
     final hasActualExit = actualExit?.countryName.isNotEmpty == true;
     final serverName = automaticSelection && hasActualExit
         ? actualExit!.countryName
@@ -538,7 +597,9 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
                       SizedBox(
                         // Keep the content below the connection status at a
                         // fixed vertical position before and after connecting.
-                        height: 60,
+                        height: widget.settings.showPublicIp && connected
+                            ? 82
+                            : 60,
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -597,6 +658,17 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
                                 textAlign: TextAlign.center,
                                 style: baseText.bodySmall?.copyWith(color: muted),
                               ),
+                            if (connected && publicIp.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                '${l.publicIp}: $publicIp',
+                                textDirection: TextDirection.ltr,
+                                style: baseText.labelSmall?.copyWith(
+                                  color: muted,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
                             if (connected && status.proxy?.startedAt != null) ...[
                               const SizedBox(height: 5),
                               Text(
