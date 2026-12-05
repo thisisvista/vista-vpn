@@ -41,6 +41,8 @@ type proxyEngine struct {
 	warpStartCancel context.CancelFunc
 	warpStartDone   chan struct{}
 	warpStartErr    error
+	// networkIdentity binds the WARP process to the Android network it started on.
+	networkIdentity string
 	// cfg is the configuration the engine was started with.
 	cfg config.Config
 	// upstream is what a controller is built from when the proxy wakes.
@@ -111,6 +113,7 @@ func (d *Daemon) startEngine(reuseWarp *warp.Manager) (*proxyEngine, error) {
 		listener:   ln,
 		transport:  engineTransport(cfg),
 		startedAt:  time.Now(),
+		networkIdentity: d.currentNetworkIdentity(),
 	}
 	if reuseWarp != nil && reuseWarp.Running() {
 		engine.warpManager = reuseWarp
