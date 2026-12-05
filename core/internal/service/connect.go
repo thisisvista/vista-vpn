@@ -151,7 +151,7 @@ func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt
 	// pending for these network failures; NetworkChanged will wake the engine
 	// immediately when Wi-Fi or mobile data returns. Account/config failures
 	// still follow the bounded failure policy below.
-	if runtime.GOOS == "android" && (code == proxy.FailureNoNetwork || code == proxy.FailureUnreachable) {
+	if !connectHasDeadline && (code == proxy.FailureNoNetwork || code == proxy.FailureUnreachable) {
 		return
 	}
 	d.mu.Lock()
