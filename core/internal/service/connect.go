@@ -9,9 +9,15 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
-// An explicit connect owns its first wake and one retry within connectWindow.
-// A wake can already try more than one endpoint or transport.
+// An explicit desktop connect owns its first wake and one retry within
+// connectWindow. Android keeps the connect pending across offline periods;
+// a wake can already try more than one endpoint or transport.
 var connectWindow = time.Minute
+
+// Desktop button connects are bounded. On Android, the VPN must stay on
+// while the phone has no network and resume connecting when one returns.
+// Permanent account/configuration failures still end through noteConnectFailure.
+var connectHasDeadline = runtime.GOOS != "android"
 
 const (
 	connectWakeLimit  = 2
@@ -25,10 +31,15 @@ type connectAttempt struct {
 	failures int // guarded by Daemon.mu
 }
 
-// Connect turns the proxy on for the user of an app, and gives the connect
-// up after connectWindow unless it reaches Mozilla.
+// Connect turns the proxy on for the user of an app. Desktop attempts are
+// bounded by connectWindow; Android keeps trying while the VPN remains on,
+// including through periods with no physical network.
 func (d *Daemon) Connect() {
-	ctx, cancel := context.WithTimeout(context.Background(), connectWindow)
+	ctx, cancel := context.WithCancel(context.Background())
+	if connectHasDeadline {
+		cancel()
+		ctx, cancel = context.WithTimeout(context.Background(), connectWindow)
+	}
 	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
 	d.mu.Lock()
 	d.endConnectLocked()
