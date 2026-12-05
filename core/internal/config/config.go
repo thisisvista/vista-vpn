@@ -68,6 +68,7 @@ type Config struct {
 	Accounts  Accounts  `json:"accounts"`
 	Dashboard Dashboard `json:"dashboard"`
 	Network   Network   `json:"network"`
+	Warp      Warp      `json:"warp"`
 	DNS       DNS       `json:"dns"`
 	Routing   Routing   `json:"routing"`
 	// SystemProxy is separate from Proxy so that switching it does not
@@ -299,6 +300,17 @@ type Network struct {
 // itself: Mozilla's Fastly proxy servers and the account, Guardian, and
 // server-list APIs. Names that SOCKS clients send are resolved by Mozilla's
 // exit, not here.
+// Warp selects the Aether-backed upstream mode. Android defaults to Direct-first automatic fallback.
+type Warp struct {
+	Mode string `json:"mode"`
+}
+
+const (
+	WarpModeOff      = "off"
+	WarpModeFallback = "fallback"
+	WarpModeAlways   = "always"
+)
+
 type DNS struct {
 	// Servers are queried at the same time and the first answer wins:
 	// https:// URLs (DNS over HTTPS), tls://host (DNS over TLS), or
@@ -344,6 +356,7 @@ func Default() Config {
 			Enabled: true,
 			Listen:  DefaultDashboardListen,
 		},
+		Warp: Warp{Mode: WarpModeFallback},
 		Network: Network{
 			APIRelayEnabled:    true,
 			SharedRelayEnabled: false,
@@ -368,6 +381,40 @@ func Default() Config {
 			UpdateInterval: Duration(DefaultRoutingUpdateInterval),
 		},
 	}
+}
+
+// ResetConnection restores connection-related settings to their defaults.
+// It deliberately preserves the user's location, routing region and rules,
+// local proxy address and login, idle sleep, accounts, dashboard, system
+// proxy mode, TUN program exclusions, and log detail. Personal relay and
+// upstream proxy addresses and credentials remain saved but are disabled.
+func ResetConnection(cfg Config) Config {
+	def := Default()
+	cfg.Proxy.Transport = def.Proxy.Transport
+	cfg.Proxy.IPVersion = def.Proxy.IPVersion
+	cfg.Proxy.UpstreamConnections = def.Proxy.UpstreamConnections
+	cfg.Proxy.MaxConnections = def.Proxy.MaxConnections
+
+	n := def.Network
+	n.APIRelay = cfg.Network.APIRelay
+	n.UpstreamProxy = cfg.Network.UpstreamProxy
+	n.UpstreamProxyUsername = cfg.Network.UpstreamProxyUsername
+	n.UpstreamProxyPassword = cfg.Network.UpstreamProxyPassword
+	n.APIRelayEnabled = false
+	n.UpstreamProxyEnabled = false
+	cfg.Network = n
+	cfg.Warp = def.Warp
+	cfg.DNS = def.DNS
+	cfg.Tun.MTU = def.Tun.MTU
+	cfg.Tun.QUIC = def.Tun.QUIC
+
+	// Keep the chosen region and custom routing rules, but restore the
+	// region's standard list sources and refresh interval.
+	src := routing.RegionSource(cfg.Routing.Region)
+	cfg.Routing.GeoSiteURL = src.GeoSiteURL
+	cfg.Routing.GeoIPURL = src.GeoIPURL
+	cfg.Routing.UpdateInterval = def.Routing.UpdateInterval
+	return cfg
 }
 
 // DefaultIdleSleep is how long the proxy waits without a connection
@@ -450,6 +497,13 @@ func Load(path string) (cfg Config, created bool, err error) {
 	}
 	if cfg.Version > CurrentVersion {
 		return Config{}, false, fmt.Errorf("%s has config version %d; this build supports up to %d", path, cfg.Version, CurrentVersion)
+	}
+	// WARP fallback is automatic by default. Older releases persisted
+	// "off" as their default, so migrate that legacy value instead of
+	// leaving existing Android installs in manual-off mode.
+	if cfg.Warp.Mode == "" || cfg.Warp.Mode == WarpModeOff {
+		cfg.Warp.Mode = WarpModeFallback
+		rewrite = true
 	}
 	// The recommended location is the empty country; "REC" (its server-list
 	// code) and "recommended" mean the same.
@@ -712,6 +766,11 @@ func (c Config) Validate() error {
 	}
 	if err := ValidateUpstreamProxy(c.Network, c.Proxy.Listen); err != nil {
 		return fmt.Errorf("network.upstream_proxy: %w", err)
+	}
+	switch c.Warp.Mode {
+	case "", WarpModeOff, WarpModeFallback, WarpModeAlways:
+	default:
+		return fmt.Errorf("warp.mode %q is not supported; it must be %q, %q, or %q", c.Warp.Mode, WarpModeOff, WarpModeFallback, WarpModeAlways)
 	}
 	r := c.Routing
 	if err := routing.ValidateRegion(r.Region); err != nil {

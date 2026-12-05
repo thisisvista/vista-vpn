@@ -162,7 +162,8 @@ type StatusView struct {
 	// TunSupported: system_proxy.mode can be "tun" (the desktop app's
 	// core on Windows); Tun is then the TUN mode's state.
 	TunSupported bool       `json:"tun_supported,omitempty"`
-	Tun          *TunStatus `json:"tun,omitempty"`
+	Tun          *TunStatus  `json:"tun,omitempty"`
+	Warp         *WarpStatus `json:"warp,omitempty"`
 	// Update is the desktop app's update (update.go), when this copy
 	// updates itself.
 	Update *update.Status `json:"update,omitempty"`
@@ -239,6 +240,7 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	}
 	d.mu.Unlock()
 
+	view.Warp = d.warpStatus(cfg.Warp.Mode, engine)
 	if engine != nil {
 		if controller := engine.currentController(); controller != nil {
 			status := controller.CurrentStatus("")
@@ -491,6 +493,18 @@ func (s *dashboardServer) handleSettingsGet(w http.ResponseWriter, r *http.Reque
 	cfg.Dashboard.PasswordHash = ""
 	cfg.Accounts.Order = nil
 	writeJSON(w, http.StatusOK, settingsView{Config: cfg, LoginRequired: required, DataDir: s.d.paths.Dir, ProgramDir: config.ProgramDir()})
+}
+
+// handleSettingsReset restores connection-related settings while preserving
+// accounts, location, user routing rules, local proxy credentials, and app setup.
+func (s *dashboardServer) handleSettingsReset(w http.ResponseWriter, _ *http.Request) {
+	change, err := s.d.updateSettings(config.ResetConnection(s.d.config()), nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	logx.Info("connection settings reset to defaults")
+	writeJSON(w, http.StatusOK, map[string]bool{"saved": true, "proxy_restarted": change.restartEngine})
 }
 
 func (s *dashboardServer) handleSettingsPut(w http.ResponseWriter, r *http.Request) {

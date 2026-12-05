@@ -142,8 +142,8 @@ func tunnelDeadEnd(ip netip.Addr) bool {
 }
 
 // TunnelAllowsUDP reports whether the VPN sends UDP to host:port to the proxy:
-// DNS, which the proxy answers itself; a port the VPN carries (VPNUDPPorts); or
-// a destination the routing sends directly. An address that is not on the
+// DNS, which the proxy answers itself; a port the active upstream route carries
+// (TunUDPPorts); or a destination the routing sends directly. An address that is not on the
 // internet (the local network, multicast) never is, nor one that leads nowhere.
 func (d *Daemon) TunnelAllowsUDP(host, port string) bool {
 	if port == proxy.DNSPort {
@@ -156,7 +156,7 @@ func (d *Daemon) TunnelAllowsUDP(host, port string) bool {
 		}
 	}
 	if n, err := strconv.ParseUint(port, 10, 16); err == nil {
-		for _, r := range d.VPNUDPPorts() {
+		for _, r := range d.TunUDPPorts() {
 			if uint16(n) >= r.From && uint16(n) <= r.To {
 				return true
 			}

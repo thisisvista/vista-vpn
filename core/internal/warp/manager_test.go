@@ -1,0 +1,245 @@
+package warp
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+type fakeProcess struct {
+	startErr error
+	killErr  error
+	waiting  chan struct{}
+	exited   chan struct{}
+	once     sync.Once
+}
+
+func (p *fakeProcess) Start() error {
+	if p.startErr != nil {
+		return p.startErr
+	}
+	close(p.waiting)
+	return nil
+}
+func (p *fakeProcess) Wait() error {
+	<-p.exited
+	return nil
+}
+func (p *fakeProcess) Kill() error {
+	p.once.Do(func() { close(p.exited) })
+	return p.killErr
+}
+
+func testManager(t *testing.T, probe func(context.Context, string) error) (*Manager, *fakeProcess, func() []string, func() []string) {
+	t.Helper()
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "aether")
+	if err := os.WriteFile(binary, []byte("test executable placeholder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	child := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	var args, env []string
+	manager := New(binary, filepath.Join(dir, "private"))
+	manager.startProcess = func(_ string, gotArgs, gotEnv []string) process {
+		args = append([]string(nil), gotArgs...)
+		env = append([]string(nil), gotEnv...)
+		return child
+	}
+	manager.probe = probe
+	return manager, child, func() []string { return args }, func() []string { return env }
+}
+
+func TestStartWaitsForSOCKSReadinessAndStopReapsChild(t *testing.T) {
+	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
+	endpoint, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if !strings.HasPrefix(endpoint, "127.0.0.1:") || manager.Endpoint() != endpoint || !manager.Running() {
+		t.Fatalf("unexpected running state endpoint=%q", endpoint)
+	}
+	if err := manager.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if manager.Running() || manager.Endpoint() != "" {
+		t.Fatal("manager should be stopped after Stop")
+	}
+	select {
+	case <-child.exited:
+	default:
+		t.Fatal("child process was not killed")
+	}
+}
+
+func TestStartUsesHTTP2ForDirectAndConfiguredUpstream(t *testing.T) {
+	for _, upstream := range []string{"", "socks5://user:secret@127.0.0.1:1080"} {
+		t.Run(map[bool]string{true: "configured_upstream", false: "direct"}[upstream != ""], func(t *testing.T) {
+			manager, _, args, env := testManager(t, func(context.Context, string) error { return nil })
+			_, err := manager.Start(context.Background(), Options{UpstreamURL: upstream})
+			if err != nil {
+				t.Fatalf("Start: %v", err)
+			}
+			defer manager.Stop()
+			joinedArgs := strings.Join(args(), " ")
+			if strings.Contains(joinedArgs, "secret") || !strings.Contains(joinedArgs, "--h2") || strings.Contains(joinedArgs, "--h3") || !strings.Contains(joinedArgs, "--dual") ||
+				!strings.Contains(joinedArgs, "--startup-secs 75") {
+				t.Fatalf("unexpected command arguments: %q", joinedArgs)
+			}
+			found := false
+			for _, item := range env() {
+				if item == "AETHER_UPSTREAM="+upstream {
+					found = true
+				}
+			}
+			if found != (upstream != "") {
+				t.Fatalf("AETHER_UPSTREAM present=%v, want %v", found, upstream != "")
+			}
+		})
+	}
+}
+
+func TestStartRejectsInvalidUpstreamBeforeStartingChild(t *testing.T) {
+	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
+	_, err := manager.Start(context.Background(), Options{UpstreamURL: "file:///tmp/secret"})
+	if err == nil {
+		t.Fatal("expected invalid upstream error")
+	}
+	select {
+	case <-child.waiting:
+		t.Fatal("child must not start for invalid upstream")
+	default:
+	}
+}
+
+func TestStartStopsChildWhenReadinessTimesOut(t *testing.T) {
+	manager, child, _, _ := testManager(t, func(context.Context, string) error {
+		return errors.New("not ready")
+	})
+	_, err := manager.Start(context.Background(), Options{StartupTimeout: 20 * time.Millisecond})
+	if err == nil {
+		t.Fatal("expected startup timeout")
+	}
+	if manager.Running() {
+		t.Fatal("child should be stopped after startup timeout")
+	}
+	select {
+	case <-child.exited:
+	default:
+		t.Fatal("child process should be killed after startup timeout")
+	}
+}
+
+func TestStopHandlesChildExitingDuringKill(t *testing.T) {
+	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
+	if _, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	// Model the OS reporting that the process has already exited while
+	// Wait completes concurrently with Stop.
+	child.killErr = errors.New("process already exited")
+	if err := manager.Stop(); err != nil {
+		t.Fatalf("Stop should accept an already-exited child: %v", err)
+	}
+	if manager.Running() {
+		t.Fatal("manager should not retain an exited child")
+	}
+}
+
+func TestDialContextUsesOnlyRunningLoopbackSOCKS5(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	manager := New("/unused", "/unused")
+	manager.endpoint = listener.Addr().String()
+	serverErr := make(chan error, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		defer conn.Close()
+		greeting := make([]byte, 3)
+		if _, err := io.ReadFull(conn, greeting); err != nil {
+			serverErr <- err
+			return
+		}
+		if string(greeting) != string([]byte{0x05, 0x01, 0x00}) {
+			serverErr <- errors.New("unexpected SOCKS5 greeting")
+			return
+		}
+		if _, err := conn.Write([]byte{0x05, 0x00}); err != nil {
+			serverErr <- err
+			return
+		}
+		header := make([]byte, 4)
+		if _, err := io.ReadFull(conn, header); err != nil {
+			serverErr <- err
+			return
+		}
+		if header[0] != 0x05 || header[1] != 0x01 {
+			serverErr <- errors.New("expected SOCKS5 CONNECT")
+			return
+		}
+		var hostLen int
+		switch header[3] {
+		case 0x01:
+			hostLen = 4
+		case 0x04:
+			hostLen = 16
+		case 0x03:
+			length := []byte{0}
+			if _, err := io.ReadFull(conn, length); err != nil {
+				serverErr <- err
+				return
+			}
+			hostLen = int(length[0])
+		default:
+			serverErr <- errors.New("unknown SOCKS5 address type")
+			return
+		}
+		target := make([]byte, hostLen+2)
+		if _, err := io.ReadFull(conn, target); err != nil {
+			serverErr <- err
+			return
+		}
+		if header[3] == 0x03 && string(target[:hostLen]) != "mozilla.example" {
+			serverErr <- errors.New("SOCKS5 did not receive the remote hostname")
+			return
+		}
+		_, err = conn.Write([]byte{0x05, 0x00, 0x00, 0x01, 127, 0, 0, 1, 0, 0})
+		serverErr <- err
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	conn, err := manager.DialContext(ctx, "tcp", "mozilla.example:443")
+	if err != nil {
+		t.Fatalf("DialContext: %v", err)
+	}
+	_ = conn.Close()
+	if err := <-serverErr; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDialContextFailsClosedWhenStoppedOrUDPRequested(t *testing.T) {
+	manager := New("/unused", "/unused")
+	if _, err := manager.DialContext(context.Background(), "tcp", "mozilla.example:443"); !errors.Is(err, ErrNotRunning) {
+		t.Fatalf("stopped manager error = %v, want ErrNotRunning", err)
+	}
+	manager.endpoint = "127.0.0.1:1"
+	if _, err := manager.DialContext(context.Background(), "udp", "mozilla.example:443"); err == nil {
+		t.Fatal("expected UDP to be rejected by the TCP-only WARP dialer")
+	}
+}

@@ -190,6 +190,24 @@ func Transport() http.RoundTripper {
 // UsesDefaultTransport reports whether no external transport has been installed.
 func UsesDefaultTransport() bool { return client.Transport == defaultTransport }
 
+// NewTransport clones the Firefox control-plane transport while routing its
+// TCP connections through dial. It is intended for narrowly scoped requests.
+func NewTransport(dial func(context.Context, string, string) (net.Conn, error)) *http.Transport {
+	t := defaultTransport.Clone()
+	t.DialContext = dial
+	t.DialTLSContext = firefoxTLS(dial, handshakeTimeout)
+	return t
+}
+
+// DoWithTransport sends one request using transport without mutating the
+// process-wide client, preserving its timeout, cookie jar and redirect policy.
+func DoWithTransport(req *http.Request, transport http.RoundTripper) (*http.Response, error) {
+	if transport == nil { return Do(req) }
+	scoped := *client
+	scoped.Transport = transport
+	return scoped.Do(req)
+}
+
 // Do sends req with the shared control plane client.
 func Do(req *http.Request) (*http.Response, error) {
 	return client.Do(req)

@@ -1,0 +1,394 @@
+// Package warp manages the optional Aether process used as Vista's WARP
+// transport. It deliberately does not change Vista's global resolver: callers
+// decide which traffic is routed through the returned loopback SOCKS5 endpoint.
+package warp
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	xproxy "golang.org/x/net/proxy"
+
+	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/securefile"
+)
+
+var (
+	ErrAlreadyRunning = errors.New("WARP engine is already running")
+	ErrNotRunning     = errors.New("WARP engine is not running")
+)
+
+const (
+	defaultStartupTimeout      = 90 * time.Second
+	defaultAetherStartupSecs = "75"
+	readinessInterval         = 200 * time.Millisecond
+)
+
+// Options controls one Aether process. UpstreamURL, when supplied, is passed
+// through AETHER_UPSTREAM rather than argv so proxy credentials do not appear
+// in the process command line.
+type Options struct {
+	StartupTimeout time.Duration
+	ScanMode       string
+	UpstreamURL    string
+}
+
+type process interface {
+	Start() error
+	Wait() error
+	Kill() error
+}
+
+type commandProcess struct {
+	cmd    *exec.Cmd
+	output *aetherOutputWriter
+}
+
+func (p *commandProcess) Start() error { return p.cmd.Start() }
+func (p *commandProcess) Wait() error {
+	err := p.cmd.Wait()
+	if p.output != nil {
+		p.output.Flush()
+	}
+	return err
+}
+func (p *commandProcess) Kill() error { return p.cmd.Process.Kill() }
+
+// aetherOutputWriter sends Aether diagnostics to the core log. Routine engine
+// chatter is DEBUG-only; failures remain visible in ordinary logs.
+type aetherOutputWriter struct {
+	mu      sync.Mutex
+	pending []byte
+}
+
+func (w *aetherOutputWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.pending = append(w.pending, p...)
+	for {
+		at := bytes.IndexByte(w.pending, '\n')
+		if at < 0 {
+			break
+		}
+		w.logLine(strings.TrimSpace(string(w.pending[:at])))
+		w.pending = append(w.pending[:0], w.pending[at+1:]...)
+	}
+	if len(w.pending) > 4096 {
+		w.logLine(strings.TrimSpace(string(w.pending[:4096])) + " [truncated]")
+		w.pending = append(w.pending[:0], w.pending[4096:]...)
+	}
+	return n, nil
+}
+
+func (w *aetherOutputWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.logLine(strings.TrimSpace(string(w.pending)))
+	w.pending = nil
+}
+
+func (w *aetherOutputWriter) logLine(line string) {
+	if line == "" {
+		return
+	}
+	lower := strings.ToLower(line)
+	if strings.Contains(line, "[-]") || strings.Contains(lower, "failed") ||
+		strings.Contains(lower, "error") || strings.Contains(lower, "timeout") ||
+		strings.Contains(lower, "refused") {
+		logx.Warn("Aether: %s", line)
+		return
+	}
+	logx.Debug("Aether: %s", line)
+}
+
+// Manager owns at most one Aether child process.
+type Manager struct {
+	mu           sync.Mutex
+	binary       string
+	dataDir      string
+	child        process
+	done         chan error
+	endpoint     string
+	startProcess func(binary string, args, env []string) process
+	probe        func(context.Context, string) error
+}
+
+// New creates a manager for the pinned Aether executable and private data
+// directory. It does not start the engine.
+func New(binary, dataDir string) *Manager {
+	return &Manager{
+		binary:  binary,
+		dataDir: dataDir,
+		startProcess: func(binary string, args, env []string) process {
+			cmd := exec.Command(binary, args...)
+			cmd.Env = env
+			output := &aetherOutputWriter{}
+			cmd.Stdout = output
+			cmd.Stderr = output
+			return &commandProcess{cmd: cmd, output: output}
+		},
+		probe: probeSOCKS5,
+	}
+}
+
+// Start launches Aether and waits until its local SOCKS5 endpoint completes a
+// no-auth SOCKS5 greeting. ctx bounds this startup attempt; Stop owns the
+// process lifetime after Start returns.
+func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if m.child != nil {
+		return "", ErrAlreadyRunning
+	}
+	if err := m.validate(); err != nil {
+		return "", err
+	}
+	if err := securefile.EnsurePrivateDir(m.dataDir); err != nil {
+		return "", fmt.Errorf("prepare private WARP directory: %w", err)
+	}
+	upstream, err := validateUpstream(options.UpstreamURL)
+	if err != nil {
+		return "", err
+	}
+	scan := options.ScanMode
+	if scan == "" {
+		scan = "balanced"
+	}
+	switch scan {
+	case "turbo", "balanced", "thorough", "verified", "ironclad":
+	default:
+		return "", fmt.Errorf("unsupported WARP scan mode %q", scan)
+	}
+
+	endpoint, err := reserveLoopbackEndpoint()
+	if err != nil {
+		return "", fmt.Errorf("reserve WARP loopback endpoint: %w", err)
+	}
+	args := []string{
+		"--masque",
+		"--bind", endpoint,
+		"--config", filepath.Join(m.dataDir, "aether.toml"),
+		"--masque-config", filepath.Join(m.dataDir, "aether-masque.toml"),
+		"--scan", scan,
+		"--noize", "firewall",
+		"--quick-reconnect",
+		"--dual",
+		"--startup-secs", defaultAetherStartupSecs,
+	}
+	// Use MASQUE over HTTP/2 for both direct and proxied starts. Many
+	// mobile carriers filter QUIC/UDP even when ordinary TCP works; Direct
+	// remains the first route for Mozilla, but WARP itself must use TCP so
+	// it can recover on those networks too.
+	args = append(args, "--h2")
+
+	env := withoutEnv(os.Environ(), "AETHER_UPSTREAM")
+	if upstream != "" {
+		env = append(env, "AETHER_UPSTREAM="+upstream)
+	}
+	child := m.startProcess(m.binary, args, env)
+	if err := child.Start(); err != nil {
+		return "", fmt.Errorf("start WARP engine: %w", err)
+	}
+	done := make(chan error, 1)
+	m.child, m.done, m.endpoint = child, done, endpoint
+	go func() {
+		err := child.Wait()
+		done <- err
+		close(done)
+		m.mu.Lock()
+		if m.child == child {
+			m.child, m.done, m.endpoint = nil, nil, ""
+		}
+		m.mu.Unlock()
+	}()
+
+	timeout := options.StartupTimeout
+	if timeout <= 0 {
+		timeout = defaultStartupTimeout
+	}
+	startupCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	if err := m.waitReady(startupCtx, endpoint, done); err != nil {
+		_ = child.Kill()
+		<-done
+		m.child, m.done, m.endpoint = nil, nil, ""
+		return "", fmt.Errorf("WARP engine did not become ready: %w", err)
+	}
+	return endpoint, nil
+}
+
+// Stop terminates the child and waits for it to exit. It is safe to call more
+// than once; a stopped engine returns ErrNotRunning.
+func (m *Manager) Stop() error {
+	m.mu.Lock()
+	child, done := m.child, m.done
+	if child == nil {
+		m.mu.Unlock()
+		return ErrNotRunning
+	}
+	m.endpoint = ""
+	m.mu.Unlock()
+
+	if err := child.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		select {
+		case <-done:
+			// The child may have exited between the caller's state check
+			// and Kill. A completed Wait means there is nothing left to stop.
+			return nil
+		case <-time.After(2 * time.Second):
+			return fmt.Errorf("stop WARP engine: %w", err)
+		}
+	}
+	<-done
+	return nil
+}
+
+// Endpoint returns the active loopback SOCKS5 address, or empty when stopped.
+func (m *Manager) Endpoint() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.endpoint
+}
+
+// Running reports whether the child process is still owned by the manager.
+func (m *Manager) Running() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.child != nil
+}
+
+// DialContext opens a TCP connection through the running Aether SOCKS5
+// endpoint. It never falls back to a direct connection: a stopped engine or
+// unsupported network returns an error so callers can fail closed.
+func (m *Manager) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if network != "tcp" && network != "tcp4" && network != "tcp6" {
+		return nil, fmt.Errorf("WARP SOCKS5 route supports TCP only, not %s", network)
+	}
+	m.mu.Lock()
+	endpoint := m.endpoint
+	m.mu.Unlock()
+	if endpoint == "" {
+		return nil, ErrNotRunning
+	}
+	dialer, err := xproxy.SOCKS5("tcp", endpoint, nil, xproxy.Direct)
+	if err != nil {
+		return nil, fmt.Errorf("create WARP SOCKS5 dialer: %w", err)
+	}
+	contextDialer, ok := dialer.(xproxy.ContextDialer)
+	if !ok {
+		return nil, errors.New("WARP SOCKS5 dialer does not support context cancellation")
+	}
+	return contextDialer.DialContext(ctx, "tcp", address)
+}
+
+func (m *Manager) validate() error {
+	if strings.TrimSpace(m.binary) == "" || !filepath.IsAbs(m.binary) {
+		return errors.New("WARP engine binary path must be absolute")
+	}
+	info, err := os.Stat(m.binary)
+	if err != nil {
+		return fmt.Errorf("inspect WARP engine binary: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("WARP engine binary is not a regular file")
+	}
+	if strings.TrimSpace(m.dataDir) == "" || !filepath.IsAbs(m.dataDir) {
+		return errors.New("WARP data directory path must be absolute")
+	}
+	return nil
+}
+
+func validateUpstream(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "socks5" && u.Scheme != "http" && u.Scheme != "https") {
+		return "", errors.New("WARP upstream must be a socks5://, http://, or https:// proxy URL")
+	}
+	if u.Fragment != "" || strings.ContainsAny(raw, "\r\n\x00") {
+		return "", errors.New("WARP upstream URL contains invalid characters")
+	}
+	return raw, nil
+}
+
+func reserveLoopbackEndpoint() (string, error) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return "", err
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		return "", err
+	}
+	return address, nil
+}
+
+func probeSOCKS5(ctx context.Context, endpoint string) error {
+	conn, err := (&net.Dialer{Timeout: 500 * time.Millisecond}).DialContext(ctx, "tcp", endpoint)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if deadline, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	} else {
+		_ = conn.SetDeadline(time.Now().Add(500 * time.Millisecond))
+	}
+	if _, err := conn.Write([]byte{0x05, 0x01, 0x00}); err != nil {
+		return err
+	}
+	response := make([]byte, 2)
+	if _, err := io.ReadFull(conn, response); err != nil {
+		return err
+	}
+	if response[0] != 0x05 || response[1] != 0x00 {
+		return errors.New("WARP endpoint did not accept the expected SOCKS5 no-auth greeting")
+	}
+	return nil
+}
+
+func (m *Manager) waitReady(ctx context.Context, endpoint string, done <-chan error) error {
+	ticker := time.NewTicker(readinessInterval)
+	defer ticker.Stop()
+	for {
+		if err := m.probe(ctx, endpoint); err == nil {
+			return nil
+		}
+		select {
+		case err := <-done:
+			if err == nil {
+				return errors.New("WARP process exited before SOCKS5 became ready")
+			}
+			return fmt.Errorf("WARP process exited before SOCKS5 became ready: %w", err)
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+	}
+}
+
+func withoutEnv(env []string, key string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, item := range env {
+		if !strings.HasPrefix(item, prefix) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
