@@ -291,6 +291,15 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	proxy.LogPassTimeCorrection(pass)
 
 	fastest := server == "" && strings.EqualFold(country, proxy.FastestCountry)
+	if fastest && cfg.Warp.Mode == config.WarpModeAlways {
+		// Fastest must be measured over the same route that the selected
+		// connection will use. In WARP Always mode, prepare Aether before
+		// measuring; otherwise every probe silently takes the Direct route.
+		logx.Info("WARP Always is selected; preparing WARP before fastest location measurement")
+		if err := d.prepareWarp(ctx, e, &e.upstream); err != nil {
+			return nil, fmt.Errorf("preparing WARP for fastest location measurement: %w", err)
+		}
+	}
 	if fastest {
 		country = d.resolveFastestCountry(ctx, pass.RawToken)
 	}
