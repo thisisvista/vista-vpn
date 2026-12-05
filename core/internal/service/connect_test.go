@@ -66,8 +66,8 @@ func TestAndroidConnectStaysOnPastConnectWindow(t *testing.T) {
 	d.SetOn(false)
 }
 
-// Android must not give up after temporary network failures: the same
-// pending connect is retried when NetworkChanged reports a usable network.
+// Android must not give up after temporary network failures. When the
+// physical network returns, NetworkChanged clears the old wake backoff.
 func TestAndroidConnectStaysPendingOnTransientNetworkFailures(t *testing.T) {
 	oldDeadline := connectHasDeadline
 	connectHasDeadline = false
@@ -92,6 +92,21 @@ func TestAndroidConnectStaysPendingOnTransientNetworkFailures(t *testing.T) {
 	if !d.IsOn() || !d.ConnectPending() {
 		t.Fatalf("transient network failures must keep VPN on and connect pending: on=%t pending=%t",
 			d.IsOn(), d.ConnectPending())
+	}
+
+	// A failed wake has its own backoff. Returning to a usable physical
+	// network must clear it so retryConnect can immediately try again.
+	engine.idle.mu.Lock()
+	engine.idle.wakeErr = context.DeadlineExceeded
+	engine.idle.wakeRetryAt = time.Now().Add(time.Hour)
+	engine.idle.wakeFailures = connectWakeLimit + 1
+	engine.idle.mu.Unlock()
+	d.networkChange(true)
+	engine.idle.mu.Lock()
+	cleared := engine.idle.wakeRetryAt.IsZero() && engine.idle.wakeFailures == 0
+	engine.idle.mu.Unlock()
+	if !cleared {
+		t.Fatal("network return must clear the old wake backoff")
 	}
 	d.SetOn(false)
 }
