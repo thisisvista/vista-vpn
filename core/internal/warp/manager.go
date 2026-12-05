@@ -20,6 +20,7 @@ import (
 
 	xproxy "golang.org/x/net/proxy"
 
+	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/securefile"
 )
 
