@@ -32,9 +32,8 @@ class AppSettings extends ChangeNotifier {
   /// This is derived locally for this run and is not saved as a preference.
   String? firstRunRegion;
 
-  /// Shows the public IP (the address websites see). Off by default: the
-  /// location is shown by its country either way.
-  bool showPublicIp = false;
+  /// Shows the public IP (the address websites see) on the home page.
+  bool showPublicIp = true;
 
   /// Shows the Android app-routing shortcut on the home screen; off by default.
   bool showAppRouting = false;
@@ -191,7 +190,9 @@ class AppSettings extends ChangeNotifier {
         s.closeAction =
             CloseAction.values.asNameMap()[j['close']] ?? CloseAction.ask;
         s.firstRun = j['welcome_done'] != true;
-        s.showPublicIp = j['show_public_ip'] == true;
+        if (j.containsKey('show_public_ip')) {
+          s.showPublicIp = j['show_public_ip'] == true;
+        }
         s.showAppRouting = j['show_app_routing'] == true;
         s.signInMethod =
             SignInMethod.values.asNameMap()[j['signin_method']] ??
