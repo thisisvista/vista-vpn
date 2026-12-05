@@ -13,6 +13,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
 // The desktop TUN mode (system_proxy.mode "tun"): the TUN service
@@ -190,6 +191,37 @@ func (d *Daemon) SetTunStatus(s TunStatus) {
 	if changed {
 		logx.Info("TUN state=%s code=%s message=%q", s.State, s.Code, s.Message)
 	}
+}
+
+// TunUDPPorts are the UDP ports the TUN sends to the core. When the
+// active controller has a real Aether UDP association, WARP can carry all
+// UDP ports except QUIC's 443 unless tun.quic is enabled.
+func (d *Daemon) TunUDPPorts() []proxy.PortRange {
+	cfg := d.config()
+	e := d.currentEngine()
+	warpActive := e != nil && e.routed != nil && e.routed.WarpCarriesUDP()
+	return tunUDPPorts(cfg, warpActive)
+}
+
+func tunUDPPorts(cfg config.Config, warpActive bool) []proxy.PortRange {
+	if warpActive {
+		if cfg.Tun.QUIC {
+			return []proxy.PortRange{{From: 1, To: 65535}}
+		}
+		return []proxy.PortRange{{From: 1, To: 442}, {From: 444, To: 65535}}
+	}
+	ports := proxy.UDPPorts()
+	if cfg.Tun.QUIC {
+		return ports
+	}
+	out := make([]proxy.PortRange, 0, len(ports))
+	for _, r := range ports {
+		if r.From == 443 && r.To == 443 {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // TunMTU is tun.mtu: the VPN interface's MTU, 0 for its own.

@@ -118,7 +118,11 @@ func (e *upstreamHandshakeError) Unwrap() error { return e.err }
 
 // upstreamHandshake connects to proxyHost and completes TLS with shake.
 func upstreamHandshake(ctx context.Context, proxyHost, name string, shake func(context.Context, net.Conn, string) (net.Conn, error)) (net.Conn, *watchedConn, error) {
-	dialed, err := dialUpstream(ctx, proxyHost)
+	return upstreamHandshakeWithDialer(ctx, proxyHost, name, shake, nil)
+}
+
+func upstreamHandshakeWithDialer(ctx context.Context, proxyHost, name string, shake func(context.Context, net.Conn, string) (net.Conn, error), dialer UpstreamDialer) (net.Conn, *watchedConn, error) {
+	dialed, err := dialUpstreamWith(ctx, proxyHost, dialer)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -138,25 +142,33 @@ func upstreamHandshake(ctx context.Context, proxyHost, name string, shake func(c
 // for HTTP/2. It looks like the Firefox its User-Agent says it is; a handshake
 // that fails that way is tried again with Go's hello.
 func dialUpstreamTLS(ctx context.Context, proxyURL *url.URL, proxyHost string) (net.Conn, *watchedConn, error) {
-	return dialUpstreamTLSFor(ctx, proxyURL, proxyHost, alpnH2)
+	return dialUpstreamTLSWithDialer(ctx, proxyURL, proxyHost, nil)
+}
+
+func dialUpstreamTLSWithDialer(ctx context.Context, proxyURL *url.URL, proxyHost string, dialer UpstreamDialer) (net.Conn, *watchedConn, error) {
+	return dialUpstreamTLSForWithDialer(ctx, proxyURL, proxyHost, alpnH2, dialer)
 }
 
 // dialUpstreamTLSFor is dialUpstreamTLS for proto (alpnH2 or alpnH1).
 func dialUpstreamTLSFor(ctx context.Context, proxyURL *url.URL, proxyHost, proto string) (net.Conn, *watchedConn, error) {
+	return dialUpstreamTLSForWithDialer(ctx, proxyURL, proxyHost, proto, nil)
+}
+
+func dialUpstreamTLSForWithDialer(ctx context.Context, proxyURL *url.URL, proxyHost, proto string, dialer UpstreamDialer) (net.Conn, *watchedConn, error) {
 	name := proxyURL.Hostname()
 	goShake := goHandshakeFor(proto)
 	if upstreamGoTLS.Load() {
-		return upstreamHandshake(ctx, proxyHost, name, goShake)
+		return upstreamHandshakeWithDialer(ctx, proxyHost, name, goShake, dialer)
 	}
 	firstCtx, cancel := firefoxContext(ctx)
 	defer cancel()
-	conn, raw, err := upstreamHandshake(firstCtx, proxyHost, name, firefoxHandshakeFor(proto))
+	conn, raw, err := upstreamHandshakeWithDialer(firstCtx, proxyHost, name, firefoxHandshakeFor(proto), dialer)
 	var failed *upstreamHandshakeError
 	if err == nil || ctx.Err() != nil || !errors.As(err, &failed) {
 		return conn, raw, err
 	}
 	logx.Warn("upstream TLS with Firefox's hello failed; trying Go's proxy=%s err=%s", proxyHost, logx.Err(err))
-	conn, raw, err = upstreamHandshake(ctx, proxyHost, name, goShake)
+	conn, raw, err = upstreamHandshakeWithDialer(ctx, proxyHost, name, goShake, dialer)
 	if err == nil {
 		upstreamGoTLS.Store(true)
 	}

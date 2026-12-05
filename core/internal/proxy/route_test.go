@@ -364,3 +364,69 @@ func TestDirectRouteRefusesThisMachineForOtherDevices(t *testing.T) {
 		}
 	}
 }
+
+type routeTestUDPOpener struct {
+	opened atomic.Int32
+}
+
+func (o *routeTestUDPOpener) OpenTunnel(string) (net.Conn, error) {
+	a, b := net.Pipe()
+	_ = b.Close()
+	return a, nil
+}
+func (o *routeTestUDPOpener) OpenUDP(string, string) (UDPTunnel, error) {
+	o.opened.Add(1)
+	return emptyRouteTestUDPTunnel{}, nil
+}
+
+type emptyRouteTestUDPTunnel struct{}
+
+func (emptyRouteTestUDPTunnel) ReadPacket([]byte) (int, error) { return 0, io.EOF }
+func (emptyRouteTestUDPTunnel) WritePacket([]byte) error       { return nil }
+func (emptyRouteTestUDPTunnel) Close() error                   { return nil }
+
+func TestWARPUDPRouteCarriesOnlyUnlistedPortsByDefault(t *testing.T) {
+	upstream := &routeTestUDPOpener{}
+	routed := NewRoutedOpener(upstream)
+	defer routed.Close()
+
+	var warpOpened atomic.Int32
+	var warpActive atomic.Bool
+	routed.SetWarpUDP(func(_ context.Context, _ string) (UDPTunnel, error) {
+		warpOpened.Add(1)
+		return emptyRouteTestUDPTunnel{}, nil
+	}, false, func() bool { return warpActive.Load() })
+
+	if routed.WarpCarriesUDP() {
+		t.Fatal("prewarmed WARP was reported as carrying UDP")
+	}
+	if _, err := routed.OpenUDP("1.2.3.4:19302", ""); !errors.Is(err, ErrUDPPort) {
+		t.Fatalf("prewarmed WARP carried UDP before activation: %v", err)
+	}
+	warpActive.Store(true)
+	if !routed.WarpCarriesUDP() {
+		t.Fatal("active WARP UDP route was not reported")
+	}
+	for _, authority := range []string{"1.2.3.4:19302", "1.2.3.4:3478"} {
+		tunnel, err := routed.OpenUDP(authority, "")
+		if err != nil {
+			t.Fatalf("%s: %v", authority, err)
+		}
+		_ = tunnel.Close()
+	}
+	if got := warpOpened.Load(); got != 1 {
+		t.Fatalf("WARP opened %d tunnels, want only the unlisted port", got)
+	}
+	if got := upstream.opened.Load(); got != 1 {
+		t.Fatalf("Mozilla opened %d tunnels, want the supported port", got)
+	}
+
+	warpActive.Store(false)
+	if routed.WarpCarriesUDP() {
+		t.Fatal("inactive WARP UDP route was still reported")
+	}
+	if _, err := routed.OpenUDP("1.2.3.4:19302", ""); !errors.Is(err, ErrUDPPort) {
+		t.Fatalf("an unlisted port without WARP was not refused: %v", err)
+	}
+}
+

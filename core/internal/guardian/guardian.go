@@ -48,14 +48,14 @@ func guardianURL(endpoint, path string) string {
 	return strings.TrimRight(endpoint, "/") + path
 }
 
-func fetchProxyPass(ctx context.Context, endpoint, accessToken string) (*ProxyPassInfo, error) {
+func fetchProxyPass(ctx context.Context, endpoint, accessToken string, transport ...http.RoundTripper) (*ProxyPassInfo, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, guardianURL(endpoint, "/api/v1/fpn/token"), nil)
 	if err != nil {
 		return nil, err
 	}
 	applyGuardianHeaders(req, accessToken)
 
-	resp, err := do(req)
+	resp, err := doWithTransport(req, firstTransport(transport))
 	if err != nil {
 		return nil, fmt.Errorf("guardian request failed: %w", err)
 	}
@@ -157,14 +157,14 @@ func fetchUserInfo(ctx context.Context, endpoint, accessToken string) (*Entitlem
 	return &ent, nil
 }
 
-func activateGuardian(ctx context.Context, endpoint, accessToken string) (*Entitlement, error) {
+func activateGuardian(ctx context.Context, endpoint, accessToken string, transport ...http.RoundTripper) (*Entitlement, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, guardianURL(endpoint, "/api/v1/fpn/activate"), nil)
 	if err != nil {
 		return nil, err
 	}
 	applyGuardianHeaders(req, accessToken)
 
-	resp, err := do(req)
+	resp, err := doWithTransport(req, firstTransport(transport))
 	if err != nil {
 		return nil, fmt.Errorf("guardian activate request failed: %w", err)
 	}
@@ -188,6 +188,21 @@ func activateGuardian(ctx context.Context, endpoint, accessToken string) (*Entit
 
 func FetchProxyPass(ctx context.Context, endpoint, accessToken string) (*ProxyPassInfo, error) {
 	return fetchProxyPass(ctx, endpoint, accessToken)
+}
+
+// FetchProxyPassWithTransport fetches a pass through a request-scoped route.
+func FetchProxyPassWithTransport(ctx context.Context, endpoint, accessToken string, transport http.RoundTripper) (*ProxyPassInfo, error) {
+	return fetchProxyPass(ctx, endpoint, accessToken, transport)
+}
+
+// ActivateWithTransport activates Guardian through a request-scoped route.
+func ActivateWithTransport(ctx context.Context, endpoint, accessToken string, transport http.RoundTripper) (*Entitlement, error) {
+	return activateGuardian(ctx, endpoint, accessToken, transport)
+}
+
+func firstTransport(transports []http.RoundTripper) http.RoundTripper {
+	if len(transports) == 0 { return nil }
+	return transports[0]
 }
 
 // FetchProxyUsage returns the account's quota state without minting a pass.

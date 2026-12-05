@@ -38,6 +38,14 @@ type udpTunnelOpener interface {
 	OpenUDP(authority, clientKey string) (UDPTunnel, error)
 }
 
+// warpUDPRoute is the optional per-engine SOCKS5 UDP path through Aether.
+// When all is false, only ports Mozilla does not carry use this path.
+type warpUDPRoute struct {
+	open   func(context.Context, string) (UDPTunnel, error)
+	all    bool
+	active func() bool
+}
+
 // ErrUDPPort is UDP to a port Mozilla's proxy refuses, refused here without
 // asking it.
 var ErrUDPPort = errors.New("Mozilla's proxy does not carry UDP to this port")
@@ -220,6 +228,18 @@ func (c *Controller) OpenUDP(authority, _ string) (UDPTunnel, error) {
 				if errors.Is(err, errUDPBusy) || errors.Is(err, ErrNoUsableSession) {
 					return nil, err
 				}
+				if switched, fallbackErr := c.switchUpstreamToFallback(err); fallbackErr != nil {
+					if errors.Is(fallbackErr, ErrNoUsableSession) {
+						return nil, fallbackErr
+					}
+					return nil, fmt.Errorf("switching UDP upstream to WARP fallback: %w", fallbackErr)
+				} else if switched {
+					// The shared route and UDP connection pool were reset;
+					// retry once on the WARP-backed H2 connection, even if
+					// the direct attempt used the final retry slot.
+					attempt--
+					continue
+				}
 				continue
 			}
 			switch connectErr.statusCode {
@@ -305,6 +325,25 @@ func (t countedUDPTunnel) WritePacket(p []byte) error {
 	return t.UDPTunnel.WritePacket(p)
 }
 
+// SetWarpUDP installs or clears the WARP UDP route for this engine.
+func (o *RoutedOpener) SetWarpUDP(open func(context.Context, string) (UDPTunnel, error), all bool, active ...func() bool) {
+	if open == nil {
+		o.warpUDP.Store(nil)
+		return
+	}
+	var isActive func() bool
+	if len(active) > 0 {
+		isActive = active[0]
+	}
+	o.warpUDP.Store(&warpUDPRoute{open: open, all: all, active: isActive})
+}
+
+// WarpCarriesUDP reports whether this engine currently has a usable WARP UDP route.
+func (o *RoutedOpener) WarpCarriesUDP() bool {
+	route := o.warpUDP.Load()
+	return route != nil && (route.active == nil || route.active())
+}
+
 // OpenUDP routes a client's UDP as OpenTunnelForClient routes its TCP:
 // directly or not at all by the rules; DNS answered here (Mozilla does not
 // carry port 53); otherwise through Mozilla, on the ports it carries.
@@ -343,6 +382,15 @@ func (o *RoutedOpener) OpenUDP(authority, clientKey string) (UDPTunnel, error) {
 	o.proxied.Add(1)
 	if port == DNSPort && o.exchange != nil {
 		return countedUDPTunnel{UDPTunnel: newDNSUDPTunnel(o.exchange), up: &o.meter.up, down: &o.meter.down, route: RouteVPN}, nil
+	}
+	if warp := o.warpUDP.Load(); warp != nil && (warp.active == nil || warp.active()) && (warp.all || !UDPPortAllowed(port)) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		tunnel, err := warp.open(ctx, authority)
+		if err != nil {
+			return nil, err
+		}
+		return countedUDPTunnel{UDPTunnel: tunnel, up: &o.meter.up, down: &o.meter.down, route: RouteVPN}, nil
 	}
 	if !UDPPortAllowed(port) {
 		return nil, ErrUDPPort

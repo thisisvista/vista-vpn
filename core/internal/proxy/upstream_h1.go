@@ -36,6 +36,7 @@ type h1ProxySession struct {
 	proxyURL  *url.URL
 	proxyHost string
 	timeout   time.Duration
+	dialer    UpstreamDialer
 	tokenMu   sync.RWMutex
 	token     string
 	health    sessionFailureTracker
@@ -51,6 +52,10 @@ type h1ProxySession struct {
 }
 
 func newH1ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (*h1ProxySession, error) {
+	return newH1ProxySessionWithDialer(proxyURL, token, timeout, nil)
+}
+
+func newH1ProxySessionWithDialer(proxyURL *url.URL, token string, timeout time.Duration, dialer UpstreamDialer) (*h1ProxySession, error) {
 	proxyHost := proxyURL.Host
 	if proxyURL.Port() == "" {
 		proxyHost = proxyURL.Hostname() + ":443"
@@ -59,6 +64,7 @@ func newH1ProxySession(proxyURL *url.URL, token string, timeout time.Duration) (
 		proxyURL:  proxyURL,
 		proxyHost: proxyHost,
 		timeout:   timeout,
+		dialer:    dialer,
 		token:     token,
 		tunnels:   make(map[net.Conn]struct{}),
 	}
@@ -81,7 +87,7 @@ func (s *h1ProxySession) dial() (net.Conn, error) {
 		ctx, cancel = context.WithTimeout(context.Background(), s.timeout)
 	}
 	defer cancel()
-	conn, _, err := dialUpstreamTLSFor(ctx, s.proxyURL, s.proxyHost, alpnH1)
+	conn, _, err := dialUpstreamTLSForWithDialer(ctx, s.proxyURL, s.proxyHost, alpnH1, s.dialer)
 	return conn, err
 }
 

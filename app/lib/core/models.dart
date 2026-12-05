@@ -427,6 +427,20 @@ class ConnectionTest {
   final String exitError;
 }
 
+/// Sanitized WARP/Aether runtime state from `GET /api/status`.
+class WarpState {
+  WarpState.fromJson(Map<String, Object?> j)
+    : mode = _str(j['mode']),
+      state = _str(j['state']),
+      ready = _bool(j['ready']),
+      active = _bool(j['active']);
+
+  final String mode;
+  final String state;
+  final bool ready;
+  final bool active;
+}
+
 /// `GET /api/status`.
 class CoreStatus {
   CoreStatus.fromJson(Map<String, Object?> j)
@@ -480,6 +494,10 @@ class CoreStatus {
         final m? => TunState.fromJson(m),
         null => null,
       },
+      warp = switch (_mapOrNull(j['warp'])) {
+        final m? => WarpState.fromJson(m),
+        null => null,
+      },
       update = switch (_mapOrNull(j['update'])) {
         final m? => UpdateState.fromJson(m),
         null => null,
@@ -527,6 +545,7 @@ class CoreStatus {
   /// then its state.
   final bool tunSupported;
   final TunState? tun;
+  final WarpState? warp;
 
   bool get tunMode => systemProxy == 'tun';
 

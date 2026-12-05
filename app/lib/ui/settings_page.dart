@@ -18,6 +18,7 @@ import 'connection_mode.dart';
 import 'format.dart';
 import 'port_dialog.dart';
 import 'relay_test_dialog.dart';
+import 'reset_settings.dart';
 import 'widgets.dart';
 
 /// The program file the user picks in the system's open dialog (title, the
@@ -75,6 +76,7 @@ class SettingsPage extends StatefulWidget {
 enum SettingsSection {
   general,
   network,
+  warp,
   connection,
   relay,
   upstreamProxy,
@@ -110,6 +112,11 @@ List<(String, List<SettingsEntry>)> settingsGroups(
     (
       l.localeName.startsWith('fa') ? 'شبکه' : 'Network',
       [(SettingsSection.network, Icons.shield_outlined, 'Kill Switch')],
+    ),
+  if (Platform.isAndroid)
+    (
+      'WARP',
+      [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
     ),
   (
     l.sectionBypass,
@@ -412,6 +419,7 @@ class _SettingsPageState extends State<SettingsPage> {
               const LinearProgressIndicator()
             else
               switch (open) {
+                SettingsSection.warp => _warp(l),
                 SettingsSection.connection => _connection(l),
                 SettingsSection.relay => _bypass(l),
                 SettingsSection.upstreamProxy => _upstreamProxy(l),
@@ -470,6 +478,72 @@ class _SettingsPageState extends State<SettingsPage> {
       ],
     ),
   );
+
+  Widget _warp(AppLocalizations l) {
+    return Panel(
+      title: 'WARP',
+      icon: Icons.public_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
+            child: Text(
+              l.localeName.startsWith('fa')
+                  ? 'حالت خودکار فعاله: Vista اول اتصال مستقیم رو امتحان می‌کنه و اگر برقرار نشه، خودش WARP رو فعال می‌کنه. نیازی به تنظیم دستی نیست.'
+                  : 'Automatic mode is on: Vista tries Direct first and starts WARP itself if the direct connection fails. No manual setup is needed.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          if (_core.status?.warp case final warp?) ...[
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8),
+              child: Row(
+                children: [
+                  Icon(
+                    warp.state == 'active'
+                        ? Icons.check_circle_rounded
+                        : warp.state == 'error'
+                        ? Icons.error_outline_rounded
+                        : warp.state == 'starting'
+                        ? Icons.sync_rounded
+                        : Icons.info_outline_rounded,
+                    size: 18,
+                    color: warp.state == 'error'
+                        ? Theme.of(context).colorScheme.error
+                        : warp.state == 'active'
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l.localeName.startsWith('fa')
+                          ? switch (warp.state) {
+                              'starting' => 'در حال آماده‌سازی WARP…',
+                              'ready' => 'WARP آماده است؛ اتصال مستقیم هنوز در اولویته.',
+                              'active' => 'اتصال از مسیر WARP فعاله.',
+                              'error' => 'آماده‌سازی WARP ناموفق بود؛ اتصال مستقیم همچنان امتحان می‌شه.',
+                              _ => 'WARP هنوز شروع نشده است.',
+                            }
+                          : switch (warp.state) {
+                              'starting' => 'Preparing WARP…',
+                              'ready' => 'WARP is ready; Direct remains preferred.',
+                              'active' => 'WARP route is active.',
+                              'error' => 'WARP could not start; Direct is still attempted.',
+                              _ => 'WARP has not started yet.',
+                            },
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   Widget _general(AppLocalizations l, AppSettings s) => Panel(
     title: l.sectionGeneral,
@@ -566,6 +640,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ),
+        const Divider(height: 1),
+        ResetSettingsTile(core: _core, onReset: _load),
       ],
     ),
   );

@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"net"
 	"time"
 
+	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
@@ -84,8 +86,36 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 		countries = d.refreshLocations(d.config())
 	}
 	targets := proxy.FilterTargets(proxy.PingTargets(countries), codes)
+	var scopedDialer func(context.Context, string, string) (net.Conn, error)
+	if engine := d.currentEngine(); engine != nil {
+		useWarp := engine.cfg.Warp.Mode == config.WarpModeAlways ||
+			(engine.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp())
+		if controller := engine.currentController(); controller != nil && controller.UsesScopedUpstream() {
+			useWarp = true
+		}
+		if useWarp {
+			engine.warpMu.Lock()
+			manager, ready := engine.warpManager, engine.warpStartDone
+			engine.warpMu.Unlock()
+			if (manager == nil || !manager.Running()) && ready != nil {
+				select {
+				case <-ready:
+				case <-ctx.Done():
+				}
+				engine.warpMu.Lock()
+				manager = engine.warpManager
+				engine.warpMu.Unlock()
+			}
+			if manager != nil && manager.Running() {
+				scopedDialer = manager.DialContext
+				logx.Info("measuring location latency through WARP for this network")
+			} else {
+				logx.Warn("WARP is preferred for location latency, but is not ready; using the direct measurement route")
+			}
+		}
+	}
 	logx.Info("testing the real delay through the tunnel locations=%d target=%s", len(targets), proxy.PingTarget)
-	results := proxy.PingLocations(ctx, targets, proxy.TunnelMeter(token))
+	results := proxy.PingLocations(ctx, targets, proxy.TunnelMeter(token, scopedDialer))
 	now := time.Now()
 	d.mu.Lock()
 	d.pings, d.pingedAt = proxy.MergePings(d.pings, results), now

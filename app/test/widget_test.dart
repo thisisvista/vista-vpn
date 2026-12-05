@@ -2637,8 +2637,8 @@ void main() {
     expect(find.text('Recommended location'), findsOneWidget);
     expect(find.text('Belgium'), findsOneWidget);
     expect(find.textContaining('Brussels'), findsNothing);
-    // No public IP on the phone's home.
-    expect(find.textContaining('192.0.2.7'), findsNothing);
+    // The public IP is shown by default on the phone's home.
+    expect(find.textContaining('192.0.2.7'), findsOneWidget);
     // The data used, in the ring and in large type; the email is not on
     // the phone's home.
     final quotaBar = tester.widget<LinearProgressIndicator>(
@@ -2889,10 +2889,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Connected'), findsOneWidget);
 
-    // The public IP shows only when asked for (Settings, Advanced); the
-    // exit's country shows either way.
+    // The public IP is shown by default; the exit's country shows either way.
     expect(find.text('Belgium'), findsWidgets);
-    expect(find.textContaining('192.0.2.7'), findsNothing);
+    expect(find.textContaining('192.0.2.7'), findsOneWidget);
     settings.update(showPublicIp: true);
     await tester.pumpAndSettle();
     expect(find.textContaining('192.0.2.7'), findsOneWidget);
