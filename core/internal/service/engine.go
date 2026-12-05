@@ -317,8 +317,10 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		selectionSource = "configured_proxy"
 	case fromState:
 		selectionSource = "persisted"
-	case fastest:
+	case fastest && country != "":
 		selectionSource = "fastest_location"
+	case fastest:
+		selectionSource = "fastest_fallback"
 	case country != "":
 		selectionSource = "configured_country"
 	case selected.IsRecommended():
