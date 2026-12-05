@@ -78,7 +78,7 @@ func (w *aetherOutputWriter) Write(p []byte) (int, error) {
 	defer w.mu.Unlock()
 	w.pending = append(w.pending, p...)
 	for {
-		at := bytes.IndexByte(w.pending, '\\n')
+		at := bytes.IndexByte(w.pending, '\n')
 		if at < 0 {
 			break
 		}
