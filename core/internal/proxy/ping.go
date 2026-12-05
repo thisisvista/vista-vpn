@@ -75,15 +75,33 @@ var pingSessionDialer = func(proxyURL *url.URL, token string, timeout time.Durat
 	return dialH2ProxySession(proxyURL, token, timeout)
 }
 
+// pingSessionDialerWithDialer is the scoped-route equivalent used when a
+// network has already selected WARP. Tests replace it to verify that the
+// location probe uses the requested route without opening a real tunnel.
+var pingSessionDialerWithDialer = func(proxyURL *url.URL, token string, timeout time.Duration, dialer func(context.Context, string, string) (net.Conn, error)) (proxySession, error) {
+	return dialH2ProxySessionWithDialer(proxyURL, token, timeout, dialer)
+}
+
 // TunnelMeter measures through a fresh HTTP/2 session per location, using
-// the given proxy pass. Only the CONNECT round trips are timed.
-func TunnelMeter(token string) pingMeter {
+// the given proxy pass. Only the CONNECT round trips are timed. When a
+// scoped dialer is supplied, the connection to each location uses that
+// route (for example, Aether/WARP) rather than the phone's direct network.
+func TunnelMeter(token string, scopedDialers ...func(context.Context, string, string) (net.Conn, error)) pingMeter {
+	var scopedDialer func(context.Context, string, string) (net.Conn, error)
+	if len(scopedDialers) > 0 {
+		scopedDialer = scopedDialers[0]
+	}
 	return func(ctx context.Context, target Candidate) (time.Duration, error) {
 		proxyURL, err := NormalizeURL(target.Addr)
 		if err != nil {
 			return 0, err
 		}
-		session, err := pingSessionDialer(proxyURL, token, pingSessionTimeout)
+		var session proxySession
+		if scopedDialer != nil {
+			session, err = pingSessionDialerWithDialer(proxyURL, token, pingSessionTimeout, scopedDialer)
+		} else {
+			session, err = pingSessionDialer(proxyURL, token, pingSessionTimeout)
+		}
 		if err != nil {
 			return 0, err
 		}
