@@ -66,6 +66,36 @@ func TestAndroidConnectStaysOnPastConnectWindow(t *testing.T) {
 	d.SetOn(false)
 }
 
+// Android must not give up after temporary network failures: the same
+// pending connect is retried when NetworkChanged reports a usable network.
+func TestAndroidConnectStaysPendingOnTransientNetworkFailures(t *testing.T) {
+	oldDeadline := connectHasDeadline
+	connectHasDeadline = false
+	t.Cleanup(func() { connectHasDeadline = oldDeadline })
+
+	d := newTestDaemon(t)
+	engine := &proxyEngine{}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
+
+	d.mu.Lock()
+	d.engine = engine
+	d.connectAttempt = attempt
+	d.off = false
+	d.mu.Unlock()
+
+	for i := 0; i < connectWakeLimit+1; i++ {
+		d.noteConnectFailure(engine, attempt, proxy.FailureNoNetwork, false)
+		d.noteConnectFailure(engine, attempt, proxy.FailureUnreachable, false)
+	}
+	if !d.IsOn() || !d.ConnectPending() {
+		t.Fatalf("transient network failures must keep VPN on and connect pending: on=%t pending=%t",
+			d.IsOn(), d.ConnectPending())
+	}
+	d.SetOn(false)
+}
+
 func TestConnectThatReachedMozillaStaysOn(t *testing.T) {
 	d, f := runLazyDaemon(t)
 	d.SetOn(false)
