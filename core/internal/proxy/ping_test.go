@@ -150,6 +150,33 @@ func TestTunnelMeterTimesConnectThroughEachLocation(t *testing.T) {
 	}
 }
 
+func TestTunnelMeterUsesScopedDialerWhenProvided(t *testing.T) {
+	old := pingSessionDialerWithDialer
+	defer func() { pingSessionDialerWithDialer = old }()
+	session := &fakePingSession{delay: 5 * time.Millisecond}
+	called := false
+	pingSessionDialerWithDialer = func(u *url.URL, token string, _ time.Duration, dialer func(context.Context, string, string) (net.Conn, error)) (proxySession, error) {
+		called = true
+		if dialer == nil {
+			t.Fatal("expected the scoped dialer")
+		}
+		if token != "warp-pass" || u.Hostname() != "warp.example" {
+			t.Fatalf("unexpected session args token=%q host=%q", token, u.Hostname())
+		}
+		return session, nil
+	}
+	dialer := func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("not used by the fake session")
+	}
+	meter := TunnelMeter("warp-pass", dialer)
+	if _, err := meter(context.Background(), Candidate{Addr: "warp.example:2499"}); err != nil {
+		t.Fatal(err)
+	}
+	if !called || !session.closed.Load() {
+		t.Fatalf("scoped session called=%v closed=%v", called, session.closed.Load())
+	}
+}
+
 func TestPingSubsetIsMergedIntoEarlierResults(t *testing.T) {
 	targets := PingTargets(pingTestCountries())
 	subset := FilterTargets(targets, []string{"de", " JP "})
