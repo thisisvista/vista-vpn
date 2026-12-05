@@ -80,7 +80,7 @@ func (e *proxyEngine) selection() (proxy.Candidate, string) {
 // sleeps until first used; it sends nothing to Mozilla. It fails for a
 // taken listen address, with no account, or when every account waits for
 // a quota reset or a new sign-in (read from the local account state).
-func (d *Daemon) startEngine() (*proxyEngine, error) {
+func (d *Daemon) startEngine(reuseWarp *warp.Manager) (*proxyEngine, error) {
 	cfg := d.config()
 	// A taken listen address is reported first, whatever the accounts.
 	ln, err := listenTCP(ListenerProxy, cfg.Proxy.Listen)
@@ -111,6 +111,13 @@ func (d *Daemon) startEngine() (*proxyEngine, error) {
 		listener:   ln,
 		transport:  engineTransport(cfg),
 		startedAt:  time.Now(),
+	}
+	if reuseWarp != nil && reuseWarp.Running() {
+		engine.warpManager = reuseWarp
+		engine.warpStartErr = nil
+		ready := make(chan struct{})
+		close(ready)
+		engine.warpStartDone = ready
 	}
 	engine.selected, engine.selectionSource = d.expectedSelection(cfg)
 	engine.idle.lastUsed, engine.idle.sleeping = engine.startedAt, engine.startedAt
@@ -661,7 +668,7 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 
 // stop closes the listener and the upstream sessions; open tunnels end.
 // A wake that finishes afterwards closes its controller (runController).
-func (e *proxyEngine) stop() {
+func (e *proxyEngine) stop(preserveWarp bool) *warp.Manager {
 	_ = e.listener.Close()
 	e.idle.mu.Lock()
 	e.idle.stopped = true
@@ -678,18 +685,23 @@ func (e *proxyEngine) stop() {
 	warpManager := e.warpManager
 	cancelWarpStart := e.warpStartCancel
 	warpStartDone := e.warpStartDone
-	if cancelWarpStart != nil {
+	if cancelWarpStart != nil && !preserveWarp {
 		cancelWarpStart()
 	}
 	e.warpMu.Unlock()
 	if warpStartDone != nil {
 		<-warpStartDone
 	}
+	if preserveWarp && warpManager != nil && warpManager.Running() {
+		logx.Info("keeping the ready WARP engine across a proxy location restart")
+		return warpManager
+	}
 	if warpManager != nil {
 		if err := warpManager.Stop(); err != nil && !errors.Is(err, warp.ErrNotRunning) {
 			logx.Warn("stopping WARP engine failed: %s", logx.Err(err))
 		}
 	}
+	return nil
 }
 
 // refreshLocations fetches and filters the server list (unless an exact
