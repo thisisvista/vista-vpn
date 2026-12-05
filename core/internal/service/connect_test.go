@@ -44,6 +44,28 @@ func TestConnectGivesUpWhenNoAttemptCompletes(t *testing.T) {
 }
 
 // One connection to Mozilla is enough; the proxy stays on after.
+// Android keeps an explicit connect pending while offline, rather than
+// turning the VPN off after the desktop connect window expires.
+func TestAndroidConnectStaysOnPastConnectWindow(t *testing.T) {
+	oldDeadline := connectHasDeadline
+	connectHasDeadline = false
+	t.Cleanup(func() { connectHasDeadline = oldDeadline })
+	shortConnectWindow(t)
+
+	d := newTestDaemon(t) // no supervisor and no successful wake
+	d.Connect()
+	time.Sleep(3 * connectWindow)
+	view, err := d.StatusView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.IsOn() || !view.ConnectPending || view.ConnectFailure != "" {
+		t.Fatalf("Android connect must remain on and pending: on=%t pending=%t failure=%q",
+			d.IsOn(), view.ConnectPending, view.ConnectFailure)
+	}
+	d.SetOn(false)
+}
+
 func TestConnectThatReachedMozillaStaysOn(t *testing.T) {
 	d, f := runLazyDaemon(t)
 	d.SetOn(false)
