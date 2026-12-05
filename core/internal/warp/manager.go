@@ -4,6 +4,7 @@
 package warp
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -28,8 +29,9 @@ var (
 )
 
 const (
-	defaultStartupTimeout = 45 * time.Second
-	readinessInterval     = 200 * time.Millisecond
+	defaultStartupTimeout      = 90 * time.Second
+	defaultAetherStartupSecs = "75"
+	readinessInterval         = 200 * time.Millisecond
 )
 
 // Options controls one Aether process. UpstreamURL, when supplied, is passed
@@ -47,11 +49,68 @@ type process interface {
 	Kill() error
 }
 
-type commandProcess struct{ cmd *exec.Cmd }
+type commandProcess struct {
+	cmd    *exec.Cmd
+	output *aetherOutputWriter
+}
 
 func (p *commandProcess) Start() error { return p.cmd.Start() }
-func (p *commandProcess) Wait() error  { return p.cmd.Wait() }
-func (p *commandProcess) Kill() error  { return p.cmd.Process.Kill() }
+func (p *commandProcess) Wait() error {
+	err := p.cmd.Wait()
+	if p.output != nil {
+		p.output.Flush()
+	}
+	return err
+}
+func (p *commandProcess) Kill() error { return p.cmd.Process.Kill() }
+
+// aetherOutputWriter sends Aether diagnostics to the core log. Routine engine
+// chatter is DEBUG-only; failures remain visible in ordinary logs.
+type aetherOutputWriter struct {
+	mu      sync.Mutex
+	pending []byte
+}
+
+func (w *aetherOutputWriter) Write(p []byte) (int, error) {
+	n := len(p)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.pending = append(w.pending, p...)
+	for {
+		at := bytes.IndexByte(w.pending, '\\n')
+		if at < 0 {
+			break
+		}
+		w.logLine(strings.TrimSpace(string(w.pending[:at])))
+		w.pending = append(w.pending[:0], w.pending[at+1:]...)
+	}
+	if len(w.pending) > 4096 {
+		w.logLine(strings.TrimSpace(string(w.pending[:4096])) + " [truncated]")
+		w.pending = append(w.pending[:0], w.pending[4096:]...)
+	}
+	return n, nil
+}
+
+func (w *aetherOutputWriter) Flush() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.logLine(strings.TrimSpace(string(w.pending)))
+	w.pending = nil
+}
+
+func (w *aetherOutputWriter) logLine(line string) {
+	if line == "" {
+		return
+	}
+	lower := strings.ToLower(line)
+	if strings.Contains(line, "[-]") || strings.Contains(lower, "failed") ||
+		strings.Contains(lower, "error") || strings.Contains(lower, "timeout") ||
+		strings.Contains(lower, "refused") {
+		logx.Warn("Aether: %s", line)
+		return
+	}
+	logx.Debug("Aether: %s", line)
+}
 
 // Manager owns at most one Aether child process.
 type Manager struct {
@@ -74,9 +133,10 @@ func New(binary, dataDir string) *Manager {
 		startProcess: func(binary string, args, env []string) process {
 			cmd := exec.Command(binary, args...)
 			cmd.Env = env
-			cmd.Stdout = io.Discard
-			cmd.Stderr = io.Discard
-			return &commandProcess{cmd: cmd}
+			output := &aetherOutputWriter{}
+			cmd.Stdout = output
+			cmd.Stderr = output
+			return &commandProcess{cmd: cmd, output: output}
 		},
 		probe: probeSOCKS5,
 	}
@@ -125,6 +185,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		"--noize", "firewall",
 		"--quick-reconnect",
 		"--dual",
+		"--startup-secs", defaultAetherStartupSecs,
 	}
 	// Use MASQUE over HTTP/2 for both direct and proxied starts. Many
 	// mobile carriers filter QUIC/UDP even when ordinary TCP works; Direct
