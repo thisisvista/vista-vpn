@@ -611,6 +611,7 @@ class CoreService : VpnService() {
          * not let the service start now (from the background on Android 12
          * and later).
          */
+        @Synchronized
         fun turnOn(context: Context) {
             val intent = Intent(context, CoreService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -634,11 +635,15 @@ class CoreService : VpnService() {
         }
 
         /** Turns the VPN and the proxy off; the core keeps its API. */
+        @Synchronized
         fun turnOff(context: Context) {
-            stopTunnel()
-            if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
+            // Publish the off state before stopping Tun2Socks. Otherwise the
+            // periodic watchCountry task can see the core as still on while
+            // the packet processor is stopping and start it again.
             on = false
             connected = false
+            stopTunnel()
+            if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
             context.stopService(Intent(context, CoreService::class.java))
             QuickTile.refresh(context)
             ConnectWidget.updateAll(context)
