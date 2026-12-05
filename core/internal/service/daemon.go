@@ -24,6 +24,7 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/serverlist"
 	"github.com/thisisvista/vista-vpn/core/internal/update"
 	"github.com/thisisvista/vista-vpn/core/internal/version"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 // engineStartRetry spaces attempts to start the proxy after an error that
@@ -351,6 +352,11 @@ func (d *Daemon) Shutdown() {
 // starts as soon as one connects.
 func (d *Daemon) superviseEngine() {
 	var connectedAt time.Time
+	// Keep a ready WARP sidecar across location-only proxy restarts. The
+	// sidecar is tied to Network/Warp settings, not to the selected Mozilla
+	// location, so restarting it for a country change creates an avoidable
+	// outage on networks that require WARP.
+	var reusableWarp *warp.Manager
 	for {
 		select {
 		case <-d.stop:
@@ -371,8 +377,9 @@ func (d *Daemon) superviseEngine() {
 			continue
 		}
 		d.setState(PhaseStarting, "Starting the proxy", time.Time{})
-		engine, err := d.startEngine()
+		engine, err := d.startEngine(reusableWarp)
 		if err == nil {
+			reusableWarp = nil
 			d.mu.Lock()
 			d.engine = engine
 			// The public IP is found again once the new engine connects.
@@ -392,7 +399,10 @@ func (d *Daemon) superviseEngine() {
 			d.engine = nil
 			d.mu.Unlock()
 			close(engineStopped)
-			engine.stop()
+			current := d.config()
+			preserveWarp := !stopping && !d.isOff() &&
+				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
+			reusableWarp = engine.stop(preserveWarp)
 			if stopping {
 				return
 			}
