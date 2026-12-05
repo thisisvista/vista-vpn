@@ -146,6 +146,14 @@ func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt
 	if attempt == nil {
 		return
 	}
+	// A missing route, DNS failure, timeout, or reset can be caused by a
+	// temporary loss of internet access. Keep Android's explicit VPN connect
+	// pending for these network failures; NetworkChanged will wake the engine
+	// immediately when Wi-Fi or mobile data returns. Account/config failures
+	// still follow the bounded failure policy below.
+	if runtime.GOOS == "android" && (code == proxy.FailureNoNetwork || code == proxy.FailureUnreachable) {
+		return
+	}
 	d.mu.Lock()
 	if d.connectAttempt != attempt || d.engine != engine || d.off || attempt.ctx.Err() != nil {
 		d.mu.Unlock()
