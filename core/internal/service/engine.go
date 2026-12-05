@@ -301,7 +301,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		}
 	}
 	if fastest {
-		country = d.resolveFastestCountry(ctx, pass.RawToken)
+		country = d.resolveFastestCountry(ctx, pass.RawToken, warpPassUsed || cfg.Warp.Mode == config.WarpModeAlways)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
