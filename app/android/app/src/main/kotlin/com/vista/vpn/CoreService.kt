@@ -13,6 +13,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.TelephonyNetworkSpecifier
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -135,9 +136,10 @@ class CoreService : VpnService() {
      */
     /**
      * Makes a local, one-way fingerprint of the active physical network.
-     * Only transport, interface, default gateway and DNS are hashed; raw
-     * values are never passed to Go or persisted. An unavailable/unknown
-     * network returns an empty identity and is never remembered.
+     * Transport, interface, default gateway, DNS and (on cellular)
+     * subscription identity are hashed; raw values are never passed to Go
+     * or persisted. This keeps SIM/operator networks distinct without
+     * requesting phone-state permission. Unknown networks are not remembered.
      */
     private fun networkIdentity(network: Network): String {
         val connectivity = getSystemService(ConnectivityManager::class.java)
@@ -151,8 +153,13 @@ class CoreService : VpnService() {
         }
         val gateway = link.routes.firstOrNull { it.isDefaultRoute }?.gateway?.hostAddress.orEmpty()
         val dns = link.dnsServers.mapNotNull { it.hostAddress }.sorted().joinToString(",")
+        val subscription = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            (caps.networkSpecifier as? TelephonyNetworkSpecifier)?.subscriptionId?.toString().orEmpty()
+        } else {
+            ""
+        }
         if (gateway.isBlank() && dns.isBlank()) return ""
-        val material = listOf("vista-network-v1", transport, link.interfaceName.orEmpty(), gateway, dns)
+        val material = listOf("vista-network-v2", transport, link.interfaceName.orEmpty(), gateway, dns, subscription)
             .joinToString("|")
         val digest = MessageDigest.getInstance("SHA-256").digest(material.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
