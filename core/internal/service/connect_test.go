@@ -114,7 +114,7 @@ func TestADaemonSetOffSaysOffBeforeItRuns(t *testing.T) {
  // beyond the normal connect window and does not turn the VPN off.
 func TestConnectKeepsWaitingWhileOffline(t *testing.T) {
 	shortConnectWindow(t)
-	online := setNetwork(t)
+	setNetwork(t)
 	d := newTestDaemon(t)
 	d.Connect()
 
@@ -128,5 +128,4 @@ func TestConnectKeepsWaitingWhileOffline(t *testing.T) {
 	if d.ConnectPending() || d.IsOn() {
 		t.Fatalf("manual stop did not cancel connect: on=%t pending=%t", d.IsOn(), d.ConnectPending())
 	}
-	_ = online
 }
