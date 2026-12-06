@@ -234,6 +234,10 @@ type Daemon struct {
 	// pingPass is the pass of measurements while the proxy is off, reused
 	// until shortly before it expires; pingMu guards it.
 	pingPass *guardian.ProxyPassInfo
+	// pingSkip and pingSkipNetwork are guarded by pingMu. A route change
+	// (including switching into or out of WARP) invalidates the skip cache.
+	pingSkip        map[string]time.Time
+	pingSkipNetwork string
 }
 
 func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
