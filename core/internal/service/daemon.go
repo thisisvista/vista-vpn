@@ -126,6 +126,9 @@ type Daemon struct {
 	// signInProxy is the browser sign-in's proxy (signin_proxy.go).
 	signInProxy signInProxy
 	restart     chan struct{}
+	networkWake chan struct{} // Android network callback wakes the offline supervisor
+	connectWake      chan struct{} // wakes the connect worker when a network or engine becomes available
+	connectStateWake chan struct{} // broadcasts network changes to the connect timeout watcher
 	stop        chan struct{}
 	stopOnce    sync.Once
 	finished    chan struct{}
@@ -226,6 +229,10 @@ type Daemon struct {
 	// pingPass is the pass of measurements while the proxy is off, reused
 	// until shortly before it expires; pingMu guards it.
 	pingPass *guardian.ProxyPassInfo
+	// pingSkip holds temporary exclusions for slow or unreachable locations.
+	// pingMu guards both fields below.
+	pingSkip        map[string]time.Time
+	pingSkipNetwork string
 }
 
 func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
@@ -258,6 +265,9 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 		pool:         proxy.NewAccountPool(store, mgr),
 		failover:     proxy.NewServerFailover(paths.Selection),
 		restart:      make(chan struct{}, 1),
+		networkWake:  make(chan struct{}, 1),
+		connectWake:      make(chan struct{}, 1),
+		connectStateWake: make(chan struct{}, 1),
 		stop:         make(chan struct{}),
 		finished:     make(chan struct{}),
 		cfg:          cfg,
@@ -364,6 +374,7 @@ func (d *Daemon) superviseEngine() {
 			// The public IP is found again once the new engine connects.
 			d.exit = nil
 			d.mu.Unlock()
+			d.wakeConnect()
 			d.setState(PhaseRunning, "Proxy running", time.Time{})
 			engineStopped := make(chan struct{})
 			go d.sleepWhenIdle(engine, engineStopped)
@@ -451,11 +462,24 @@ func (d *Daemon) mustWaitForNetwork() bool {
 func (d *Daemon) waitForNetwork() bool {
 	d.setStateCode(engineState{Phase: PhaseWaiting, Message: MessageWaitingForNetwork, Code: CodeWaitingForNetwork})
 	logx.Info("no network connected; the proxy starts when one connects")
-	ticker := time.NewTicker(networkPoll)
-	defer ticker.Stop()
+	// Android delivers network changes through ConnectivityManager. Sleep
+	// until that callback wakes us instead of polling while the phone is offline.
+	// Other platforms retain the passive adapter watcher.
+	var ticker *time.Ticker
+	var tick <-chan time.Time
+	if runtime.GOOS != "android" {
+		ticker = time.NewTicker(networkPoll)
+		tick = ticker.C
+		defer ticker.Stop()
+	}
 	for {
 		select {
-		case <-ticker.C:
+		case <-d.networkWake:
+			if !d.mustWaitForNetwork() {
+				logx.Info("network connected; starting the proxy")
+				return true
+			}
+		case <-tick:
 			if !d.mustWaitForNetwork() {
 				logx.Info("network connected; starting the proxy")
 				return true
@@ -539,6 +563,11 @@ func (d *Daemon) networkChange(up bool) {
 	d.networkChangedAt = time.Now()
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
+	select {
+	case d.networkWake <- struct{}{}:
+	default:
+	}
+	d.wakeConnect()
 	if !up {
 		return
 	}

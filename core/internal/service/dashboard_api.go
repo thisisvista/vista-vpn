@@ -531,7 +531,7 @@ func (s *dashboardServer) handleLocations(w http.ResponseWriter, r *http.Request
 	countries := s.d.countries
 	s.d.mu.Unlock()
 	if len(countries) == 0 {
-		countries = s.d.refreshLocations(s.d.config())
+		countries = s.d.refreshLocations(r.Context(), s.d.config())
 	}
 	seen := make(map[string]bool)
 	var out []locationView
@@ -568,11 +568,12 @@ func (s *dashboardServer) handleLocationPing(w http.ResponseWriter, r *http.Requ
 	var in struct {
 		// Codes limits the test to these locations (the dashboard's tab).
 		Codes []string `json:"codes"`
+		Fresh bool     `json:"fresh"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	pings, pingedAt, err := s.d.PingAll(r.Context(), in.Codes)
+	pings, pingedAt, err := s.d.PingAll(r.Context(), in.Codes, in.Fresh)
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return

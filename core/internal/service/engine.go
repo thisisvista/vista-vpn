@@ -163,7 +163,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	country := strings.TrimSpace(cfg.Proxy.Country)
 
 	listed := make(chan []serverlist.Country, 1)
-	go func() { listed <- d.refreshLocations(cfg) }()
+	go func() { listed <- d.refreshLocations(ctx, cfg) }()
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
 	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
 	cancel()
@@ -452,18 +452,18 @@ func (e *proxyEngine) stop() {
 
 // refreshLocations fetches and filters the server list (unless an exact
 // server is configured) and keeps it for the dashboard's location choices.
-func (d *Daemon) refreshLocations(cfg config.Config) []serverlist.Country {
+func (d *Daemon) refreshLocations(ctx context.Context, cfg config.Config) []serverlist.Country {
 	if strings.TrimSpace(cfg.Proxy.Server) != "" {
 		return nil
 	}
 	// The Firefox version the records are evaluated for is looked up
 	// while the list downloads.
 	version := make(chan string, 1)
-	go func() { version <- d.firefoxVersion() }()
-	ctx, cancel := context.WithTimeout(context.Background(), proxy.APIRequestTimeout)
-	countries, err := serverlist.Fetch(ctx)
+	go func() { version <- d.firefoxVersion(ctx) }()
+	fetchCtx, cancel := context.WithTimeout(ctx, proxy.APIRequestTimeout)
+	countries, err := serverlist.Fetch(fetchCtx)
 	cancel()
-	if err == nil && len(countries) > 0 {
+	if err == nil && len(countries) > 0 && ctx.Err() == nil {
 		if err := serverlist.SaveCache(d.paths.ServerList, countries); err != nil {
 			logx.Warn("saving the server list failed err=%s", logx.Err(err))
 		}
@@ -509,15 +509,15 @@ const firefoxVersionRefresh = 12 * time.Hour
 // and refreshed twice a day, so version-gated server-list records apply as
 // they do for current Firefox. Without a fetch it keeps the last value, or
 // serverlist.DefaultFirefoxVersion.
-func (d *Daemon) firefoxVersion() string {
+func (d *Daemon) firefoxVersion(ctx context.Context) string {
 	d.mu.Lock()
 	version, at := d.ffVersion, d.ffVersionAt
 	d.mu.Unlock()
 	if version != "" && time.Since(at) < firefoxVersionRefresh {
 		return version
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), proxy.APIRequestTimeout)
-	latest, err := latestFirefoxVersion(ctx)
+	fetchCtx, cancel := context.WithTimeout(ctx, proxy.APIRequestTimeout)
+	latest, err := latestFirefoxVersion(fetchCtx)
 	cancel()
 	switch {
 	case err == nil:

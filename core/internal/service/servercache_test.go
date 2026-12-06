@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -32,7 +33,7 @@ func TestServerListIsSavedAndUsedOffline(t *testing.T) {
 	if len(d.countries) != 0 {
 		t.Fatal("no list saved yet")
 	}
-	if got := d.refreshLocations(d.config()); len(got) != 1 {
+	if got := d.refreshLocations(context.Background(), d.config()); len(got) != 1 {
 		t.Fatalf("fetched %+v", got)
 	}
 	if _, _, err := serverlist.LoadCache(paths.ServerList); err != nil {
@@ -48,7 +49,7 @@ func TestServerListIsSavedAndUsedOffline(t *testing.T) {
 	if len(d.countries) != 1 || d.countries[0].Code != "NL" {
 		t.Fatalf("shown at start: %+v", d.countries)
 	}
-	if got := d.refreshLocations(d.config()); len(got) != 1 || got[0].Cities[0].Servers[0].Hostname != "nl.example" {
+	if got := d.refreshLocations(context.Background(), d.config()); len(got) != 1 || got[0].Cities[0].Servers[0].Hostname != "nl.example" {
 		t.Fatalf("offline: %+v", got)
 	}
 }

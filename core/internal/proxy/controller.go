@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/guardian"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 )
 
 const maxOpenTunnelRebuildRetries = 3
@@ -212,6 +214,11 @@ func (c *Controller) OpenTunnelForClient(authority, clientKey string) (net.Conn,
 }
 
 func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
+	// No upstream dial, DNS lookup, or session rebuild can succeed while
+	// Android reports that every underlying network is gone.
+	if netstate.ReportedDown() {
+		return nil, errors.New("network is down")
+	}
 	// cause is the session's failure that rebuilds answer; lastErr may also
 	// be a rebuild's own error.
 	var lastErr, cause error
@@ -428,46 +435,45 @@ func (c *Controller) RetryNow() {
 	c.mu.Unlock()
 }
 
-// Reconnect opens a new upstream session with the current pass and makes it
-// current, closing the old one: after a network change the old session's
-// connection belongs to a network that is gone, and finding that out
-// request by request takes time. No new pass is needed.
+// Reconnect opens a new upstream session on the network that came back.
+// A still-valid pass is reused; if the phone was offline long enough for it
+// to expire, obtain a fresh Guardian pass instead of abandoning recovery.
 func (c *Controller) Reconnect() error {
+	c.renewMu.Lock()
+	defer c.renewMu.Unlock()
+
 	c.mu.Lock()
 	old := c.current
-	if c.closed || old == nil || old.rawToken == "" || !time.Now().Before(old.expiresAt) {
+	if c.closed {
 		c.mu.Unlock()
 		return ErrNoUsableSession
 	}
+	if old == nil || old.rawToken == "" || !time.Now().Before(old.expiresAt) {
+		c.mu.Unlock()
+		c.udp.reset()
+		// Tests may provide a deterministic refresh hook. Production
+		// controllers acquire a fresh pass through the normal Guardian flow.
+		if c.refreshSession != nil {
+			return c.refreshSession()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), PassRenewTimeout)
+		defer cancel()
+		logx.Info("the proxy pass expired or is unavailable after a network change; acquiring a fresh Guardian pass")
+		return c.renewLocked(ctx)
+	}
 	token, expiresAt := old.rawToken, old.expiresAt
 	c.mu.Unlock()
+
 	c.udp.reset()
 	session, err := c.sessionFactory(token)
 	if err != nil {
 		return err
 	}
-	// Swap only if nothing replaced or renewed the session meanwhile (a
-	// renewal, a rebuild, or a second Reconnect): the new session would
-	// otherwise carry an older pass than the one it replaces.
-	c.mu.Lock()
-	if c.closed || c.current != old || old.rawToken != token {
-		c.mu.Unlock()
-		_ = session.Close()
-		if c.isClosed() {
-			return ErrNoUsableSession
-		}
-		return nil
-	}
-	c.mu.Unlock()
+	// renewMu prevents a renewal from replacing the pass while this dial is
+	// in progress; still verify that the controller was not closed.
 	if !c.swapSession(session, token, expiresAt) {
 		return ErrNoUsableSession
 	}
-	c.mu.Lock()
-	if old.session != nil {
-		_ = old.session.Close()
-		old.session = nil
-	}
-	c.mu.Unlock()
 	return nil
 }
 

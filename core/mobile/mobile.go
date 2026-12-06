@@ -136,7 +136,9 @@ func Stop() {
 	StopTun()
 	mu.Lock()
 	d, finished := running, done
-	running, done = nil, nil
+	// Keep running set until Run has closed the dashboard and finished.
+	// Clearing it before Shutdown completes lets a concurrent Start launch
+	// a second daemon while the previous dashboard still owns 127.0.0.1:10821.
 	mu.Unlock()
 	if d == nil {
 		return

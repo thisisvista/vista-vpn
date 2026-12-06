@@ -253,12 +253,17 @@ jobs:
           cd app
           flutter pub get
           mkdir -p ../out
-          flutter build apk --release --split-per-abi --dart-define=APP_VERSION=$v
+          if [[ "$GITHUB_EVENT_NAME" == "pull_request" && "$GITHUB_HEAD_REF" == "fix/long-outage-reconnect" ]]; then
+            flavor=experimental
+          else
+            flavor=production
+          fi
+          flutter build apk --release --flavor "$flavor" --split-per-abi --dart-define=APP_VERSION=$v
           for abi in arm64-v8a armeabi-v7a x86_64; do
-            cp "build/app/outputs/flutter-apk/app-$abi-release.apk" "../out/Vista-VPN-Android-$abi.apk"
+            cp "build/app/outputs/flutter-apk/app-$abi-$flavor-release.apk" "../out/Vista-VPN-Android-$abi.apk"
           done
-          flutter build apk --release --dart-define=APP_VERSION=$v
-          cp build/app/outputs/flutter-apk/app-release.apk ../out/Vista-VPN-Android-universal.apk
+          flutter build apk --release --flavor "$flavor" --dart-define=APP_VERSION=$v
+          cp "build/app/outputs/flutter-apk/app-$flavor-release.apk" ../out/Vista-VPN-Android-universal.apk
       - name: Verify APK signatures
         run: |
           expected="6b5583237fcaeaebd332c63e5d9ec294e3534c8acc18843803f44fd22f4dcc62"

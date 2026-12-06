@@ -68,7 +68,7 @@ class _ServersPageState extends State<ServersPage> {
       final at = _pingedAt;
       if (!_noAccounts &&
           (at == null || DateTime.now().difference(at) > _pingStale)) {
-        unawaited(_test());
+        unawaited(_test(fresh: false));
       }
     } on CoreApiException catch (e) {
       if (mounted) showError(context, e.message);
@@ -93,7 +93,7 @@ class _ServersPageState extends State<ServersPage> {
     });
   }
 
-  Future<void> _test() async {
+  Future<void> _test({bool fresh = true}) async {
     final l = AppLocalizations.of(context);
     final codes = [
       for (final loc in _locations ?? const <Location>[]) loc.code,
@@ -103,7 +103,7 @@ class _ServersPageState extends State<ServersPage> {
       _summary = null;
     });
     try {
-      final result = await _core.call((api) => api.pingLocations(codes));
+      final result = await _core.call((api) => api.pingLocations(codes, fresh: fresh));
       final tested = {for (final loc in result.locations) loc.code: loc};
       if (!mounted) return;
       setState(() {

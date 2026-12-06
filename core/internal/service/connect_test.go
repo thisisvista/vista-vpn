@@ -109,3 +109,23 @@ func TestADaemonSetOffSaysOffBeforeItRuns(t *testing.T) {
 		t.Fatalf("state %q %q before the run", d.state.Phase, d.state.Message)
 	}
 }
+
+// While the phone has no network, the explicit connect remains pending
+// beyond the normal connect window and does not turn the VPN off.
+func TestConnectKeepsWaitingWhileOffline(t *testing.T) {
+	shortConnectWindow(t)
+	setNetwork(t)
+	d := newTestDaemon(t)
+	d.Connect()
+
+	time.Sleep(3 * connectWindow)
+	if !d.IsOn() || !d.ConnectPending() {
+		t.Fatalf("offline connect was stopped: on=%t pending=%t failure=%q", d.IsOn(), d.ConnectPending(), connectFailure(t, d))
+	}
+
+	// Turning it off manually still cancels the pending connect.
+	d.SetOn(false)
+	if d.ConnectPending() || d.IsOn() {
+		t.Fatalf("manual stop did not cancel connect: on=%t pending=%t", d.IsOn(), d.ConnectPending())
+	}
+}
