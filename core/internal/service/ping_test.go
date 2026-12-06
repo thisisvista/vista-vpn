@@ -42,3 +42,20 @@ func TestSetLocationEndpoint(t *testing.T) {
 		t.Fatalf("country = %q, connect_failure = %q", got, failure)
 	}
 }
+
+func TestAutomaticFastestSelected(t *testing.T) {
+	cases := []struct {
+		server, country string
+		want             bool
+	}{
+		{server: "", country: proxy.FastestCountry, want: true},
+		{server: "", country: " FASTEST ", want: true},
+		{server: "", country: "DE", want: false},
+		{server: "proxy.example:443", country: proxy.FastestCountry, want: false},
+	}
+	for _, tc := range cases {
+		if got := automaticFastestSelected(tc.server, tc.country); got != tc.want {
+			t.Errorf("automaticFastestSelected(%q, %q) = %t, want %t", tc.server, tc.country, got, tc.want)
+		}
+	}
+}

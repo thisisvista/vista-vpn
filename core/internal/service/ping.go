@@ -79,6 +79,9 @@ func (d *Daemon) offPass(ctx context.Context) (string, error) {
 func (d *Daemon) measureLocations(ctx context.Context, token string, codes []string) ([]proxy.LocationPing, time.Time) {
 	d.pingMu.Lock()
 	defer d.pingMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, time.Time{}
+	}
 	d.mu.Lock()
 	countries := d.countries
 	d.mu.Unlock()
@@ -117,6 +120,11 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 	logx.Info("testing the real delay through the tunnel locations=%d target=%s", len(targets), proxy.PingTarget)
 	results := proxy.PingLocations(ctx, targets, proxy.TunnelMeter(token, scopedDialer))
 	now := time.Now()
+	// A network-change cancellation invalidates this scan. Do not let partial
+	// results from the previous carrier replace the current Fastest cache.
+	if ctx.Err() != nil {
+		return results, now
+	}
 	d.mu.Lock()
 	d.pings, d.pingedAt = proxy.MergePings(d.pings, results), now
 	d.mu.Unlock()

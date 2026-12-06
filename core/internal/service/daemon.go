@@ -669,6 +669,10 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 			d.updateWarpUDP(engine, controller)
 			logx.Info("reconnected to Mozilla on the new network")
 			d.autoTest(engine, "network changed")
+			// Fastest is refreshed after the quick reconnect, never in front of it.
+			// The active upstream stays in place; the fresh result is used by the
+			// next connection attempt instead of interrupting this one.
+			go d.refreshFastestAfterNetworkReconnect(change, controller)
 			return
 		}
 		if errors.Is(err, proxy.ErrNoUsableSession) {
@@ -676,6 +680,64 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		}
 	}
 	logx.Warn("reconnecting to Mozilla after a network change failed err=%s", logx.Err(err))
+}
+
+// automaticFastestSelected reports whether a fresh network measurement can
+// influence the next connection without overriding a manually chosen server.
+func automaticFastestSelected(server, country string) bool {
+	return strings.TrimSpace(server) == "" &&
+		strings.EqualFold(strings.TrimSpace(country), proxy.FastestCountry)
+}
+
+// refreshFastestAfterNetworkReconnect measures the new physical network only
+// after the existing upstream has recovered. It updates the cached measurements
+// used by the next connection; it deliberately does not move the live session.
+func (d *Daemon) refreshFastestAfterNetworkReconnect(change uint64, controller *proxy.Controller) {
+	cfg := d.config()
+	if !automaticFastestSelected(cfg.Proxy.Server, cfg.Proxy.Country) {
+		return
+	}
+	token := controller.CurrentToken()
+	if token == "" {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	// A second network transition makes this measurement stale. Cancel it so
+	// partial results from the previous carrier cannot replace the new network's
+	// Fastest results.
+	go func() {
+		ticker := time.NewTicker(200 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-d.stop:
+				cancel()
+				return
+			case <-ticker.C:
+				if d.networkChanges.Load() != change {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	logx.Info("refreshing Fastest location for the new network in the background")
+	results, _ := d.measureLocations(ctx, token, nil)
+	if ctx.Err() != nil {
+		logx.Info("discarding Fastest measurement because the network changed again or the scan timed out")
+		return
+	}
+	best, ok := proxy.FastestLocation(results)
+	if !ok {
+		logx.Warn("Fastest refresh found no reachable location; keeping the previous result")
+		return
+	}
+	logx.Info("Fastest location refreshed for the next connection country_code=%s ping_ms=%d", best.Code, best.PingMS)
 }
 
 // ExitCountry is the country code the traffic leaves from: the selected
