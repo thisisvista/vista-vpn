@@ -234,6 +234,10 @@ type Daemon struct {
 	// pingPass is the pass of measurements while the proxy is off, reused
 	// until shortly before it expires; pingMu guards it.
 	pingPass *guardian.ProxyPassInfo
+	// pingSkip and pingSkipNetwork are guarded by pingMu. A route change
+	// (including switching into or out of WARP) invalidates the skip cache.
+	pingSkip        map[string]time.Time
+	pingSkipNetwork string
 }
 
 func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
@@ -305,8 +309,11 @@ func (d *Daemon) Run() error {
 	}
 	d.localToken = token
 	if cfg.Dashboard.Enabled {
-		d.dashboard = newDashboardServer(d)
-		if err := d.dashboard.start(cfg.Dashboard.Listen); err != nil {
+		dashboard := newDashboardServer(d)
+		d.mu.Lock()
+		d.dashboard = dashboard
+		d.mu.Unlock()
+		if err := dashboard.start(cfg.Dashboard.Listen); err != nil {
 			// A taken address (*AddressInUseError) is returned as is: the
 			// desktop app tells the user and offers another port.
 			return fmt.Errorf("starting the dashboard: %w", err)
@@ -327,8 +334,11 @@ func (d *Daemon) Run() error {
 	d.superviseEngine()
 	d.CloseTunListener()
 	d.signInProxy.close()
-	if d.dashboard != nil {
-		d.dashboard.close()
+	d.mu.Lock()
+	dashboard := d.dashboard
+	d.mu.Unlock()
+	if dashboard != nil {
+		dashboard.close()
 	}
 	logx.Info("service stopped")
 	return nil

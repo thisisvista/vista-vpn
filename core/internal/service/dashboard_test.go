@@ -45,6 +45,26 @@ func newTestDaemon(t *testing.T) *Daemon {
 	return d
 }
 
+func TestDashboardAddressReportsOSAssignedPort(t *testing.T) {
+	d := newTestDaemon(t)
+	dashboard := newDashboardServer(d)
+	d.mu.Lock()
+	d.dashboard = dashboard
+	d.mu.Unlock()
+	if err := dashboard.start("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(dashboard.close)
+
+	host, port, err := net.SplitHostPort(d.DashboardAddress())
+	if err != nil {
+		t.Fatalf("dashboard address: %v", err)
+	}
+	if host != "127.0.0.1" || port == "" || port == "0" {
+		t.Fatalf("dashboard address = %q:%q; want loopback and an assigned port", host, port)
+	}
+}
+
 func addTestAccount(t *testing.T, d *Daemon, name string) string {
 	t.Helper()
 	acc, _, err := d.store.Add(name+"@example.com", &fxa.SavedTokens{AccessToken: "access-" + name, RefreshToken: "refresh-" + name, ObtainedAt: time.Now(), ExpiresIn: 3600}, time.Now())

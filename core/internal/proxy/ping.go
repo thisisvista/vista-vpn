@@ -48,6 +48,8 @@ type LocationPing struct {
 	Recommended bool   `json:"recommended"`
 	PingMS      int64  `json:"ping_ms,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// Cached means this result was retained because the location was skipped.
+	Cached      bool   `json:"cached,omitempty"`
 }
 
 func (p LocationPing) OK() bool { return p.Error == "" && p.PingMS > 0 }

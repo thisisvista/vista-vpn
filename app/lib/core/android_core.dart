@@ -133,7 +133,13 @@ class AndroidCore {
       throw const CoreUnavailable(CoreProblem.starting);
     }
     try {
-      final api = CoreApi(await CoreLocator.locate(_dataDir));
+      final listen = await _channel.invokeMethod<String>('dashboardAddress');
+      if (listen == null || listen.isEmpty) {
+        throw const CoreUnavailable(CoreProblem.starting);
+      }
+      final api = CoreApi(
+        await CoreLocator.locate(_dataDir, listenOverride: listen),
+      );
       try {
         await api.status();
         return api;

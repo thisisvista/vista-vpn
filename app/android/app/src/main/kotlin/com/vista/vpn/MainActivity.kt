@@ -133,6 +133,7 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "isRunning" -> result.success(mobile.Mobile.running())
+                "dashboardAddress" -> result.success(mobile.Mobile.dashboardAddress())
                 "connectionMode" -> result.success(CoreService.connectionMode(this))
                 "showSpeed" -> result.success(CoreService.showSpeed(this))
                 "killSwitchEnabled" -> result.success(CoreService.killSwitchEnabled(this))

@@ -148,7 +148,10 @@ abstract final class CoreLocator {
     };
   }
 
-  static Future<CoreEndpoint> locate(String dataDir) async {
+  static Future<CoreEndpoint> locate(
+    String dataDir, {
+    String? listenOverride,
+  }) async {
     final sep = Platform.pathSeparator;
     final tokenPath = File('$dataDir$sep$tokenFile');
     String token;
@@ -160,7 +163,9 @@ abstract final class CoreLocator {
     if (token.isEmpty) {
       throw CoreUnavailable(CoreProblem.notAnswering, tokenPath.path);
     }
-    final listen = await dashboardListen(dataDir);
+    final listen = listenOverride != null && listenOverride.isNotEmpty
+        ? listenOverride
+        : await dashboardListen(dataDir);
     return CoreEndpoint(listenUri(listen), token);
   }
 
@@ -402,10 +407,17 @@ class CoreApi {
 
   /// Tests the real delay of [codes] (all when empty) through the tunnel;
   /// the proxy must run (409 otherwise). It can take two minutes.
-  Future<LocationList> pingLocations(List<String> codes) async =>
-      LocationList.fromJson(
-        await _json('POST', '/api/locations/ping', {'codes': codes}, _slowest),
-      );
+  Future<LocationList> pingLocations(
+    List<String> codes, {
+    bool fresh = false,
+  }) async => LocationList.fromJson(
+    await _json(
+      'POST',
+      '/api/locations/ping',
+      {'codes': codes, 'fresh': fresh},
+      _slowest,
+    ),
+  );
 
   /// Chooses the location: a country code, `fastest`, or empty for the
   /// recommended one. The proxy restarts.
