@@ -185,6 +185,26 @@ func (s *dashboardServer) close() {
 	}
 }
 
+// listenAddress returns the actual bound address, including the OS-selected
+// port when the configured port is zero.
+func (s *dashboardServer) listenAddress() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listener == nil {
+		return ""
+	}
+	return s.listener.Addr().String()
+}
+
+// DashboardAddress is the address the local app should use for the dashboard
+// API. Android binds an ephemeral loopback port to avoid collisions.
+func (d *Daemon) DashboardAddress() string {
+	if d.dashboard == nil {
+		return ""
+	}
+	return d.dashboard.listenAddress()
+}
+
 // The dashboard page lives under appPath; the site root shows a plain
 // "running" page that does not name the program.
 const appPath = "/app/"
