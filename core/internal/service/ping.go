@@ -7,7 +7,6 @@ import (
 	"net"
 	"sort"
 	"strings"
-	"net"
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
