@@ -9,8 +9,8 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
-// An explicit connect owns its first wake and one retry within connectWindow.
-// A wake can already try more than one endpoint or transport.
+// An explicit connect retries while the network is available. Time spent
+// with no network does not consume the connect window.
 var connectWindow = time.Minute
 
 const (
@@ -25,10 +25,10 @@ type connectAttempt struct {
 	failures int // guarded by Daemon.mu
 }
 
-// Connect turns the proxy on for the user of an app, and gives the connect
-// up after connectWindow unless it reaches Mozilla.
+// Connect turns the proxy on for the user of an app. It keeps waiting while
+// the phone has no network; the connect window starts when a network returns.
 func (d *Daemon) Connect() {
-	ctx, cancel := context.WithTimeout(context.Background(), connectWindow)
+	ctx, cancel := context.WithCancel(context.Background())
 	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
 	d.mu.Lock()
 	d.endConnectLocked()
@@ -100,36 +100,74 @@ func (d *Daemon) retryConnect(attempt *connectAttempt) {
 }
 
 func (d *Daemon) watchConnect(attempt *connectAttempt) {
-	select {
-	case <-d.stop:
-		attempt.cancel()
-		return
-	case <-attempt.ctx.Done():
+	ticker := time.NewTicker(connectPoll)
+	defer ticker.Stop()
+
+	var timer *time.Timer
+	var timeout <-chan time.Time
+	startWindow := func() {
+		timer = time.NewTimer(connectWindow)
+		timeout = timer.C
 	}
-	if attempt.ctx.Err() != context.DeadlineExceeded {
-		return
+	stopWindow := func() {
+		if timer == nil {
+			return
+		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer = nil
+		timeout = nil
 	}
-	// A still-running call has no confirmed cause. Use a neutral final
-	// message unless the supervisor knows what prevented it from starting.
-	d.mu.Lock()
-	reason := proxy.FailureOther
-	switch d.state.Code {
-	case CodeWaitingForNetwork:
-		reason = proxy.FailureNoNetwork
-	case CodeNoAccounts, CodeNoUsableAccount:
-		reason = proxy.FailureNoAccount
+
+	if !d.mustWaitForNetwork() {
+		startWindow()
 	}
-	d.mu.Unlock()
-	if netstate.ReportedDown() {
-		reason = proxy.FailureNoNetwork
+	defer stopWindow()
+	for {
+		select {
+		case <-d.stop:
+			attempt.cancel()
+			return
+		case <-attempt.ctx.Done():
+			return
+		case <-ticker.C:
+			// An offline interval must not consume the user's connect window.
+			if d.mustWaitForNetwork() {
+				stopWindow()
+			} else if timer == nil {
+				startWindow()
+			}
+		case <-timeout:
+			timer = nil
+			timeout = nil
+			if d.mustWaitForNetwork() {
+				continue
+			}
+			// A still-running call has no confirmed cause. Use a neutral final
+			// message unless the supervisor knows what prevented it to start.
+			d.mu.Lock()
+			reason := proxy.FailureOther
+			switch d.state.Code {
+			case CodeWaitingForNetwork:
+				reason = proxy.FailureNoNetwork
+			case CodeNoAccounts, CodeNoUsableAccount:
+				reason = proxy.FailureNoAccount
+			}
+			d.mu.Unlock()
+			d.failConnect(attempt, reason)
+			return
+		}
 	}
-	d.failConnect(attempt, reason)
 }
 
 // noteConnectFailure counts actual wakes, not requests rejected during
 // backoff. A quota or account error that cannot improve soon ends the wait.
 func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt, code string, lasting bool) {
-	if attempt == nil {
+	if attempt == nil || d.mustWaitForNetwork() {
 		return
 	}
 	d.mu.Lock()
