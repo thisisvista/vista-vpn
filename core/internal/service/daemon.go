@@ -126,6 +126,7 @@ type Daemon struct {
 	// signInProxy is the browser sign-in's proxy (signin_proxy.go).
 	signInProxy signInProxy
 	restart     chan struct{}
+	connectWake chan struct{} // wakes the user's connect when a network or engine becomes available
 	stop        chan struct{}
 	stopOnce    sync.Once
 	finished    chan struct{}
@@ -258,6 +259,7 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 		pool:         proxy.NewAccountPool(store, mgr),
 		failover:     proxy.NewServerFailover(paths.Selection),
 		restart:      make(chan struct{}, 1),
+		connectWake:  make(chan struct{}, 1),
 		stop:         make(chan struct{}),
 		finished:     make(chan struct{}),
 		cfg:          cfg,
@@ -364,6 +366,7 @@ func (d *Daemon) superviseEngine() {
 			// The public IP is found again once the new engine connects.
 			d.exit = nil
 			d.mu.Unlock()
+			d.wakeConnect()
 			d.setState(PhaseRunning, "Proxy running", time.Time{})
 			engineStopped := make(chan struct{})
 			go d.sleepWhenIdle(engine, engineStopped)
@@ -542,6 +545,7 @@ func (d *Daemon) networkChange(up bool) {
 	if !up {
 		return
 	}
+	d.wakeConnect()
 	engine := d.currentEngine()
 	if engine == nil {
 		d.RequestRestart() // a start waiting for the network goes on
