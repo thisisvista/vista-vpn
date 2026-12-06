@@ -565,12 +565,16 @@ func (d *Daemon) NetworkChangedWithIdentity(up bool, identity string) {
 	if !validNetworkIdentity(identity) {
 		identity = ""
 	}
+	// A restored network must wake the engine even when Android cannot
+	// provide a fingerprint. Compare the reported state before updating it,
+	// so repeated callbacks for the same online network do not reconnect.
+	wasDown := netstate.ReportedDown()
 	d.networkIdentityMu.Lock()
 	changed := d.networkIdentity != identity
 	d.networkIdentity = identity
 	d.networkIdentityMu.Unlock()
 	netstate.Report(up)
-	if changed || !up {
+	if changed || !up || (up && wasDown) {
 		d.networkChange(up)
 	}
 }
