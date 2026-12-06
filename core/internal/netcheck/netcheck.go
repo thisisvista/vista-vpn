@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/egress"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 )
 
 // Result is what a check found.
@@ -68,6 +69,12 @@ var (
 // check runs one check; callers that arrive while one runs share its
 // result.
 func check(ctx context.Context) Result {
+	// Android already knows when every underlying network is gone. Avoid
+	// launching DNS/HTTP probes that cannot succeed until a network returns.
+	if netstate.ReportedDown() {
+		return Offline
+	}
+
 	mu.Lock()
 	if running != nil {
 		wait := running
