@@ -243,6 +243,11 @@ func (c *Controller) RunRenewalLoop() {
 		if !c.sleepUntil(time.Now().Round(0).Add(sleep)) {
 			return
 		}
+		// The network may have gone down as the scheduled wait ended.
+		// Recheck immediately before the first Guardian request.
+		if netstate.ReportedDown() {
+			continue
+		}
 		logx.Info("proxy pass renewal starting")
 		err, timedOut, late := c.renewWithDeadline(PassRenewTimeout)
 		if timedOut {
