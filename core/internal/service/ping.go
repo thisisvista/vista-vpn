@@ -81,7 +81,7 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 	countries := d.countries
 	d.mu.Unlock()
 	if len(countries) == 0 {
-		countries = d.refreshLocations(d.config())
+		countries = d.refreshLocations(ctx, d.config())
 	}
 	targets := proxy.FilterTargets(proxy.PingTargets(countries), codes)
 	logx.Info("testing the real delay through the tunnel locations=%d target=%s", len(targets), proxy.PingTarget)
