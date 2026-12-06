@@ -531,7 +531,7 @@ func (s *dashboardServer) handleLocations(w http.ResponseWriter, r *http.Request
 	countries := s.d.countries
 	s.d.mu.Unlock()
 	if len(countries) == 0 {
-		countries = s.d.refreshLocations(s.d.config())
+		countries = s.d.refreshLocations(r.Context(), s.d.config())
 	}
 	seen := make(map[string]bool)
 	var out []locationView
