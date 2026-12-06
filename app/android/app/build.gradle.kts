@@ -58,6 +58,7 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "Vista VPN"
         externalNativeBuild {
             ndkBuild {
                 targets += "hev-socks5-tunnel"
@@ -80,7 +81,7 @@ android {
             dimension = "edition"
             applicationIdSuffix = ".experimental"
             versionNameSuffix = "-test"
-            resValue("string", "app_name", "Vista VPN Test")
+            manifestPlaceholders["appLabel"] = "Vista VPN Test"
         }
     }
 
