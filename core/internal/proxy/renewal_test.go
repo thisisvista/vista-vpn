@@ -9,6 +9,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/fxa"
 	"github.com/thisisvista/vista-vpn/core/internal/guardian"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 )
 
 func TestProxyControllerSleepOrDoneWakesOnClose(t *testing.T) {
@@ -148,5 +149,17 @@ func TestSessionRebuildIsReported(t *testing.T) {
 	case <-rebuilt:
 		t.Fatal("a failed rebuild must not be reported")
 	case <-time.After(50 * time.Millisecond):
+	}
+}
+
+func TestQuotaCheckIsSkippedWhileOffline(t *testing.T) {
+	netstate.Report(false)
+	defer netstate.Report(true)
+
+	controller := &Controller{}
+	controller.trafficSinceCheck.Store(123)
+	controller.checkQuota()
+	if got := controller.trafficSinceCheck.Load(); got != 123 {
+		t.Fatalf("offline quota check changed traffic counter: got %d, want 123", got)
 	}
 }
