@@ -199,10 +199,13 @@ func (s *dashboardServer) listenAddress() string {
 // DashboardAddress is the address the local app should use for the dashboard
 // API. Android binds an ephemeral loopback port to avoid collisions.
 func (d *Daemon) DashboardAddress() string {
-	if d.dashboard == nil {
+	d.mu.Lock()
+	dashboard := d.dashboard
+	d.mu.Unlock()
+	if dashboard == nil {
 		return ""
 	}
-	return d.dashboard.listenAddress()
+	return dashboard.listenAddress()
 }
 
 // The dashboard page lives under appPath; the site root shows a plain
