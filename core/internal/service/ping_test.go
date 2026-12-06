@@ -59,3 +59,25 @@ func TestAutomaticFastestSelected(t *testing.T) {
 		}
 	}
 }
+
+func TestFastestReconnectLocationSkipsRecommended(t *testing.T) {
+	results := []proxy.LocationPing{
+		{Code: "REC", PingMS: 80},
+		{Code: "DE", PingMS: 120},
+		{Code: "NL", PingMS: 95},
+	}
+	got, ok := fastestReconnectLocation(results)
+	if !ok || got.Code != "NL" {
+		t.Fatalf("fastestReconnectLocation() = (%+v, %t), want NL", got, ok)
+	}
+}
+
+func TestFastestReconnectLocationRequiresPhysicalCountry(t *testing.T) {
+	results := []proxy.LocationPing{
+		{Code: "REC", PingMS: 80, Recommended: true},
+		{Code: "DE", Error: "timeout"},
+	}
+	if got, ok := fastestReconnectLocation(results); ok {
+		t.Fatalf("fastestReconnectLocation() = (%+v, true), want no physical result", got)
+	}
+}
