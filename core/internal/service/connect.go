@@ -75,25 +75,50 @@ func (d *Daemon) endConnectLocked() {
 	}
 }
 
-// retryConnect drives the same wake path as client traffic. It respects
-// wakeRetryAt and shares the wake lock with any incoming client or test.
+
+// wakeConnect notifies an explicit connect without making it poll while
+// waiting for the network or for the supervisor to create the engine.
+func (d *Daemon) wakeConnect() {
+	select {
+	case d.connectWake <- struct{}{}:
+	default:
+	}
+}
+
+// retryConnect drives the same wake path as client traffic. While offline
+// or before the engine exists it sleeps on events instead of polling; online
+// wake failures retain the short retry interval.
 func (d *Daemon) retryConnect(attempt *connectAttempt) {
-	ticker := time.NewTicker(connectPoll)
-	defer ticker.Stop()
 	for attempt.ctx.Err() == nil {
-		if engine := d.currentEngine(); engine != nil {
+		engine := d.currentEngine()
+		if engine != nil {
 			if _, release, err := d.useController(engine, wakeForClient); err == nil {
 				release()
 				d.markConnected(engine, attempt)
 				return
 			}
 		}
+		if engine == nil || d.mustWaitForNetwork() {
+			select {
+			case <-d.stop:
+				return
+			case <-attempt.ctx.Done():
+				return
+			case <-d.connectWake:
+			}
+			continue
+		}
+		timer := time.NewTimer(connectPoll)
 		select {
 		case <-d.stop:
+			timer.Stop()
 			return
 		case <-attempt.ctx.Done():
+			timer.Stop()
 			return
-		case <-ticker.C:
+		case <-d.connectWake:
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }
