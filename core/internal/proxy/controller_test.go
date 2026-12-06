@@ -334,3 +334,43 @@ func TestProxyControllerSkipsRebuildWhenSessionAlreadyReplaced(t *testing.T) {
 		t.Fatalf("expected rebuild to be skipped, got %d rebuilds", rebuilds.Load())
 	}
 }
+// A network can return after the previous Guardian pass has expired. The
+// reconnect path must acquire a fresh pass instead of giving up immediately.
+func TestProxyControllerReconnectRefreshesExpiredPass(t *testing.T) {
+	t.Parallel()
+
+	oldSession := &fakeProxySession{}
+	newSession := &fakeProxySession{}
+	controller := &Controller{
+		current: &managedSession{
+			session:   oldSession,
+			rawToken:  "expired-token",
+			expiresAt: time.Now().Add(-time.Minute),
+			accepting: true,
+		},
+		done: make(chan struct{}),
+	}
+	var refreshes atomic.Int32
+	controller.refreshSession = func() error {
+		refreshes.Add(1)
+		controller.swapSession(newSession, "fresh-token", time.Now().Add(time.Hour))
+		return nil
+	}
+
+	if err := controller.Reconnect(); err != nil {
+		t.Fatalf("Reconnect returned error: %v", err)
+	}
+	if got := refreshes.Load(); got != 1 {
+		t.Fatalf("expected one fresh-pass request, got %d", got)
+	}
+	controller.mu.Lock()
+	gotToken := controller.current.rawToken
+	controller.mu.Unlock()
+	if gotToken != "fresh-token" {
+		t.Fatalf("current token = %q, want fresh-token", gotToken)
+	}
+	if oldSession.closeCount.Load() != 1 {
+		t.Fatalf("expected expired session to close, got %d closes", oldSession.closeCount.Load())
+	}
+	_ = controller.Close()
+}
