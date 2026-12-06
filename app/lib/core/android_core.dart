@@ -130,6 +130,10 @@ class AndroidCore {
   Future<CoreApi> connect() async {
     if (await _channel.invokeMethod<bool>('isRunning') != true) {
       await _channel.invokeMethod<void>('startCore');
+      final detail = await _channel.invokeMethod<String>('coreError') ?? '';
+      if (detail.isNotEmpty) {
+        throw CoreUnavailable(CoreProblem.exited, detail);
+      }
       throw const CoreUnavailable(CoreProblem.starting);
     }
     try {
