@@ -111,6 +111,36 @@ func TestAndroidConnectStaysPendingOnTransientNetworkFailures(t *testing.T) {
 	d.SetOn(false)
 }
 
+// A restored Android network must wake the engine even if the OS cannot
+// provide a fingerprint for it.
+func TestAndroidNetworkReturnWithoutFingerprintWakesEngine(t *testing.T) {
+	d := newTestDaemon(t)
+	engine := &proxyEngine{}
+
+	d.mu.Lock()
+	d.engine = engine
+	d.off = false
+	d.mu.Unlock()
+
+	// Report the outage first, then simulate a restored network whose
+	// fingerprint is still empty.
+	d.NetworkChanged(false)
+	engine.idle.mu.Lock()
+	engine.idle.wakeErr = context.DeadlineExceeded
+	engine.idle.wakeRetryAt = time.Now().Add(time.Hour)
+	engine.idle.wakeFailures = connectWakeLimit + 1
+	engine.idle.mu.Unlock()
+
+	d.NetworkChangedWithIdentity(true, "")
+	engine.idle.mu.Lock()
+	cleared := engine.idle.wakeRetryAt.IsZero() && engine.idle.wakeFailures == 0
+	engine.idle.mu.Unlock()
+	if !cleared {
+		t.Fatal("network return without a fingerprint must clear the old wake backoff")
+	}
+	d.SetOn(false)
+}
+
 func TestConnectThatReachedMozillaStaysOn(t *testing.T) {
 	d, f := runLazyDaemon(t)
 	d.SetOn(false)
