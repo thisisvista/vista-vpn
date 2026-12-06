@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
-	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
