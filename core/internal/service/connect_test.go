@@ -109,9 +109,9 @@ func TestADaemonSetOffSaysOffBeforeItRuns(t *testing.T) {
 		t.Fatalf("state %q %q before the run", d.state.Phase, d.state.Message)
 	}
 }
- 
+
 // While the phone has no network, the explicit connect remains pending
- // beyond the normal connect window and does not turn the VPN off.
+// beyond the normal connect window and does not turn the VPN off.
 func TestConnectKeepsWaitingWhileOffline(t *testing.T) {
 	shortConnectWindow(t)
 	setNetwork(t)
