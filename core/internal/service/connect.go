@@ -83,6 +83,10 @@ func (d *Daemon) wakeConnect() {
 	case d.connectWake <- struct{}{}:
 	default:
 	}
+	select {
+	case d.connectStateWake <- struct{}{}:
+	default:
+	}
 }
 
 // retryConnect drives the same wake path as client traffic. While offline
@@ -124,9 +128,6 @@ func (d *Daemon) retryConnect(attempt *connectAttempt) {
 }
 
 func (d *Daemon) watchConnect(attempt *connectAttempt) {
-	ticker := time.NewTicker(connectPoll)
-	defer ticker.Stop()
-
 	var timer *time.Timer
 	var timeout <-chan time.Time
 	startWindow := func() {
@@ -158,8 +159,9 @@ func (d *Daemon) watchConnect(attempt *connectAttempt) {
 			return
 		case <-attempt.ctx.Done():
 			return
-		case <-ticker.C:
-			// An offline interval must not consume the user's connect window.
+		case <-d.connectStateWake:
+			// Network callbacks pause the deadline offline and restart it
+			// only when a usable underlying network returns.
 			if d.mustWaitForNetwork() {
 				stopWindow()
 			} else if timer == nil {
