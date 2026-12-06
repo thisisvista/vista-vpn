@@ -13,6 +13,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/guardian"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 )
 
 const maxOpenTunnelRebuildRetries = 3
@@ -213,6 +214,11 @@ func (c *Controller) OpenTunnelForClient(authority, clientKey string) (net.Conn,
 }
 
 func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
+	// No upstream dial, DNS lookup, or session rebuild can succeed while
+	// Android reports that every underlying network is gone.
+	if netstate.ReportedDown() {
+		return nil, errors.New("network is down")
+	}
 	// cause is the session's failure that rebuilds answer; lastErr may also
 	// be a rebuild's own error.
 	var lastErr, cause error
