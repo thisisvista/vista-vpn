@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"runtime"
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
@@ -9,9 +10,15 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
-// An explicit connect owns its first wake and one retry within connectWindow.
-// A wake can already try more than one endpoint or transport.
+// An explicit desktop connect owns its first wake and one retry within
+// connectWindow. Android keeps the connect pending across offline periods;
+// a wake can already try more than one endpoint or transport.
 var connectWindow = time.Minute
+
+// Desktop button connects are bounded. On Android, the VPN must stay on
+// while the phone has no network and resume connecting when one returns.
+// Permanent account/configuration failures still end through noteConnectFailure.
+var connectHasDeadline = runtime.GOOS != "android"
 
 const (
 	connectWakeLimit  = 2
@@ -25,10 +32,17 @@ type connectAttempt struct {
 	failures int // guarded by Daemon.mu
 }
 
-// Connect turns the proxy on for the user of an app, and gives the connect
-// up after connectWindow unless it reaches Mozilla.
+// Connect turns the proxy on for the user of an app. Desktop attempts are
+// bounded by connectWindow; Android keeps trying while the VPN remains on,
+// including through periods with no physical network.
 func (d *Daemon) Connect() {
-	ctx, cancel := context.WithTimeout(context.Background(), connectWindow)
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if connectHasDeadline {
+		ctx, cancel = context.WithTimeout(context.Background(), connectWindow)
+	} else {
+		ctx, cancel = context.WithCancel(context.Background())
+	}
 	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
 	d.mu.Lock()
 	d.endConnectLocked()
@@ -130,6 +144,14 @@ func (d *Daemon) watchConnect(attempt *connectAttempt) {
 // backoff. A quota or account error that cannot improve soon ends the wait.
 func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt, code string, lasting bool) {
 	if attempt == nil {
+		return
+	}
+	// A missing route, DNS failure, timeout, or reset can be caused by a
+	// temporary loss of internet access. Keep Android's explicit VPN connect
+	// pending for these network failures; NetworkChanged will wake the engine
+	// immediately when Wi-Fi or mobile data returns. Account/config failures
+	// still follow the bounded failure policy below.
+	if !connectHasDeadline && (code == proxy.FailureNoNetwork || code == proxy.FailureUnreachable) {
 		return
 	}
 	d.mu.Lock()

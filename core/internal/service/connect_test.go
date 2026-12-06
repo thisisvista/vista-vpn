@@ -44,6 +44,103 @@ func TestConnectGivesUpWhenNoAttemptCompletes(t *testing.T) {
 }
 
 // One connection to Mozilla is enough; the proxy stays on after.
+// Android keeps an explicit connect pending while offline, rather than
+// turning the VPN off after the desktop connect window expires.
+func TestAndroidConnectStaysOnPastConnectWindow(t *testing.T) {
+	oldDeadline := connectHasDeadline
+	connectHasDeadline = false
+	t.Cleanup(func() { connectHasDeadline = oldDeadline })
+	shortConnectWindow(t)
+
+	d := newTestDaemon(t) // no supervisor and no successful wake
+	d.Connect()
+	time.Sleep(3 * connectWindow)
+	view, err := d.StatusView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.IsOn() || !view.ConnectPending || view.ConnectFailure != "" {
+		t.Fatalf("Android connect must remain on and pending: on=%t pending=%t failure=%q",
+			d.IsOn(), view.ConnectPending, view.ConnectFailure)
+	}
+	d.SetOn(false)
+}
+
+// Android must not give up after temporary network failures. When the
+// physical network returns, NetworkChanged clears the old wake backoff.
+func TestAndroidConnectStaysPendingOnTransientNetworkFailures(t *testing.T) {
+	oldDeadline := connectHasDeadline
+	connectHasDeadline = false
+	t.Cleanup(func() { connectHasDeadline = oldDeadline })
+
+	d := newTestDaemon(t)
+	engine := &proxyEngine{}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
+
+	d.mu.Lock()
+	d.engine = engine
+	d.connectAttempt = attempt
+	d.off = false
+	d.mu.Unlock()
+
+	for i := 0; i < connectWakeLimit+1; i++ {
+		d.noteConnectFailure(engine, attempt, proxy.FailureNoNetwork, false)
+		d.noteConnectFailure(engine, attempt, proxy.FailureUnreachable, false)
+	}
+	if !d.IsOn() || !d.ConnectPending() {
+		t.Fatalf("transient network failures must keep VPN on and connect pending: on=%t pending=%t",
+			d.IsOn(), d.ConnectPending())
+	}
+
+	// A failed wake has its own backoff. Returning to a usable physical
+	// network must clear it so retryConnect can immediately try again.
+	engine.idle.mu.Lock()
+	engine.idle.wakeErr = context.DeadlineExceeded
+	engine.idle.wakeRetryAt = time.Now().Add(time.Hour)
+	engine.idle.wakeFailures = connectWakeLimit + 1
+	engine.idle.mu.Unlock()
+	d.networkChange(true)
+	engine.idle.mu.Lock()
+	cleared := engine.idle.wakeRetryAt.IsZero() && engine.idle.wakeFailures == 0
+	engine.idle.mu.Unlock()
+	if !cleared {
+		t.Fatal("network return must clear the old wake backoff")
+	}
+	d.SetOn(false)
+}
+
+// A restored Android network must wake the engine even if the OS cannot
+// provide a fingerprint for it.
+func TestAndroidNetworkReturnWithoutFingerprintWakesEngine(t *testing.T) {
+	d := newTestDaemon(t)
+	engine := &proxyEngine{}
+
+	d.mu.Lock()
+	d.engine = engine
+	d.off = false
+	d.mu.Unlock()
+
+	// Report the outage first, then simulate a restored network whose
+	// fingerprint is still empty.
+	d.NetworkChanged(false)
+	engine.idle.mu.Lock()
+	engine.idle.wakeErr = context.DeadlineExceeded
+	engine.idle.wakeRetryAt = time.Now().Add(time.Hour)
+	engine.idle.wakeFailures = connectWakeLimit + 1
+	engine.idle.mu.Unlock()
+
+	d.NetworkChangedWithIdentity(true, "")
+	engine.idle.mu.Lock()
+	cleared := engine.idle.wakeRetryAt.IsZero() && engine.idle.wakeFailures == 0
+	engine.idle.mu.Unlock()
+	if !cleared {
+		t.Fatal("network return without a fingerprint must clear the old wake backoff")
+	}
+	d.SetOn(false)
+}
+
 func TestConnectThatReachedMozillaStaysOn(t *testing.T) {
 	d, f := runLazyDaemon(t)
 	d.SetOn(false)

@@ -42,3 +42,42 @@ func TestSetLocationEndpoint(t *testing.T) {
 		t.Fatalf("country = %q, connect_failure = %q", got, failure)
 	}
 }
+
+func TestAutomaticFastestSelected(t *testing.T) {
+	cases := []struct {
+		server, country string
+		want             bool
+	}{
+		{server: "", country: proxy.FastestCountry, want: true},
+		{server: "", country: " FASTEST ", want: true},
+		{server: "", country: "DE", want: false},
+		{server: "proxy.example:443", country: proxy.FastestCountry, want: false},
+	}
+	for _, tc := range cases {
+		if got := automaticFastestSelected(tc.server, tc.country); got != tc.want {
+			t.Errorf("automaticFastestSelected(%q, %q) = %t, want %t", tc.server, tc.country, got, tc.want)
+		}
+	}
+}
+
+func TestFastestReconnectLocationSkipsRecommended(t *testing.T) {
+	results := []proxy.LocationPing{
+		{Code: "REC", PingMS: 80},
+		{Code: "DE", PingMS: 120},
+		{Code: "NL", PingMS: 95},
+	}
+	got, ok := fastestReconnectLocation(results)
+	if !ok || got.Code != "NL" {
+		t.Fatalf("fastestReconnectLocation() = (%+v, %t), want NL", got, ok)
+	}
+}
+
+func TestFastestReconnectLocationRequiresPhysicalCountry(t *testing.T) {
+	results := []proxy.LocationPing{
+		{Code: "REC", PingMS: 80, Recommended: true},
+		{Code: "DE", Error: "timeout"},
+	}
+	if got, ok := fastestReconnectLocation(results); ok {
+		t.Fatalf("fastestReconnectLocation() = (%+v, true), want no physical result", got)
+	}
+}

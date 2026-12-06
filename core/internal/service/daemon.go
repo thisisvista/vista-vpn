@@ -352,10 +352,8 @@ func (d *Daemon) Shutdown() {
 // starts as soon as one connects.
 func (d *Daemon) superviseEngine() {
 	var connectedAt time.Time
-	// Keep a ready WARP sidecar across location-only proxy restarts. The
-	// sidecar is tied to Network/Warp settings, not to the selected Mozilla
-	// location, so restarting it for a country change creates an avoidable
-	// outage on networks that require WARP.
+	// WARP is independent of the selected Mozilla location. Keep its ready
+	// process alive while the proxy is restarted for a location-only change.
 	var reusableWarp *warp.Manager
 	for {
 		select {
@@ -401,7 +399,8 @@ func (d *Daemon) superviseEngine() {
 			close(engineStopped)
 			current := d.config()
 			preserveWarp := !stopping && !d.isOff() &&
-				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
+				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp &&
+				engine.networkIdentity == d.currentNetworkIdentity()
 			reusableWarp = engine.stop(preserveWarp)
 			if stopping {
 				return
@@ -566,12 +565,16 @@ func (d *Daemon) NetworkChangedWithIdentity(up bool, identity string) {
 	if !validNetworkIdentity(identity) {
 		identity = ""
 	}
+	// A restored network must wake the engine even when Android cannot
+	// provide a fingerprint. Compare the reported state before updating it,
+	// so repeated callbacks for the same online network do not reconnect.
+	wasDown := netstate.ReportedDown()
 	d.networkIdentityMu.Lock()
 	changed := d.networkIdentity != identity
 	d.networkIdentity = identity
 	d.networkIdentityMu.Unlock()
 	netstate.Report(up)
-	if changed || !up {
+	if changed || !up || (up && wasDown) {
 		d.networkChange(up)
 	}
 }
@@ -666,6 +669,10 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 			d.updateWarpUDP(engine, controller)
 			logx.Info("reconnected to Mozilla on the new network")
 			d.autoTest(engine, "network changed")
+			// Fastest is refreshed after the quick reconnect, never in front of it.
+			// The active upstream stays in place; the fresh result is used by the
+			// next connection attempt instead of interrupting this one.
+			go d.refreshFastestAfterNetworkReconnect(change, controller)
 			return
 		}
 		if errors.Is(err, proxy.ErrNoUsableSession) {
@@ -673,6 +680,100 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		}
 	}
 	logx.Warn("reconnecting to Mozilla after a network change failed err=%s", logx.Err(err))
+}
+
+// automaticFastestSelected reports whether a fresh network measurement can
+// influence the next connection without overriding a manually chosen server.
+func automaticFastestSelected(server, country string) bool {
+	return strings.TrimSpace(server) == "" &&
+		strings.EqualFold(strings.TrimSpace(country), proxy.FastestCountry)
+}
+
+// fastestReconnectLocation ignores the synthetic Recommended route: Fastest
+// must resolve to a measured physical country after a network transition.
+func fastestReconnectLocation(results []proxy.LocationPing) (proxy.LocationPing, bool) {
+	eligible := make([]proxy.LocationPing, 0, len(results))
+	for _, result := range results {
+		if result.Recommended || strings.EqualFold(strings.TrimSpace(result.Code), "REC") {
+			continue
+		}
+		eligible = append(eligible, result)
+	}
+	return proxy.FastestLocation(eligible)
+}
+
+// refreshFastestAfterNetworkReconnect measures the new physical network only
+// after the existing upstream has recovered. It keeps that quick reconnect
+// alive while measuring, then restarts once in Fastest mode if another physical
+// country is faster. A stable session is not periodically interrupted.
+func (d *Daemon) refreshFastestAfterNetworkReconnect(change uint64, controller *proxy.Controller) {
+	cfg := d.config()
+	if !automaticFastestSelected(cfg.Proxy.Server, cfg.Proxy.Country) {
+		return
+	}
+	token := controller.CurrentToken()
+	if token == "" {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	// A second network transition makes this measurement stale. Cancel it so
+	// partial results from the previous carrier cannot replace the new network's
+	// Fastest results.
+	go func() {
+		ticker := time.NewTicker(200 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-d.stop:
+				cancel()
+				return
+			case <-ticker.C:
+				if d.networkChanges.Load() != change {
+					cancel()
+					return
+				}
+			}
+		}
+	}()
+
+	logx.Info("refreshing Fastest location for the new network in the background")
+	results, _ := d.measureLocations(ctx, token, nil)
+	if ctx.Err() != nil || d.networkChanges.Load() != change {
+		logx.Info("discarding Fastest measurement because the network changed again or the scan timed out")
+		return
+	}
+	best, ok := fastestReconnectLocation(results)
+	if !ok {
+		logx.Warn("Fastest refresh found no reachable physical location; keeping the current connection")
+		return
+	}
+
+	// Re-check the mode and engine after probing: the user may have selected a
+	// manual location, disconnected, or started another connection meanwhile.
+	cfg = d.config()
+	if !automaticFastestSelected(cfg.Proxy.Server, cfg.Proxy.Country) {
+		return
+	}
+	engine := d.currentEngine()
+	if engine == nil || engine.currentController() != controller {
+		return
+	}
+	selected, _ := engine.selection()
+	activeCode := strings.ToUpper(strings.TrimSpace(selected.CountryCode))
+	if activeCode == best.Code {
+		logx.Info("Fastest location is already active country_code=%s ping_ms=%d", best.Code, best.PingMS)
+		return
+	}
+
+	logx.Info("switching to fastest location after network reconnect active=%s fastest=%s ping_ms=%d", activeCode, best.Code, best.PingMS)
+	// Keep Proxy.Country set to "fastest". The next engine start consumes the
+	// fresh measurement; persisting best.Code here would disable auto-selection
+	// on the next Wi-Fi/mobile-data transition.
+	d.RequestRestart()
 }
 
 // ExitCountry is the country code the traffic leaves from: the selected

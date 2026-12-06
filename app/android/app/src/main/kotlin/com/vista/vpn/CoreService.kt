@@ -13,6 +13,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.TelephonyNetworkSpecifier
 import android.net.VpnService
 import android.os.Build
 import android.os.Handler
@@ -56,6 +57,11 @@ class CoreService : VpnService() {
     @Volatile
     private var destroyed = false
 
+    // A daemon that exits by itself can be restarted without asking the user
+    // to toggle the VPN. Keep retries bounded; an explicit turnOff sets on=false.
+    private var coreRecoveryPending = false
+    private var coreRecoveryAttempts = 0
+
     /**
      * Keeps the notification on the country the traffic leaves from, and
      * app selections are only those explicitly chosen by the user.
@@ -68,10 +74,10 @@ class CoreService : VpnService() {
             // behind with no service.
             if (!on) return
             if (!mobile.Mobile.running()) {
-                Log.e(TAG, "the core stopped; turning the VPN off")
-                turnOff(this@CoreService)
+                recoverStoppedCore()
                 return
             }
+            coreRecoveryAttempts = 0
             // The core finished its attempts: the VPN and its notification go too.
             if (!mobile.Mobile.isOn()) {
                 Log.w(TAG, "the connect was given up; turning the VPN off")
@@ -119,6 +125,60 @@ class CoreService : VpnService() {
         }
     }
 
+    /**
+     * Restarts the Go daemon after an unexpected exit while the user still
+     * has the VPN on. Start() itself enforces a five-second cooldown, so
+     * retry more slowly and stop after a small bounded number of attempts.
+     * Manual disconnect wins: every delayed attempt checks [on] again.
+     */
+    private fun recoverStoppedCore() {
+        if (destroyed || !on || coreRecoveryPending) return
+        if (coreRecoveryAttempts >= MAX_CORE_RECOVERY_ATTEMPTS) {
+            Log.e(TAG, "the core could not recover after $coreRecoveryAttempts attempts; turning the VPN off")
+            turnOff(this)
+            return
+        }
+        coreRecoveryAttempts++
+        val attempt = coreRecoveryAttempts
+        coreRecoveryPending = true
+        main.postDelayed({
+            coreRecoveryPending = false
+            if (destroyed || !on) return@postDelayed
+            if (mobile.Mobile.running()) {
+                coreRecoveryAttempts = 0
+                refreshNotification()
+                return@postDelayed
+            }
+
+            Log.w(TAG, "restarting the stopped core attempt=$attempt")
+            startCore(this, on = true)
+            if (!mobile.Mobile.running()) {
+                recoverStoppedCore()
+                return@postDelayed
+            }
+            try {
+                mobile.Mobile.connect()
+                if (usesVpn(this) && !startTunnel()) {
+                    if (!mobile.Mobile.running()) {
+                        recoverStoppedCore()
+                    } else {
+                        Log.e(TAG, "the VPN tunnel could not be restored after the core restart")
+                        turnOff(this)
+                    }
+                    return@postDelayed
+                }
+            } catch (e: Throwable) {
+                Log.e(TAG, "the core recovery attempt failed", e)
+                if (!mobile.Mobile.running()) recoverStoppedCore() else turnOff(this)
+                return@postDelayed
+            }
+
+            coreRecoveryAttempts = 0
+            offline = reportedDown
+            refreshNotification()
+        }, CORE_RESTART_DELAY_MS)
+    }
+
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
     /**
@@ -135,9 +195,10 @@ class CoreService : VpnService() {
      */
     /**
      * Makes a local, one-way fingerprint of the active physical network.
-     * Only transport, interface, default gateway and DNS are hashed; raw
-     * values are never passed to Go or persisted. An unavailable/unknown
-     * network returns an empty identity and is never remembered.
+     * Transport, interface, default gateway, DNS and (on cellular)
+     * subscription identity are hashed; raw values are never passed to Go
+     * or persisted. This keeps SIM/operator networks distinct without
+     * requesting phone-state permission. Unknown networks are not remembered.
      */
     private fun networkIdentity(network: Network): String {
         val connectivity = getSystemService(ConnectivityManager::class.java)
@@ -151,8 +212,13 @@ class CoreService : VpnService() {
         }
         val gateway = link.routes.firstOrNull { it.isDefaultRoute }?.gateway?.hostAddress.orEmpty()
         val dns = link.dnsServers.mapNotNull { it.hostAddress }.sorted().joinToString(",")
+        val subscription = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            (caps.networkSpecifier as? TelephonyNetworkSpecifier)?.subscriptionId?.toString().orEmpty()
+        } else {
+            ""
+        }
         if (gateway.isBlank() && dns.isBlank()) return ""
-        val material = listOf("vista-network-v1", transport, link.interfaceName.orEmpty(), gateway, dns)
+        val material = listOf("vista-network-v2", transport, link.interfaceName.orEmpty(), gateway, dns, subscription)
             .joinToString("|")
         val digest = MessageDigest.getInstance("SHA-256").digest(material.toByteArray(Charsets.UTF_8))
         return digest.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
@@ -476,6 +542,9 @@ class CoreService : VpnService() {
         const val MODE_PROXY = "proxy"
 
         private const val NO_NETWORK = "-"
+
+        private const val CORE_RESTART_DELAY_MS = 6_000L
+        private const val MAX_CORE_RECOVERY_ATTEMPTS = 3
 
         private const val SHOW_SPEED = "show_speed"
         private const val KILL_SWITCH = "kill_switch"
