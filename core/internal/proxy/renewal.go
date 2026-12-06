@@ -229,6 +229,14 @@ func (c *Controller) RunRenewalLoop() {
 		if c.isClosed() {
 			return
 		}
+		if netstate.ReportedDown() {
+			logx.Info("proxy pass renewal paused while offline")
+			if !netstate.WaitForConnection(c.done) {
+				return
+			}
+			logx.Info("network restored; resuming proxy pass renewal")
+			continue
+		}
 		expiry := c.currentExpiry()
 		sleep := c.nextRenewalDelay()
 		logx.Info("proxy pass renewal scheduled next_expiry=%s delay=%s", expiry.Format(time.RFC3339), sleep)
@@ -343,6 +351,12 @@ const wallCheckInterval = 15 * time.Second
 // clock at least every wallCheckInterval and notices a wake-up quickly.
 func (c *Controller) sleepUntil(at time.Time) bool {
 	for {
+		if netstate.ReportedDown() {
+			if !netstate.WaitForConnection(c.done) {
+				return false
+			}
+			continue
+		}
 		d := time.Until(at)
 		if d <= 0 {
 			return c.sleepOrDone(0)
@@ -676,8 +690,16 @@ func (c *Controller) RunQuotaMonitorLoop() {
 // rotates the account; when no other account supplies a pass, the account
 // set aside goes on with its current pass.
 func (c *Controller) checkQuota() {
+	if netstate.ReportedDown() {
+		logx.Debug("quota check skipped while offline")
+		return
+	}
 	c.renewMu.Lock()
 	defer c.renewMu.Unlock()
+	if netstate.ReportedDown() {
+		logx.Debug("quota check skipped while offline")
+		return
+	}
 
 	c.trafficSinceCheck.Store(0)
 	ctx, cancel := context.WithTimeout(context.Background(), PassRenewTimeout)
