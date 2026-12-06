@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
