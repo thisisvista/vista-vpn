@@ -564,6 +564,13 @@ class CoreService : VpnService() {
         @Volatile
         private var reportedDown = false
 
+        /** A synchronous failure from the most recent attempt to start the Go core. */
+        @Volatile
+        private var startError: String? = null
+
+        /** The reason the core failed to start, including an asynchronous Run failure. */
+        fun coreError(): String = startError ?: mobile.Mobile.lastError()
+
         /** The VPN is on: the service runs. */
         @Volatile
         var on = false
@@ -631,9 +638,11 @@ class CoreService : VpnService() {
                 // a release build never takes data from there.
                 File(context.getExternalFilesDir(null), "import").takeIf { it.exists() }?.deleteRecursively()
             }
+            startError = null
             try {
                 mobile.Mobile.start(dataDir(context).absolutePath, on)
             } catch (e: Exception) {
+                startError = e.message ?: e.toString()
                 Log.e(TAG, "the core did not start", e)
             }
         }
