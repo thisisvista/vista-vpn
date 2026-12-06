@@ -45,20 +45,6 @@ android {
 
     defaultConfig {
 
-    // Keep experimental pull-request builds alongside the installed release.
-    flavorDimensions += "edition"
-    productFlavors {
-        create("production") {
-            dimension = "edition"
-        }
-        create("experimental") {
-            dimension = "edition"
-            applicationIdSuffix = ".experimental"
-            versionNameSuffix = "-test"
-            resValue("string", "app_name", "Vista VPN Test")
-        }
-    }
-
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.vista.vpn"
         // You can update the following values to match your application needs.
@@ -80,6 +66,21 @@ android {
                 // The class its native methods bind to.
                 cFlags += listOf("-O3", "-DPKGNAME=com/vista/vpn", "-DCLSNAME=Tun2Socks")
             }
+        }
+    }
+
+
+    // Keep experimental pull-request builds alongside the installed release.
+    flavorDimensions += "edition"
+    productFlavors {
+        create("production") {
+            dimension = "edition"
+        }
+        create("experimental") {
+            dimension = "edition"
+            applicationIdSuffix = ".experimental"
+            versionNameSuffix = "-test"
+            resValue("string", "app_name", "Vista VPN Test")
         }
     }
 
