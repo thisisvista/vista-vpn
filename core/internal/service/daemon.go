@@ -689,9 +689,23 @@ func automaticFastestSelected(server, country string) bool {
 		strings.EqualFold(strings.TrimSpace(country), proxy.FastestCountry)
 }
 
+// fastestReconnectLocation ignores the synthetic Recommended route: Fastest
+// must resolve to a measured physical country after a network transition.
+func fastestReconnectLocation(results []proxy.LocationPing) (proxy.LocationPing, bool) {
+	eligible := make([]proxy.LocationPing, 0, len(results))
+	for _, result := range results {
+		if result.Recommended || strings.EqualFold(strings.TrimSpace(result.Code), "REC") {
+			continue
+		}
+		eligible = append(eligible, result)
+	}
+	return proxy.FastestLocation(eligible)
+}
+
 // refreshFastestAfterNetworkReconnect measures the new physical network only
-// after the existing upstream has recovered. It updates the cached measurements
-// used by the next connection; it deliberately does not move the live session.
+// after the existing upstream has recovered. It keeps that quick reconnect
+// alive while measuring, then restarts once in Fastest mode if another physical
+// country is faster. A stable session is not periodically interrupted.
 func (d *Daemon) refreshFastestAfterNetworkReconnect(change uint64, controller *proxy.Controller) {
 	cfg := d.config()
 	if !automaticFastestSelected(cfg.Proxy.Server, cfg.Proxy.Country) {
@@ -728,16 +742,38 @@ func (d *Daemon) refreshFastestAfterNetworkReconnect(change uint64, controller *
 
 	logx.Info("refreshing Fastest location for the new network in the background")
 	results, _ := d.measureLocations(ctx, token, nil)
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || d.networkChanges.Load() != change {
 		logx.Info("discarding Fastest measurement because the network changed again or the scan timed out")
 		return
 	}
-	best, ok := proxy.FastestLocation(results)
+	best, ok := fastestReconnectLocation(results)
 	if !ok {
-		logx.Warn("Fastest refresh found no reachable location; keeping the previous result")
+		logx.Warn("Fastest refresh found no reachable physical location; keeping the current connection")
 		return
 	}
-	logx.Info("Fastest location refreshed for the next connection country_code=%s ping_ms=%d", best.Code, best.PingMS)
+
+	// Re-check the mode and engine after probing: the user may have selected a
+	// manual location, disconnected, or started another connection meanwhile.
+	cfg = d.config()
+	if !automaticFastestSelected(cfg.Proxy.Server, cfg.Proxy.Country) {
+		return
+	}
+	engine := d.currentEngine()
+	if engine == nil || engine.currentController() != controller {
+		return
+	}
+	selected, _ := engine.selection()
+	activeCode := strings.ToUpper(strings.TrimSpace(selected.CountryCode))
+	if activeCode == best.Code {
+		logx.Info("Fastest location is already active country_code=%s ping_ms=%d", best.Code, best.PingMS)
+		return
+	}
+
+	logx.Info("switching to fastest location after network reconnect active=%s fastest=%s ping_ms=%d", activeCode, best.Code, best.PingMS)
+	// Keep Proxy.Country set to "fastest". The next engine start consumes the
+	// fresh measurement; persisting best.Code here would disable auto-selection
+	// on the next Wi-Fi/mobile-data transition.
+	d.RequestRestart()
 }
 
 // ExitCountry is the country code the traffic leaves from: the selected
