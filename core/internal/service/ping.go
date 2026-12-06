@@ -3,6 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
+	"net"
+	"sort"
+	"strings"
 	"net"
 	"time"
 
@@ -25,14 +29,14 @@ var errPingNeedsProxy = errors.New("start the proxy first: latency is measured t
 // codes limits the measurement to those country codes; empty measures
 // every location. Without a running proxy (the phone app turned it off)
 // it measures with a pass of its own (offPass).
-func (d *Daemon) PingAll(ctx context.Context, codes []string) ([]proxy.LocationPing, time.Time, error) {
+func (d *Daemon) PingAll(ctx context.Context, codes []string, fresh bool) ([]proxy.LocationPing, time.Time, error) {
 	engine := d.currentEngine()
 	if engine == nil {
 		token, err := d.offPass(ctx)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
-		results, at := d.measureLocations(ctx, token, codes)
+		results, at := d.measureLocations(ctx, token, codes, fresh)
 		return results, at, nil
 	}
 	// A real-delay test wakes a sleeping proxy and keeps it awake.
@@ -45,7 +49,7 @@ func (d *Daemon) PingAll(ctx context.Context, codes []string) ([]proxy.LocationP
 	if token == "" {
 		return nil, time.Time{}, errPingNeedsProxy
 	}
-	results, at := d.measureLocations(ctx, token, codes)
+	results, at := d.measureLocations(ctx, token, codes, fresh)
 	return results, at, nil
 }
 
@@ -76,9 +80,39 @@ func (d *Daemon) offPass(ctx context.Context) (string, error) {
 // measureLocations measures the given locations (all when codes is
 // empty) and merges the results into the kept measurement, so testing one
 // tab keeps the other locations' earlier values.
-func (d *Daemon) measureLocations(ctx context.Context, token string, codes []string) ([]proxy.LocationPing, time.Time) {
+const (
+	// A slow or unreachable location is skipped briefly: repeating its
+	// timeout on every refresh does not make the route faster.
+	slowPingMS   = 210
+	slowPingSkip = 10 * time.Minute
+)
+
+// pingRouteKey includes the phone's network generation and whether the
+// current Mozilla upstream is actually using WARP (not merely prewarmed).
+func (d *Daemon) pingRouteKey() string {
+	d.mu.Lock()
+	changedAt := d.networkChangedAt
+	d.mu.Unlock()
+
+	warpActive := false
+	if engine := d.currentEngine(); engine != nil {
+		if controller := engine.currentController(); controller != nil && controller.UsesScopedUpstream() {
+			engine.warpMu.Lock()
+			manager := engine.warpManager
+			engine.warpMu.Unlock()
+			warpActive = manager != nil && manager.Running()
+		}
+	}
+	return fmt.Sprintf("%d:%d:warp=%t", d.networkChanges.Load(), changedAt.UnixNano(), warpActive)
+}
+
+// measureLocations retains the last useful result for slow locations, tests
+// previously fast locations first, and clears skips after a network or
+// actual WARP-route change. fresh bypasses the skip cache for a manual test.
+func (d *Daemon) measureLocations(ctx context.Context, token string, codes []string, fresh bool) ([]proxy.LocationPing, time.Time) {
 	d.pingMu.Lock()
 	defer d.pingMu.Unlock()
+
 	d.mu.Lock()
 	countries := d.countries
 	d.mu.Unlock()
@@ -86,43 +120,95 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 		countries = d.refreshLocations(d.config())
 	}
 	targets := proxy.FilterTargets(proxy.PingTargets(countries), codes)
-	var scopedDialer func(context.Context, string, string) (net.Conn, error)
-	if engine := d.currentEngine(); engine != nil {
-		useWarp := engine.cfg.Warp.Mode == config.WarpModeAlways ||
-			(engine.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp())
-		if controller := engine.currentController(); controller != nil && controller.UsesScopedUpstream() {
-			useWarp = true
+	now := time.Now()
+
+	routeKey := d.pingRouteKey()
+	if routeKey != d.pingSkipNetwork {
+		d.pingSkip = nil
+		d.pingSkipNetwork = routeKey
+	}
+
+	measure := make([]proxy.Candidate, 0, len(targets))
+	for _, target := range targets {
+		code := strings.ToUpper(target.CountryCode)
+		if until, ok := d.pingSkip[code]; !fresh && ok && now.Before(until) {
+			continue
 		}
-		if useWarp {
-			engine.warpMu.Lock()
-			manager, ready := engine.warpManager, engine.warpStartDone
-			engine.warpMu.Unlock()
-			if (manager == nil || !manager.Running()) && ready != nil {
-				select {
-				case <-ready:
-				case <-ctx.Done():
+		measure = append(measure, target)
+	}
+
+	d.mu.Lock()
+	lastMS := make(map[string]int64, len(d.pings))
+	for _, result := range d.pings {
+		if result.OK() {
+			lastMS[strings.ToUpper(result.Code)] = result.PingMS
+		}
+	}
+	d.mu.Unlock()
+	sort.SliceStable(measure, func(i, j int) bool {
+		a, aok := lastMS[strings.ToUpper(measure[i].CountryCode)]
+		b, bok := lastMS[strings.ToUpper(measure[j].CountryCode)]
+		if aok != bok {
+			return aok
+		}
+		return aok && a < b
+	})
+
+	logx.Info("testing the real delay through the tunnel locations=%d skipped_slow=%d target=%s", len(measure), len(targets)-len(measure), proxy.PingTarget)
+	results := proxy.PingLocations(ctx, measure, proxy.TunnelMeter(token, d.scopedPingDialer()))
+	noneAnswered := true
+	for _, result := range results {
+		if result.OK() {
+			noneAnswered = false
+			break
+		}
+	}
+	now = time.Now()
+	// Do not poison the cache when every location failed: that can indicate
+	// a temporary outage or a broken current route rather than slow servers.
+	if !noneAnswered {
+		for _, result := range results {
+			code := strings.ToUpper(result.Code)
+			if !result.OK() || result.PingMS > slowPingMS {
+				if d.pingSkip == nil {
+					d.pingSkip = make(map[string]time.Time)
 				}
-				engine.warpMu.Lock()
-				manager = engine.warpManager
-				engine.warpMu.Unlock()
-			}
-			if manager != nil && manager.Running() {
-				scopedDialer = manager.DialContext
-				logx.Info("measuring location latency through WARP for this network")
+				d.pingSkip[code] = now.Add(slowPingSkip)
 			} else {
-				logx.Warn("WARP is preferred for location latency, but is not ready; using the direct measurement route")
+				delete(d.pingSkip, code)
 			}
 		}
 	}
-	logx.Info("testing the real delay through the tunnel locations=%d target=%s", len(targets), proxy.PingTarget)
-	results := proxy.PingLocations(ctx, targets, proxy.TunnelMeter(token, scopedDialer))
-	now := time.Now()
+
 	d.mu.Lock()
-	d.pings, d.pingedAt = proxy.MergePings(d.pings, results), now
+	merged := proxy.MergePings(d.pings, results)
+	d.pings, d.pingedAt = merged, now
 	d.mu.Unlock()
+
+	// Return the requested locations, including cached measurements, so the
+	// UI does not lose its previous results when a refresh skips slow routes.
+	if len(measure) < len(targets) {
+		asked := make(map[string]bool, len(targets))
+		for _, target := range targets {
+			asked[strings.ToUpper(target.CountryCode)] = true
+		}
+		measured := make(map[string]bool, len(results))
+		for _, result := range results {
+			measured[strings.ToUpper(result.Code)] = true
+		}
+		results = results[:0:0]
+		for _, result := range merged {
+			code := strings.ToUpper(result.Code)
+			if asked[code] {
+				result.Cached = !measured[code]
+				results = append(results, result)
+			}
+		}
+	}
+
 	reachable := 0
-	for _, r := range results {
-		if r.OK() {
+	for _, result := range results {
+		if result.OK() {
 			reachable++
 		}
 	}
@@ -132,6 +218,26 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 		logx.Warn("location latency measured; no location answered locations=%d", len(results))
 	}
 	return results, now
+}
+
+// scopedPingDialer returns the actual active WARP route for latency probes.
+// A prewarmed but unused WARP sidecar is deliberately not treated as active.
+func (d *Daemon) scopedPingDialer() func(context.Context, string, string) (net.Conn, error) {
+	engine := d.currentEngine()
+	if engine == nil {
+		return nil
+	}
+	controller := engine.currentController()
+	if controller == nil || !controller.UsesScopedUpstream() {
+		return nil
+	}
+	engine.warpMu.Lock()
+	manager := engine.warpManager
+	engine.warpMu.Unlock()
+	if manager == nil || !manager.Running() {
+		return nil
+	}
+	return manager.DialContext
 }
 
 // lastPings returns the most recent measurement, if any.
@@ -148,7 +254,7 @@ func (d *Daemon) lastPings() ([]proxy.LocationPing, time.Time) {
 func (d *Daemon) resolveFastestCountry(ctx context.Context, token string) string {
 	results, at := d.lastPings()
 	if time.Since(at) > pingReuseAge {
-		results, _ = d.measureLocations(ctx, token, nil)
+		results, _ = d.measureLocations(ctx, token, nil, false)
 	}
 	best, ok := proxy.FastestLocation(results)
 	if !ok {
