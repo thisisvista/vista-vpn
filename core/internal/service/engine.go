@@ -41,6 +41,8 @@ type proxyEngine struct {
 	warpStartCancel context.CancelFunc
 	warpStartDone   chan struct{}
 	warpStartErr    error
+	// networkIdentity binds the WARP process to the Android network it started on.
+	networkIdentity string
 	// cfg is the configuration the engine was started with.
 	cfg config.Config
 	// upstream is what a controller is built from when the proxy wakes.
@@ -111,9 +113,11 @@ func (d *Daemon) startEngine(reuseWarp *warp.Manager) (*proxyEngine, error) {
 		listener:   ln,
 		transport:  engineTransport(cfg),
 		startedAt:  time.Now(),
+		networkIdentity: d.currentNetworkIdentity(),
 	}
 	if reuseWarp != nil && reuseWarp.Running() {
 		engine.warpManager = reuseWarp
+		engine.warpStartErr = nil
 		ready := make(chan struct{})
 		close(ready)
 		engine.warpStartDone = ready
@@ -287,8 +291,17 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	proxy.LogPassTimeCorrection(pass)
 
 	fastest := server == "" && strings.EqualFold(country, proxy.FastestCountry)
+	if fastest && cfg.Warp.Mode == config.WarpModeAlways {
+		// Fastest must be measured over the same route that the selected
+		// connection will use. In WARP Always mode, prepare Aether before
+		// measuring; otherwise every probe silently takes the Direct route.
+		logx.Info("WARP Always is selected; preparing WARP before fastest location measurement")
+		if err := d.prepareWarp(ctx, e, &e.upstream); err != nil {
+			return nil, fmt.Errorf("preparing WARP for fastest location measurement: %w", err)
+		}
+	}
 	if fastest {
-		country = d.resolveFastestCountry(ctx, pass.RawToken)
+		country = d.resolveFastestCountry(ctx, pass.RawToken, warpPassUsed || cfg.Warp.Mode == config.WarpModeAlways)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -693,6 +706,12 @@ func (e *proxyEngine) stop(preserveWarp bool) *warp.Manager {
 	if warpStartDone != nil {
 		<-warpStartDone
 	}
+	// Startup may have assigned the manager while stop was waiting. Refresh
+	// the pointer after the completion signal or a just-ready WARP process
+	// would be lost during a location-only proxy restart.
+	e.warpMu.Lock()
+	warpManager = e.warpManager
+	e.warpMu.Unlock()
 	if preserveWarp && warpManager != nil && warpManager.Running() {
 		logx.Info("keeping the ready WARP engine across a proxy location restart")
 		return warpManager

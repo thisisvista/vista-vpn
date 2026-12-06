@@ -352,10 +352,8 @@ func (d *Daemon) Shutdown() {
 // starts as soon as one connects.
 func (d *Daemon) superviseEngine() {
 	var connectedAt time.Time
-	// Keep a ready WARP sidecar across location-only proxy restarts. The
-	// sidecar is tied to Network/Warp settings, not to the selected Mozilla
-	// location, so restarting it for a country change creates an avoidable
-	// outage on networks that require WARP.
+	// WARP is independent of the selected Mozilla location. Keep its ready
+	// process alive while the proxy is restarted for a location-only change.
 	var reusableWarp *warp.Manager
 	for {
 		select {
@@ -401,7 +399,8 @@ func (d *Daemon) superviseEngine() {
 			close(engineStopped)
 			current := d.config()
 			preserveWarp := !stopping && !d.isOff() &&
-				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
+				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp &&
+				engine.networkIdentity == d.currentNetworkIdentity()
 			reusableWarp = engine.stop(preserveWarp)
 			if stopping {
 				return
@@ -566,12 +565,16 @@ func (d *Daemon) NetworkChangedWithIdentity(up bool, identity string) {
 	if !validNetworkIdentity(identity) {
 		identity = ""
 	}
+	// A restored network must wake the engine even when Android cannot
+	// provide a fingerprint. Compare the reported state before updating it,
+	// so repeated callbacks for the same online network do not reconnect.
+	wasDown := netstate.ReportedDown()
 	d.networkIdentityMu.Lock()
 	changed := d.networkIdentity != identity
 	d.networkIdentity = identity
 	d.networkIdentityMu.Unlock()
 	netstate.Report(up)
-	if changed || !up {
+	if changed || !up || (up && wasDown) {
 		d.networkChange(up)
 	}
 }

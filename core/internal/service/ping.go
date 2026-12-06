@@ -145,9 +145,12 @@ func (d *Daemon) lastPings() ([]proxy.LocationPing, time.Time) {
 // proxy.country = "fastest": from a recent measurement, or measured now
 // with token. It returns "" (the recommended location) when nothing could
 // be measured.
-func (d *Daemon) resolveFastestCountry(ctx context.Context, token string) string {
+func (d *Daemon) resolveFastestCountry(ctx context.Context, token string, forceMeasurement bool) string {
 	results, at := d.lastPings()
-	if time.Since(at) > pingReuseAge {
+	// Cached latency is not interchangeable across Direct and WARP routes.
+	// When the active connection uses WARP, measure again on that route
+	// instead of reusing a recent result measured before WARP was ready.
+	if forceMeasurement || time.Since(at) > pingReuseAge {
 		results, _ = d.measureLocations(ctx, token, nil)
 	}
 	best, ok := proxy.FastestLocation(results)
