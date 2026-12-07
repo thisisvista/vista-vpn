@@ -23,6 +23,7 @@ class LogsPage extends StatefulWidget {
     required this.core,
     this.settings,
     this.connections,
+    this.warpOnly = false,
   });
 
   final CoreController core;
@@ -32,6 +33,9 @@ class LogsPage extends StatefulWidget {
 
   /// The Connections tab is offered; by default on a computer.
   final bool? connections;
+
+  /// Restricts this view to WARP/Aether diagnostics.
+  final bool warpOnly;
 
   @override
   State<LogsPage> createState() => _LogsPageState();
@@ -145,7 +149,10 @@ class _LogsPageState extends State<LogsPage> {
     final text = _text.trim().toLowerCase();
     return [
       for (final e in _entries)
-        if (_levels.indexOf(e.level) >= min &&
+        if ((!widget.warpOnly ||
+                e.message.toLowerCase().contains('warp') ||
+                e.message.toLowerCase().contains('aether')) &&
+            _levels.indexOf(e.level) >= min &&
             (text.isEmpty || e.message.toLowerCase().contains(text)))
           e,
     ];
@@ -325,7 +332,7 @@ class _LogsPageState extends State<LogsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          PageTitle(l.navLogs),
+          PageTitle(widget.warpOnly ? 'WARP Logs' : l.navLogs),
           const SizedBox(height: 16),
           if (widget.connections ?? !Platform.isAndroid) ...[
             Align(
