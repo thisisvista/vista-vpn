@@ -199,6 +199,11 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 				scopedDialer = manager.DialContext
 				logx.Info("measuring location latency through the active WARP route")
 			} else {
+				// Never measure directly when the proxy controller has already
+				// selected WARP; that would rank locations on the wrong path.
+				scopedDialer = func(context.Context, string, string) (net.Conn, error) {
+					return nil, errors.New("active WARP route is unavailable")
+				}
 				logx.Warn("the active WARP route is not ready for location latency measurement")
 			}
 		}
