@@ -67,6 +67,7 @@ class CoreController extends ChangeNotifier {
   /// The system proxy mode, or the proxy's power, is being changed.
   bool switchingProxy = false;
   bool testing = false;
+  Future<void> _probeTail = Future<void>.value();
 
   /// The app is on the screen (main.dart): what it does for the user to see
   /// waits while it is not.
@@ -175,13 +176,32 @@ class CoreController extends ChangeNotifier {
     unavailable = problem;
   }
 
-  Future<void> runTest() => _act(() async {
+  /// Serializes Home, Servers, and delay probes so diagnostics never run
+  /// concurrently and compete with one another for the active VPN tunnel.
+  Future<T> runProbe<T>(Future<T> Function(CoreApi api) action) async {
+    final previous = _probeTail;
+    final release = Completer<void>();
+    _probeTail = release.future;
+    await previous;
+    if (_disposed) {
+      release.complete();
+      throw StateError('CoreController is disposed');
+    }
     testing = true;
     notifyListeners();
     try {
-      _test = await _require().test();
+      return await action(_require());
     } finally {
       testing = false;
+      if (!_disposed) notifyListeners();
+      release.complete();
+    }
+  }
+
+  Future<void> runTest() => _act(() async {
+    try {
+      _test = await runProbe((api) => api.test());
+    } finally {
       // Any test, the user's too, puts the next unconfirmed one off by the
       // current step, counted from its end: a slow failing test is not
       // followed by another at once.
@@ -470,7 +490,7 @@ class CoreController extends ChangeNotifier {
 
   Future<void> _measureDelay() async {
     try {
-      await _require().delay();
+      await runProbe((api) => api.delay());
     } on Exception {
       // The next poll says what is wrong.
     } finally {
