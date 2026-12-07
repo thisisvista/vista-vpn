@@ -332,7 +332,7 @@ jobs:
           profile: pixel_2
           disable-animations: true
           script: |
-            set -euo pipefail
+            set -eu
             adb install out/Vista-VPN-Android-x86_64.apk
             adb shell monkey -p com.vista.vpn 1
             sleep 30
