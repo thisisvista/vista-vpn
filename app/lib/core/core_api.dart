@@ -243,6 +243,12 @@ class CoreApi {
   Future<CoreStatus> status() async =>
       CoreStatus.fromJson(await _json('GET', '/api/status'));
 
+  /// Reads the physical network and the independent WARP egress path.
+  Future<ConnectionPathInfo> connectionPath() async =>
+      ConnectionPathInfo.fromJson(
+        await _json('GET', '/api/connection-path', null, _slow),
+      );
+
   Future<AccountList> accounts() async =>
       AccountList.fromJson(await _json('GET', '/api/accounts'));
 
