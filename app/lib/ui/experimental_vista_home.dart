@@ -585,15 +585,29 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
                         ),
                 ),
                 const SizedBox(height: 14),
-                Text(
-                  stateLabel,
-                        textAlign: TextAlign.center,
-                        style: baseText.headlineSmall?.copyWith(
-                          color: on ? accent : foreground,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
-                        ),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    if (connected && status.warp?.active == true) ...[
+                      const Icon(
+                        Icons.cloud_rounded,
+                        color: Color(0xFFF59E0B),
+                        size: 22,
                       ),
+                      const SizedBox(width: 7),
+                    ],
+                    Text(
+                      stateLabel,
+                      textAlign: TextAlign.center,
+                      style: baseText.headlineSmall?.copyWith(
+                        color: on ? accent : foreground,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  ],
+                ),
                       SizedBox(
                         // Keep the content below the connection status at a
                         // fixed vertical position before and after connecting.
