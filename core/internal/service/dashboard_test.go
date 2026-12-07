@@ -155,6 +155,30 @@ func decodeBody[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
+func TestDashboardAddressReportsAssignedPort(t *testing.T) {
+	d := newTestDaemon(t)
+	server := newDashboardServer(d)
+	if err := server.start("127.0.0.1:0"); err != nil {
+		t.Fatal(err)
+	}
+	defer server.close()
+
+	addr := server.Address()
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		t.Fatalf("invalid dashboard address %q: %v", addr, err)
+	}
+	if host != "127.0.0.1" || port == "0" || port == "" {
+		t.Fatalf("unexpected assigned dashboard address %q", addr)
+	}
+	d.mu.Lock()
+	d.dashboard = server
+	d.mu.Unlock()
+	if got := d.DashboardAddress(); got != addr {
+		t.Fatalf("daemon dashboard address = %q, want %q", got, addr)
+	}
+}
+
 func TestDashboardRejectsDNSRebindingAndCrossSiteRequests(t *testing.T) {
 	d := newTestDaemon(t)
 	c := newDashboardClient(t, d)
