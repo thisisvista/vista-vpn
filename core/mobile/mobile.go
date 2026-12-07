@@ -280,8 +280,10 @@ func DashboardAddress() string {
 	mu.Lock()
 	d := running
 	mu.Unlock()
-	if d == nil || d.dashboard == nil { return "" }
-	return d.dashboard.Address()
+	if d == nil {
+		return ""
+	}
+	return d.DashboardAddress()
 }
 
 
