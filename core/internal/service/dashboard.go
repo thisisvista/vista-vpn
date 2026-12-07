@@ -77,7 +77,9 @@ func newDashboardServer(d *Daemon) *dashboardServer {
 func (s *dashboardServer) Address() string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.listener == nil { return "" }
+	if s.listener == nil {
+		return ""
+	}
 	return s.listener.Addr().String()
 }
 
