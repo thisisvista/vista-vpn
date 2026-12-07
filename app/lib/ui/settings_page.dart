@@ -52,6 +52,7 @@ class SettingsPage extends StatefulWidget {
     this.section,
     this.opening,
     this.onOpenLogs,
+    this.onOpenWarpLogs,
   });
 
   final CoreController core;
@@ -60,6 +61,9 @@ class SettingsPage extends StatefulWidget {
   /// Opens the logs, which the computer's side menu has too: a row beside
   /// Advanced, which would otherwise stand alone.
   final VoidCallback? onOpenLogs;
+
+  /// Opens the WARP-filtered live log from the WARP settings section.
+  final VoidCallback? onOpenWarpLogs;
 
   /// The section open at first, with the way back to the list (the
   /// computer's home page opens Connection).
@@ -540,6 +544,20 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ],
+          if (widget.onOpenWarpLogs != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 12),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  onPressed: widget.onOpenWarpLogs,
+                  icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                  label: Text(
+                    l.localeName.startsWith('fa') ? 'مشاهده لاگ‌های WARP' : 'View WARP logs',
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
