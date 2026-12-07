@@ -69,7 +69,14 @@ class _ServersPageState extends State<ServersPage> {
       _lastNetworkChangedAt = changedAt;
       return;
     }
-    if (!changedAt.isAfter(previous)) return;
+    if (!changedAt.isAfter(previous)) {
+      // Home's connection test and the Servers scan share the core. When
+      // Home finishes, retry a due scan only if this page is still visible.
+      if (!_core.testing && !_core.switchingProxy) {
+        _refreshIfDue();
+      }
+      return;
+    }
     _lastNetworkChangedAt = changedAt;
     if (!mounted) return;
     setState(() {
@@ -142,6 +149,8 @@ class _ServersPageState extends State<ServersPage> {
         _noAccounts ||
         _locations == null ||
         _testing ||
+        _core.testing ||
+        _core.switchingProxy ||
         !(ModalRoute.of(context)?.isCurrent ?? true)) {
       return;
     }
@@ -173,7 +182,13 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   Future<void> _test() async {
-    if (_testing || _locations == null || _noAccounts) return;
+    if (_testing ||
+        _core.testing ||
+        _core.switchingProxy ||
+        _locations == null ||
+        _noAccounts) {
+      return;
+    }
     final l = AppLocalizations.of(context);
     final codes = [
       for (final loc in _locations ?? const <Location>[]) loc.code,
