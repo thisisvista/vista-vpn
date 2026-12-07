@@ -427,6 +427,54 @@ class ConnectionTest {
   final String exitError;
 }
 
+/// Physical-network and WARP measurements from GET /api/connection-path.
+class ConnectionPathInfo {
+  ConnectionPathInfo.fromJson(Map<String, Object?> j)
+    : network = NetworkPathInfo.fromJson(_map(j['network'])),
+      warp = WarpPathInfo.fromJson(_map(j['warp']));
+
+  final NetworkPathInfo network;
+  final WarpPathInfo warp;
+}
+
+class NetworkPathInfo {
+  NetworkPathInfo.fromJson(Map<String, Object?> j)
+    : ip = _str(j['ip']),
+      asn = _str(j['asn']),
+      name = _str(j['name']),
+      country = _str(j['country']),
+      countryCode = _str(j['country_code']),
+      error = _str(j['error']);
+
+  final String ip;
+  final String asn;
+  final String name;
+  final String country;
+  final String countryCode;
+  final String error;
+}
+
+class WarpPathInfo {
+  WarpPathInfo.fromJson(Map<String, Object?> j)
+    : ready = _bool(j['ready']),
+      active = _bool(j['active']),
+      ip = _str(j['ip']),
+      colo = _str(j['colo']),
+      city = _str(j['city']),
+      country = _str(j['country']),
+      latencyMs = _int(j['latency_ms']),
+      error = _str(j['error']);
+
+  final bool ready;
+  final bool active;
+  final String ip;
+  final String colo;
+  final String city;
+  final String country;
+  final int latencyMs;
+  final String error;
+}
+
 /// Sanitized WARP/Aether runtime state from `GET /api/status`.
 class WarpState {
   WarpState.fromJson(Map<String, Object?> j)
