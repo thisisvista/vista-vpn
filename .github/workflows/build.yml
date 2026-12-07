@@ -321,6 +321,10 @@ jobs:
       # launch the real app, and fail on startup crashes or process death.
       - name: Android 10 emulator smoke test
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          # GitHub hosted runners may not expose KVM; force the emulator's
+          # software CPU backend rather than letting it exit before boot.
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 29
           target: default
