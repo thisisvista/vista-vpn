@@ -228,6 +228,7 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/open-folder", s.handleOpenFolder)
 
 	mux.HandleFunc("GET /api/status", s.handleStatus)
+	mux.HandleFunc("GET /api/connection-path", s.handleConnectionPath)
 	mux.HandleFunc("POST /api/test", s.handleConnectionTest)
 	mux.HandleFunc("POST /api/delay", s.handleDelay)
 	mux.HandleFunc("POST /api/proxy/restart", s.handleProxyRestart)
