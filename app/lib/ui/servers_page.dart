@@ -27,13 +27,15 @@ class ServersPage extends StatefulWidget {
 
 /// How old measured delays are before the page measures them again when
 /// it opens.
-const _pingStale = Duration(minutes: 10);
+const _networkSettleDelay = Duration(seconds: 3);
 
 class _ServersPageState extends State<ServersPage> {
   List<Location>? _locations;
   DateTime? _pingedAt;
   String _country = '';
   bool _testing = false;
+  DateTime? _lastNetworkChangedAt;
+  Timer? _networkDebounce;
 
   /// The choice being saved ('' recommended, 'fastest', or a code).
   String? _busy;
@@ -48,7 +50,48 @@ class _ServersPageState extends State<ServersPage> {
   @override
   void initState() {
     super.initState();
+    _lastNetworkChangedAt = _core.status?.networkChangedAt;
+    _core.addListener(_onCoreChanged);
     _load();
+  }
+
+  /// A location ping belongs to the network it was measured on. Android
+  /// reports network changes through CoreStatus; discard the freshness of
+  /// the old result and measure again on the newly active network.
+  void _onCoreChanged() {
+    final changedAt = _core.status?.networkChangedAt;
+    if (changedAt == null) return;
+    final previous = _lastNetworkChangedAt;
+    if (previous == null) {
+      _lastNetworkChangedAt = changedAt;
+      return;
+    }
+    if (!changedAt.isAfter(previous)) {
+      // Home's connection test and the Servers scan share the core. When
+      // Home finishes, retry a due scan only if this page is still visible.
+      if (!_core.testing && !_core.switchingProxy) {
+        _refreshIfDue();
+      }
+      return;
+    }
+    _lastNetworkChangedAt = changedAt;
+    if (!mounted) return;
+    setState(() {
+      _pingedAt = null;
+      _summary = null;
+    });
+    // Let Wi-Fi/mobile routing settle; another change restarts this delay.
+    _networkDebounce?.cancel();
+    _networkDebounce = Timer(_networkSettleDelay, () {
+      if (mounted) _refreshIfDue(force: true);
+    });
+  }
+
+  @override
+  void dispose() {
+    _core.removeListener(_onCoreChanged);
+    _networkDebounce?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -63,17 +106,56 @@ class _ServersPageState extends State<ServersPage> {
           _country = country;
         }
       });
-      // Delays measured a while ago, or never: measured again at once (the
-      // core does it also while the proxy is off).
+      // First visit after a successful connection measures immediately;
+      // later refreshes follow the 15-minute interval.
       final at = _pingedAt;
-      if (!_noAccounts &&
-          (at == null || DateTime.now().difference(at) > _pingStale)) {
+      final networkChangedAt = _core.status?.networkChangedAt;
+      if (networkChangedAt != null) {
+        _lastNetworkChangedAt = networkChangedAt;
+      }
+      final belongsToCurrentNetwork =
+          networkChangedAt == null || (at != null && !at.isBefore(networkChangedAt));
+      if (!_noAccounts && _connectionReady &&
+          (!belongsToCurrentNetwork ||
+              at == null ||
+              DateTime.now().difference(at) >= const Duration(minutes: 15))) {
         unawaited(_test());
       }
     } on CoreApiException catch (e) {
       if (mounted) showError(context, e.message);
     } on CoreUnavailable {
       // The shell shows it.
+    }
+  }
+
+  bool get _connectionReady {
+    final status = _core.status;
+    return status != null &&
+        status.proxyOn &&
+        status.state.phase == Phase.running &&
+        !status.noNetwork &&
+        !status.connectPending &&
+        !status.autoConnecting;
+  }
+
+  /// Check cheaply while this route is visible; never run scans in background.
+  void _refreshIfDue({bool force = false}) {
+    if (!mounted ||
+        !_connectionReady ||
+        _noAccounts ||
+        _locations == null ||
+        _testing ||
+        _core.testing ||
+        _core.switchingProxy ||
+        !(ModalRoute.of(context)?.isCurrent ?? true)) {
+      return;
+    }
+    final at = _pingedAt;
+    final changedAt = _core.status?.networkChangedAt;
+    final networkIsStale =
+        changedAt != null && (at == null || at.isBefore(changedAt));
+    if (force || networkIsStale || at == null) {
+      unawaited(_test());
     }
   }
 
@@ -94,18 +176,39 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   Future<void> _test() async {
+    if (_testing ||
+        _core.testing ||
+        _core.switchingProxy ||
+        _locations == null ||
+        _noAccounts) {
+      return;
+    }
     final l = AppLocalizations.of(context);
     final codes = [
       for (final loc in _locations ?? const <Location>[]) loc.code,
     ];
+    final networkAtStart = _core.status?.networkChangedAt;
     setState(() {
       _testing = true;
       _summary = null;
     });
     try {
-      final result = await _core.call((api) => api.pingLocations(codes));
-      final tested = {for (final loc in result.locations) loc.code: loc};
+      final result = await _core.runProbe((api) => api.pingLocations(codes));
+      final currentNetworkAt = _core.status?.networkChangedAt;
       if (!mounted) return;
+      // Discard results if the network changed while the scan was running.
+      if (currentNetworkAt != networkAtStart) {
+        setState(() {
+          _pingedAt = null;
+          _summary = null;
+        });
+        _networkDebounce?.cancel();
+        _networkDebounce = Timer(_networkSettleDelay, () {
+          if (mounted) _refreshIfDue(force: true);
+        });
+        return;
+      }
+      final tested = {for (final loc in result.locations) loc.code: loc};
       setState(() {
         _locations = [
           for (final loc in _locations ?? const <Location>[])

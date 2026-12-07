@@ -212,6 +212,12 @@ class _SettingsList extends StatelessWidget {
               core: core,
               settings: settings,
               section: section,
+              onOpenWarpLogs: section == SettingsSection.warp
+                  ? () => push(
+                      'WARP Logs',
+                      () => LogsPage(core: core, warpOnly: true),
+                    )
+                  : null,
             ),
           ),
         );
@@ -234,6 +240,10 @@ class _SettingsList extends StatelessWidget {
           section(SettingsSection.routing, Icons.alt_route_rounded, l.sectionRouting),
           section(SettingsSection.dns, Icons.dns_rounded, l.sectionDns),
         ]),
+        if (Platform.isAndroid)
+          group('WARP', [
+            section(SettingsSection.warp, Icons.public_rounded, 'WARP'),
+          ]),
         group(l.sectionBypass, [
           section(SettingsSection.relay, Icons.cloud_outlined, l.apiRelay),
           section(SettingsSection.fragment, Icons.content_cut_rounded, l.tlsFragment),

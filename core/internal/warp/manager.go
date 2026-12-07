@@ -198,8 +198,10 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	if upstream != "" {
 		env = append(env, "AETHER_UPSTREAM="+upstream)
 	}
+	logx.Info("WARP: starting Aether engine (scan=%s)", scan)
 	child := m.startProcess(m.binary, args, env)
 	if err := child.Start(); err != nil {
+		logx.Warn("WARP: failed to start Aether engine: %v", err)
 		return "", fmt.Errorf("start WARP engine: %w", err)
 	}
 	done := make(chan error, 1)
@@ -222,11 +224,13 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	startupCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	if err := m.waitReady(startupCtx, endpoint, done); err != nil {
+		logx.Warn("WARP: engine startup failed: %v", err)
 		_ = child.Kill()
 		<-done
 		m.child, m.done, m.endpoint = nil, nil, ""
 		return "", fmt.Errorf("WARP engine did not become ready: %w", err)
 	}
+	logx.Info("WARP: Aether engine is ready")
 	return endpoint, nil
 }
 
@@ -242,6 +246,7 @@ func (m *Manager) Stop() error {
 	m.endpoint = ""
 	m.mu.Unlock()
 
+	logx.Info("WARP: stopping Aether engine")
 	if err := child.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
 		select {
 		case <-done:
@@ -249,10 +254,12 @@ func (m *Manager) Stop() error {
 			// and Kill. A completed Wait means there is nothing left to stop.
 			return nil
 		case <-time.After(2 * time.Second):
+			logx.Warn("WARP: failed to stop Aether engine: %v", err)
 			return fmt.Errorf("stop WARP engine: %w", err)
 		}
 	}
 	<-done
+	logx.Info("WARP: Aether engine stopped")
 	return nil
 }
 

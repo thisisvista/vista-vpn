@@ -17,6 +17,13 @@ const (
 	// tunnel measures the full data path without downloading anything.
 	ConnectionTestURL     = "https://www.google.com/generate_204"
 	ConnectionTestTimeout = 15 * time.Second
+
+	// A slower first response may reflect the burst of connections moving
+	// through a newly started tunnel rather than the settled route latency.
+	settledResponseMS = 170
+	// Retry with small probes; the lowest successful response is retained.
+	settledResponseTries = 2
+	settledResponseTimeout = 4 * time.Second
 )
 
 // ConnectionTestResult is the outcome of a test request sent through the
@@ -127,6 +134,23 @@ func RunConnectionTest(opener tunnelOpener, target string, exitTimeout, timeout 
 		result.OK = true
 	}
 
+	// Settle a slow first measurement before publishing it to the UI. This
+	// avoids briefly showing the connection-startup queue as the real delay.
+	if result.OK && result.ResponseMS > settledResponseMS {
+		for range settledResponseTries {
+			ms, ok := responseProbe(opener, target, settledResponseTimeout)
+			if !ok {
+				break
+			}
+			if ms > 0 && ms < result.ResponseMS {
+				result.ResponseMS = ms
+			}
+			if result.ResponseMS <= settledResponseMS {
+				break
+			}
+		}
+	}
+
 	if exitTimeout > 0 {
 		exit, err := VerifyExit(opener, exitTimeout)
 		if err != nil {
@@ -158,4 +182,41 @@ func elapsedMS(from, to time.Time) int64 {
 		return 0
 	}
 	return to.Sub(from).Milliseconds()
+}
+
+// responseProbe measures the response stage of one additional HTTPS request.
+// It does not alter the connection-test result except for its measured delay.
+func responseProbe(opener tunnelOpener, target string, timeout time.Duration) (int64, bool) {
+	var tlsDone, firstByte time.Time
+	transport := &http.Transport{
+		Proxy:               nil,
+		DisableKeepAlives:   true,
+		TLSHandshakeTimeout: timeout,
+		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, _, authority string) (net.Conn, error) {
+			return openTunnelContext(ctx, opener, authority)
+		},
+	}
+	defer transport.CloseIdleConnections()
+	trace := &httptrace.ClientTrace{
+		TLSHandshakeDone:     func(tls.ConnectionState, error) { tlsDone = time.Now() },
+		GotFirstResponseByte: func() { firstByte = time.Now() },
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(httptrace.WithClientTrace(ctx, trace), http.MethodGet, target, nil)
+	if err != nil {
+		return 0, false
+	}
+	req.Header.Set("User-Agent", "vista-vpn-connection-test/1")
+	resp, err := (&http.Client{Transport: transport, Timeout: timeout}).Do(req)
+	if err != nil {
+		return 0, false
+	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+	_ = resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		return 0, false
+	}
+	return elapsedMS(tlsDone, firstByte), true
 }

@@ -27,7 +27,8 @@ const (
 
 	pingSessionTimeout = 12 * time.Second
 
-	pingParallel = 8
+	// Keep server checks deliberately light so they do not crowd active VPN traffic.
+	pingParallel = 2
 
 	pingTotalLimit = 2 * time.Minute
 )

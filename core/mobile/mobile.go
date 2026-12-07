@@ -151,13 +151,18 @@ func Stop() {
 	StopTun()
 	mu.Lock()
 	d, finished := running, done
-	running, done = nil, nil
 	mu.Unlock()
 	if d == nil {
 		return
 	}
+	// Keep the daemon registered until its listeners have closed.
 	d.Shutdown()
 	<-finished
+	mu.Lock()
+	if running == d {
+		running, done = nil, nil
+	}
+	mu.Unlock()
 }
 
 // SetOn turns the proxy on or off; the daemon and its API keep running.
@@ -274,19 +279,31 @@ func ProxyAddress() string {
 	return addr
 }
 
+// DashboardAddress returns the OS-assigned address after the listener starts.
+func DashboardAddress() string {
+	mu.Lock()
+	d := running
+	mu.Unlock()
+	if d == nil {
+		return ""
+	}
+	return d.DashboardAddress()
+}
+
 
 // androidDashboardListen is separate from the desktop default so two
 // independently installed VPN apps can run their dashboards side by side.
-const androidDashboardListen = "127.0.0.1:10821"
+const androidDashboardListen = "127.0.0.1:0"
 
-// useAndroidDashboardPort moves only the stock loopback dashboard address.
-// A user's explicitly configured dashboard address is left untouched.
+// useAndroidDashboardPort assigns Android an available loopback port. It
+// migrates the former app port and desktop default, preserving custom ports.
 func useAndroidDashboardPort(path string) error {
 	cfg, _, err := config.Load(path)
 	if err != nil {
 		return err
 	}
-	if cfg.Dashboard.Listen != config.DefaultDashboardListen {
+	if cfg.Dashboard.Listen != config.DefaultDashboardListen &&
+		cfg.Dashboard.Listen != "127.0.0.1:10821" {
 		return nil
 	}
 	cfg.Dashboard.Listen = androidDashboardListen

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -52,6 +53,7 @@ class SettingsPage extends StatefulWidget {
     this.section,
     this.opening,
     this.onOpenLogs,
+    this.onOpenWarpLogs,
   });
 
   final CoreController core;
@@ -60,6 +62,9 @@ class SettingsPage extends StatefulWidget {
   /// Opens the logs, which the computer's side menu has too: a row beside
   /// Advanced, which would otherwise stand alone.
   final VoidCallback? onOpenLogs;
+
+  /// Opens the WARP-filtered live log from the WARP settings section.
+  final VoidCallback? onOpenWarpLogs;
 
   /// The section open at first, with the way back to the list (the
   /// computer's home page opens Connection).
@@ -495,6 +500,7 @@ class _SettingsPageState extends State<SettingsPage> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
+          _connectionPath(l),
           if (_core.status?.warp case final warp?) ...[
             Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8),
@@ -540,10 +546,35 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ],
+          if (widget.onOpenWarpLogs != null)
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 12),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: OutlinedButton.icon(
+                  onPressed: widget.onOpenWarpLogs,
+                  icon: const Icon(Icons.receipt_long_outlined, size: 18),
+                  label: Text(
+                    l.localeName.startsWith('fa') ? 'مشاهده لاگ‌های WARP' : 'View WARP logs',
+                  ),
+                ),
+              ),
+            ),
         ],
       ),
     );
   }
+
+  Widget _connectionPath(AppLocalizations l) => ListenableBuilder(
+    listenable: _core,
+    builder: (context, _) => _ConnectionPathPanel(
+      core: _core,
+      fa: l.localeName.startsWith('fa'),
+      exit: _core.status?.exit,
+      networkChangedAt: _core.status?.networkChangedAt,
+      warpState: _core.status?.warp?.state ?? 'idle',
+    ),
+  );
 
   Widget _general(AppLocalizations l, AppSettings s) => Panel(
     title: l.sectionGeneral,
@@ -3067,6 +3098,182 @@ class _DnsResultRow extends StatelessWidget {
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Loads Connection Path only when the WARP settings page opens or the user
+/// refreshes it; the regular two-second status poll never triggers network probes.
+class _ConnectionPathPanel extends StatefulWidget {
+  const _ConnectionPathPanel({
+    required this.core,
+    required this.fa,
+    required this.exit,
+    required this.networkChangedAt,
+    required this.warpState,
+  });
+
+  final CoreController core;
+  final bool fa;
+  final ExitInfo? exit;
+  final DateTime? networkChangedAt;
+  final String warpState;
+
+  @override
+  State<_ConnectionPathPanel> createState() => _ConnectionPathPanelState();
+}
+
+class _ConnectionPathPanelState extends State<_ConnectionPathPanel> {
+  ConnectionPathInfo? _info;
+  String _error = '';
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refresh());
+  }
+
+  @override
+  void didUpdateWidget(covariant _ConnectionPathPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.networkChangedAt != widget.networkChangedAt ||
+        oldWidget.warpState != widget.warpState) {
+      unawaited(_refresh());
+    }
+  }
+
+  Future<void> _refresh() async {
+    if (_loading) return;
+    setState(() {
+      _loading = true;
+      _error = '';
+    });
+    try {
+      final result = await widget.core.call((api) => api.connectionPath());
+      if (mounted) setState(() => _info = result);
+    } on CoreApiException catch (e) {
+      if (mounted) setState(() => _error = e.message);
+    } on CoreUnavailable catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fa = widget.fa;
+    final theme = Theme.of(context);
+    final network = _info?.network;
+    final warp = _info?.warp;
+    final exit = widget.exit;
+    final networkName = network == null
+        ? ''
+        : [
+            if (network.name.isNotEmpty) network.name,
+            if (network.asn.isNotEmpty) network.asn,
+          ].join(' · ');
+    final networkPlace = network == null
+        ? ''
+        : [
+            if (network.country.isNotEmpty) network.country,
+            if (network.countryCode.isNotEmpty) network.countryCode,
+          ].join(' · ');
+    final networkDetail = networkName.isNotEmpty
+        ? [networkName, networkPlace].where((s) => s.isNotEmpty).join('\\n')
+        : network?.error ?? (_error.isNotEmpty
+            ? _error
+            : (fa ? 'در انتظار اطلاعات شبکه…' : 'Waiting for network details…'));
+    final warpTitle = switch (widget.warpState) {
+      'active' => fa ? 'مسیر WARP فعال است' : 'WARP route is active',
+      'ready' => fa ? 'WARP آماده است؛ استفاده نمی‌شود' : 'WARP is ready but not in use',
+      'starting' => fa ? 'WARP در حال آماده‌سازی است' : 'WARP is starting',
+      'error' => fa ? 'راه‌اندازی WARP ناموفق بود' : 'WARP startup failed',
+      _ => fa ? 'WARP شروع نشده است' : 'WARP has not started',
+    };
+    final warpDetail = warp?.ready == true
+        ? [
+            if (warp!.city.isNotEmpty) warp.city,
+            if (warp.country.isNotEmpty) warp.country,
+            if (warp.colo.isNotEmpty) 'Cloudflare ${warp.colo}',
+            if (warp.latencyMs > 0) '${warp.latencyMs} ms',
+          ].join(' · ')
+        : (warp?.error ?? (fa
+            ? 'موقعیت خروجی WARP هنوز در دسترس نیست.'
+            : 'WARP exit details are not available yet.'));
+    final exitIp = exit == null
+        ? ''
+        : exit.ipv4.isNotEmpty
+        ? exit.ipv4
+        : exit.ipv6;
+    final exitPlace = exit == null
+        ? ''
+        : [
+            if (exit.countryName.isNotEmpty) exit.countryName
+            else if (exit.countryCode.isNotEmpty) exit.countryCode,
+            if (exit.city.isNotEmpty) exit.city,
+            if (exit.network.isNotEmpty) exit.network,
+          ].join(' · ');
+    return Panel(
+      title: fa ? 'مسیر اتصال' : 'Connection path',
+      icon: Icons.route_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.wifi_rounded),
+            title: Text(fa ? 'شبکهٔ شما' : 'Your network'),
+            subtitle: Text(networkDetail),
+            isThreeLine: true,
+          ),
+          const Divider(height: 1, indent: 56),
+          ListTile(
+            dense: true,
+            leading: Icon(
+              Icons.cloud_rounded,
+              color: widget.warpState == 'active'
+                  ? const Color(0xFFF59E0B)
+                  : theme.colorScheme.onSurfaceVariant,
+            ),
+            title: const Text('WARP'),
+            subtitle: Text('$warpTitle\\n$warpDetail'),
+            isThreeLine: true,
+          ),
+          const Divider(height: 1, indent: 56),
+          ListTile(
+            dense: true,
+            leading: const Icon(Icons.public_rounded),
+            title: Text(fa ? 'چیزی که سایت‌ها می‌بینند' : 'Sites see'),
+            subtitle: Text(
+              exitIp.isEmpty
+                  ? (fa ? 'هنوز آی‌پی خروجی ثبت نشده است.' : 'Public exit IP has not been measured yet.')
+                  : '$exitIp\\n$exitPlace',
+            ),
+            isThreeLine: true,
+          ),
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 8),
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: TextButton.icon(
+                onPressed: _loading ? null : _refresh,
+                icon: _loading
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.refresh_rounded, size: 18),
+                label: Text(fa ? 'به‌روزرسانی مسیر' : 'Refresh path'),
+              ),
+            ),
+          ),
         ],
       ),
     );

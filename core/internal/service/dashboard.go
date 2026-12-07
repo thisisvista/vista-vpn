@@ -74,6 +74,27 @@ func newDashboardServer(d *Daemon) *dashboardServer {
 	return &dashboardServer{d: d, signedOut: make(map[string]time.Time), links: make(map[string]time.Time)}
 }
 
+func (s *dashboardServer) Address() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listener == nil {
+		return ""
+	}
+	return s.listener.Addr().String()
+}
+
+// DashboardAddress returns the address owned by this daemon, or empty
+// until its listener has successfully started.
+func (d *Daemon) DashboardAddress() string {
+	d.mu.Lock()
+	dashboard := d.dashboard
+	d.mu.Unlock()
+	if dashboard == nil {
+		return ""
+	}
+	return dashboard.Address()
+}
+
 // sessionToken signs a session for cfg's login that ends at expiry.
 func (s *dashboardServer) sessionToken(cfg config.Dashboard, expiry time.Time) string {
 	stamp := strconv.FormatInt(expiry.Unix(), 10)
@@ -207,6 +228,7 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/open-folder", s.handleOpenFolder)
 
 	mux.HandleFunc("GET /api/status", s.handleStatus)
+	mux.HandleFunc("GET /api/connection-path", s.handleConnectionPath)
 	mux.HandleFunc("POST /api/test", s.handleConnectionTest)
 	mux.HandleFunc("POST /api/delay", s.handleDelay)
 	mux.HandleFunc("POST /api/proxy/restart", s.handleProxyRestart)
