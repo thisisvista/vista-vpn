@@ -199,7 +199,7 @@ class _ServersPageState extends State<ServersPage> {
       _summary = null;
     });
     try {
-      final result = await _core.call((api) => api.pingLocations(codes));
+      final result = await _core.runProbe((api) => api.pingLocations(codes));
       final currentNetworkAt = _core.status?.networkChangedAt;
       if (!mounted) return;
       // Discard results if the network changed while the scan was running.
