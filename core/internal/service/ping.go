@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
@@ -179,12 +178,11 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 	}
 	var scopedDialer func(context.Context, string, string) (net.Conn, error)
 	if engine := d.currentEngine(); engine != nil {
-		useWarp := engine.cfg.Warp.Mode == config.WarpModeAlways ||
-			(engine.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp())
-		if controller := engine.currentController(); controller != nil && controller.UsesScopedUpstream() {
-			useWarp = true
-		}
-		if useWarp {
+		// Measure through WARP only when the running controller is actually
+		// using its scoped upstream. A prewarmed fallback sidecar is not the
+		// active route and must not silently change the measurement path.
+		controller := engine.currentController()
+		if controller != nil && controller.UsesScopedUpstream() {
 			engine.warpMu.Lock()
 			manager, ready := engine.warpManager, engine.warpStartDone
 			engine.warpMu.Unlock()
@@ -199,9 +197,9 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 			}
 			if manager != nil && manager.Running() {
 				scopedDialer = manager.DialContext
-				logx.Info("measuring location latency through WARP for this network")
+				logx.Info("measuring location latency through the active WARP route")
 			} else {
-				logx.Warn("WARP is preferred for location latency, but is not ready; using the direct measurement route")
+				logx.Warn("the active WARP route is not ready for location latency measurement")
 			}
 		}
 	}
