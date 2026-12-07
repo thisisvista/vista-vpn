@@ -27,7 +27,6 @@ class ServersPage extends StatefulWidget {
 
 /// How old measured delays are before the page measures them again when
 /// it opens.
-const _pingRefreshInterval = Duration(minutes: 15);
 const _networkSettleDelay = Duration(seconds: 3);
 
 class _ServersPageState extends State<ServersPage> {
@@ -36,7 +35,6 @@ class _ServersPageState extends State<ServersPage> {
   String _country = '';
   bool _testing = false;
   DateTime? _lastNetworkChangedAt;
-  Timer? _refreshTimer;
   Timer? _networkDebounce;
 
   /// The choice being saved ('' recommended, 'fastest', or a code).
@@ -54,7 +52,6 @@ class _ServersPageState extends State<ServersPage> {
     super.initState();
     _lastNetworkChangedAt = _core.status?.networkChangedAt;
     _core.addListener(_onCoreChanged);
-    _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) => _refreshIfDue());
     _load();
   }
 
@@ -93,7 +90,6 @@ class _ServersPageState extends State<ServersPage> {
   @override
   void dispose() {
     _core.removeListener(_onCoreChanged);
-    _refreshTimer?.cancel();
     _networkDebounce?.cancel();
     super.dispose();
   }
@@ -122,7 +118,7 @@ class _ServersPageState extends State<ServersPage> {
       if (!_noAccounts && _connectionReady &&
           (!belongsToCurrentNetwork ||
               at == null ||
-              DateTime.now().difference(at) >= _pingRefreshInterval)) {
+              DateTime.now().difference(at) >= const Duration(minutes: 15))) {
         unawaited(_test());
       }
     } on CoreApiException catch (e) {
@@ -158,9 +154,7 @@ class _ServersPageState extends State<ServersPage> {
     final changedAt = _core.status?.networkChangedAt;
     final networkIsStale =
         changedAt != null && (at == null || at.isBefore(changedAt));
-    final intervalElapsed =
-        at == null || DateTime.now().difference(at) >= _pingRefreshInterval;
-    if (force || networkIsStale || intervalElapsed) {
+    if (force || networkIsStale || at == null) {
       unawaited(_test());
     }
   }
