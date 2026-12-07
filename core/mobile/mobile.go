@@ -152,12 +152,16 @@ func Stop() {
 	mu.Lock()
 	d, finished := running, done
 	mu.Unlock()
-	if d == nil { return }
+	if d == nil {
+		return
+	}
 	// Keep the daemon registered until its listeners have closed.
 	d.Shutdown()
 	<-finished
 	mu.Lock()
-	if running == d { running, done = nil, nil }
+	if running == d {
+		running, done = nil, nil
+	}
 	mu.Unlock()
 }
 
@@ -295,9 +299,13 @@ const androidDashboardListen = "127.0.0.1:0"
 // migrates the former app port and desktop default, preserving custom ports.
 func useAndroidDashboardPort(path string) error {
 	cfg, _, err := config.Load(path)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	if cfg.Dashboard.Listen != config.DefaultDashboardListen &&
-		cfg.Dashboard.Listen != "127.0.0.1:10821" { return nil }
+		cfg.Dashboard.Listen != "127.0.0.1:10821" {
+		return nil
+	}
 	cfg.Dashboard.Listen = androidDashboardListen
 	return config.Save(path, cfg)
 }
