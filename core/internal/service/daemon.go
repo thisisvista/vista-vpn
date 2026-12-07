@@ -309,8 +309,11 @@ func (d *Daemon) Run() error {
 	}
 	d.localToken = token
 	if cfg.Dashboard.Enabled {
-		d.dashboard = newDashboardServer(d)
-		if err := d.dashboard.start(cfg.Dashboard.Listen); err != nil {
+		dashboard := newDashboardServer(d)
+		d.mu.Lock()
+		d.dashboard = dashboard
+		d.mu.Unlock()
+		if err := dashboard.start(cfg.Dashboard.Listen); err != nil {
 			// A taken address (*AddressInUseError) is returned as is: the
 			// desktop app tells the user and offers another port.
 			return fmt.Errorf("starting the dashboard: %w", err)
