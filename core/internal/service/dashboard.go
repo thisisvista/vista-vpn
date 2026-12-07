@@ -81,6 +81,18 @@ func (s *dashboardServer) Address() string {
 	return s.listener.Addr().String()
 }
 
+// DashboardAddress returns the address owned by this daemon, or empty
+// until its listener has successfully started.
+func (d *Daemon) DashboardAddress() string {
+	d.mu.Lock()
+	dashboard := d.dashboard
+	d.mu.Unlock()
+	if dashboard == nil {
+		return ""
+	}
+	return dashboard.Address()
+}
+
 // sessionToken signs a session for cfg's login that ends at expiry.
 func (s *dashboardServer) sessionToken(cfg config.Dashboard, expiry time.Time) string {
 	stamp := strconv.FormatInt(expiry.Unix(), 10)
