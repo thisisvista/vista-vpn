@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -187,6 +186,3 @@ func warpColoCity(code string) string {
 	return cities[code]
 }
 
-// Keep net imported here as a compile-time reminder that this probe is a
-// TCP-only route through Aether; it must never fall back to a direct dial.
-var _ net.Conn
