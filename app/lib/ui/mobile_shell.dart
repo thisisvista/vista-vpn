@@ -212,6 +212,12 @@ class _SettingsList extends StatelessWidget {
               core: core,
               settings: settings,
               section: section,
+              onOpenWarpLogs: section == SettingsSection.warp
+                  ? () => push(
+                      'WARP Logs',
+                      () => LogsPage(core: core, warpOnly: true),
+                    )
+                  : null,
             ),
           ),
         );
