@@ -148,7 +148,10 @@ abstract final class CoreLocator {
     };
   }
 
-  static Future<CoreEndpoint> locate(String dataDir) async {
+  static Future<CoreEndpoint> locate(
+    String dataDir, {
+    String? dashboardAddress,
+  }) async {
     final sep = Platform.pathSeparator;
     final tokenPath = File('$dataDir$sep$tokenFile');
     String token;
@@ -160,7 +163,9 @@ abstract final class CoreLocator {
     if (token.isEmpty) {
       throw CoreUnavailable(CoreProblem.notAnswering, tokenPath.path);
     }
-    final listen = await dashboardListen(dataDir);
+    final listen = dashboardAddress?.trim().isNotEmpty == true
+        ? dashboardAddress!.trim()
+        : await dashboardListen(dataDir);
     return CoreEndpoint(listenUri(listen), token);
   }
 
