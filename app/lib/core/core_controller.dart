@@ -190,7 +190,7 @@ class CoreController extends ChangeNotifier {
     testing = true;
     notifyListeners();
     try {
-      return await action(_require());
+      return await call(action);
     } finally {
       testing = false;
       if (!_disposed) notifyListeners();
