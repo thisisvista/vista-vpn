@@ -78,18 +78,20 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
   void _onCoreChanged() {
     if (!mounted) return;
     final status = widget.core.status;
-    if (status == null ||
-        !status.proxyOn ||
-        status.connectPending ||
-        status.state.phase != Phase.running) {
-      _lastPublicIpTestKey = '';
-    } else {
-      final key = '${status.proxy?.startedAt?.millisecondsSinceEpoch ?? 0}|${status.proxy?.upstream ?? ''}|${status.selection}';
+    if (status != null &&
+        status.proxyOn &&
+        !status.connectPending &&
+        status.state.phase == Phase.running &&
+        widget.settings.showPublicIp) {
+      // A proxy-session redial can change the upstream string without
+      // changing the selected VPN route. Do not re-ping for those recoveries.
+      // A new connection session or an explicitly selected location gets
+      // one automatic test; the Home ping chip remains available for manual tests.
+      final key =
+          '${status.proxy?.startedAt?.millisecondsSinceEpoch ?? 0}|${status.selection}';
       if (key != _lastPublicIpTestKey) {
         _lastPublicIpTestKey = key;
-        if (widget.settings.showPublicIp) {
-          unawaited(widget.core.runTest().catchError((_) {}));
-        }
+        unawaited(widget.core.runTest().catchError((_) {}));
       }
     }
     setState(() {});
@@ -110,7 +112,8 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
       if (exit?.ipv4.isNotEmpty == true || exit?.ipv6.isNotEmpty == true) {
         return;
       }
-      final key = '${status.proxy?.startedAt?.millisecondsSinceEpoch ?? 0}|${status.proxy?.upstream ?? ''}|${status.selection}';
+      final key =
+          '${status.proxy?.startedAt?.millisecondsSinceEpoch ?? 0}|${status.selection}';
       if (key == _lastPublicIpTestKey) return;
       _lastPublicIpTestKey = key;
       unawaited(widget.core.runTest().catchError((_) {}));
