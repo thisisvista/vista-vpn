@@ -499,6 +499,7 @@ class _SettingsPageState extends State<SettingsPage> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
+          _connectionPath(l),
           if (_core.status?.warp case final warp?) ...[
             Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8),
@@ -562,6 +563,101 @@ class _SettingsPageState extends State<SettingsPage> {
       ),
     );
   }
+
+  /// Shows only facts the core currently knows. WARP's own public exit
+  /// probe is a separate follow-up; a ready sidecar is not an active route.
+  Widget _connectionPath(AppLocalizations l) => ListenableBuilder(
+    listenable: _core,
+    builder: (context, _) {
+      final fa = l.localeName.startsWith('fa');
+      final status = _core.status;
+      final warp = status?.warp;
+      final exit = status?.exit;
+      final networkTitle = status == null
+          ? (fa ? 'در انتظار وضعیت شبکه…' : 'Waiting for network status…')
+          : status.noNetwork
+          ? (fa ? 'اینترنت در دسترس نیست' : 'No network available')
+          : (fa ? 'شبکه در دسترس است' : 'Network available');
+      final networkDetail = fa
+          ? 'نام اپراتور و ASN هنوز از سیستم دریافت نمی‌شود.'
+          : 'Carrier and ASN details are not currently provided by the system.';
+      final warpTitle = switch (warp?.state ?? 'idle') {
+        'active' => fa ? 'مسیر WARP فعال است' : 'WARP route is active',
+        'ready' => fa ? 'WARP آماده است؛ استفاده نمی‌شود' : 'WARP is ready but not in use',
+        'starting' => fa ? 'WARP در حال آماده‌سازی است' : 'WARP is starting',
+        'error' => fa ? 'راه‌اندازی WARP ناموفق بود' : 'WARP startup failed',
+        _ => fa ? 'WARP شروع نشده است' : 'WARP has not started',
+      };
+      final warpDetail = fa
+          ? 'موقعیت خروجی و پینگ اختصاصی WARP هنوز اندازه‌گیری نمی‌شود.'
+          : 'WARP exit location and its dedicated latency are not measured yet.';
+      final exitIp = exit == null
+          ? ''
+          : exit.ipv4.isNotEmpty
+          ? exit.ipv4
+          : exit.ipv6;
+      final exitPlace = exit == null
+          ? ''
+          : [
+              if (exit.countryName.isNotEmpty) exit.countryName
+              else if (exit.countryCode.isNotEmpty) exit.countryCode,
+              if (exit.city.isNotEmpty) exit.city,
+              if (exit.network.isNotEmpty) exit.network,
+            ].join(' · ');
+      return Panel(
+        title: fa ? 'مسیر اتصال' : 'Connection path',
+        icon: Icons.route_rounded,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.wifi_rounded),
+              title: Text(fa ? 'شبکهٔ شما' : 'Your network'),
+              subtitle: Text('$networkTitle\n$networkDetail'),
+              isThreeLine: true,
+            ),
+            const Divider(height: 1, indent: 56),
+            ListTile(
+              dense: true,
+              leading: Icon(
+                Icons.cloud_rounded,
+                color: warp?.active == true
+                    ? const Color(0xFFF59E0B)
+                    : Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              title: Text('WARP'),
+              subtitle: Text('$warpTitle\n$warpDetail'),
+              isThreeLine: true,
+            ),
+            const Divider(height: 1, indent: 56),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.public_rounded),
+              title: Text(fa ? 'چیزی که سایت‌ها می‌بینند' : 'Sites see'),
+              subtitle: Text(
+                exitIp.isEmpty
+                    ? (fa ? 'هنوز آی‌پی خروجی ثبت نشده است.' : 'Public exit IP has not been measured yet.')
+                    : '$exitIp\n$exitPlace',
+              ),
+              isThreeLine: true,
+            ),
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 8),
+              child: Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: TextButton.icon(
+                  onPressed: () => _core.refresh(),
+                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                  label: Text(fa ? 'به‌روزرسانی وضعیت' : 'Refresh status'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 
   Widget _general(AppLocalizations l, AppSettings s) => Panel(
     title: l.sectionGeneral,
