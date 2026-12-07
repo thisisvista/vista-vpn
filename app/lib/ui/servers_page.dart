@@ -34,6 +34,7 @@ class _ServersPageState extends State<ServersPage> {
   DateTime? _pingedAt;
   String _country = '';
   bool _testing = false;
+  DateTime? _lastNetworkChangedAt;
 
   /// The choice being saved ('' recommended, 'fastest', or a code).
   String? _busy;
@@ -48,7 +49,36 @@ class _ServersPageState extends State<ServersPage> {
   @override
   void initState() {
     super.initState();
+    _lastNetworkChangedAt = _core.status?.networkChangedAt;
+    _core.addListener(_onCoreChanged);
     _load();
+  }
+
+  /// A location ping belongs to the network it was measured on. Android
+  /// reports network changes through CoreStatus; discard the freshness of
+  /// the old result and measure again on the newly active network.
+  void _onCoreChanged() {
+    final changedAt = _core.status?.networkChangedAt;
+    if (changedAt == null) return;
+    final previous = _lastNetworkChangedAt;
+    if (previous == null) {
+      _lastNetworkChangedAt = changedAt;
+      return;
+    }
+    if (!changedAt.isAfter(previous)) return;
+    _lastNetworkChangedAt = changedAt;
+    if (!mounted || _locations == null || _noAccounts || _testing) return;
+    setState(() {
+      _pingedAt = null;
+      _summary = null;
+    });
+    unawaited(_test());
+  }
+
+  @override
+  void dispose() {
+    _core.removeListener(_onCoreChanged);
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -66,8 +96,16 @@ class _ServersPageState extends State<ServersPage> {
       // Delays measured a while ago, or never: measured again at once (the
       // core does it also while the proxy is off).
       final at = _pingedAt;
+      final networkChangedAt = _core.status?.networkChangedAt;
+      if (networkChangedAt != null) {
+        _lastNetworkChangedAt = networkChangedAt;
+      }
+      final belongsToCurrentNetwork =
+          networkChangedAt == null || (at != null && !at.isBefore(networkChangedAt));
       if (!_noAccounts &&
-          (at == null || DateTime.now().difference(at) > _pingStale)) {
+          (!belongsToCurrentNetwork ||
+              at == null ||
+              DateTime.now().difference(at) > _pingStale)) {
         unawaited(_test());
       }
     } on CoreApiException catch (e) {
@@ -94,6 +132,7 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   Future<void> _test() async {
+    if (_testing || _locations == null || _noAccounts) return;
     final l = AppLocalizations.of(context);
     final codes = [
       for (final loc in _locations ?? const <Location>[]) loc.code,
