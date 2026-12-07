@@ -103,13 +103,17 @@ func (d *Daemon) pingRouteIsWarp() bool {
 
 // pingNetworkKey changes when Android reports a different network or when
 // the active traffic route changes between direct and WARP.
+func pingNetworkKey(networkChanges uint64, changedAt time.Time, warpActive bool) string {
+	return strconv.FormatUint(networkChanges, 10) + ":" +
+		strconv.FormatInt(changedAt.UnixNano(), 10) + ":warp=" +
+		strconv.FormatBool(warpActive)
+}
+
 func (d *Daemon) pingNetworkKey() string {
 	d.mu.Lock()
 	changedAt := d.networkChangedAt
 	d.mu.Unlock()
-	return strconv.FormatUint(d.networkChanges.Load(), 10) + ":" +
-		strconv.FormatInt(changedAt.UnixNano(), 10) + ":warp=" +
-		strconv.FormatBool(d.pingRouteIsWarp())
+	return pingNetworkKey(d.networkChanges.Load(), changedAt, d.pingRouteIsWarp())
 }
 
 func shouldSkipPing(now, until time.Time) bool {
