@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/netcheck"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
@@ -30,6 +31,7 @@ func connectFailure(t *testing.T, d *Daemon) string {
 // and the status says why.
 func TestConnectGivesUpWhenNoAttemptCompletes(t *testing.T) {
 	shortConnectWindow(t)
+	netstate.Report(true)
 	d := newTestDaemon(t) // no supervisor, so no wake can complete
 	d.Connect()
 	waitForCondition(t, time.Second, func() bool { return !d.IsOn() })
@@ -40,6 +42,25 @@ func TestConnectGivesUpWhenNoAttemptCompletes(t *testing.T) {
 	d.Connect()
 	if got := connectFailure(t, d); got != "" {
 		t.Fatalf("the old reason stays: %q", got)
+	}
+}
+
+// An offline phone keeps the explicit connect pending beyond connectWindow.
+// The bounded window starts only after Android reports a physical network.
+func TestConnectWaitsIndefinitelyWhileOffline(t *testing.T) {
+	shortConnectWindow(t)
+	netstate.Report(false)
+	t.Cleanup(func() { netstate.Report(true) })
+	d := newTestDaemon(t)
+	d.Connect()
+	time.Sleep(3 * connectWindow)
+	if !d.IsOn() || !d.ConnectPending() {
+		t.Fatalf("offline connect ended: on=%t pending=%t failure=%q", d.IsOn(), d.ConnectPending(), connectFailure(t, d))
+	}
+	netstate.Report(true)
+	waitForCondition(t, time.Second, func() bool { return !d.IsOn() })
+	if got := connectFailure(t, d); got != proxy.FailureOther {
+		t.Fatalf("after network returned, reason %q, want %q", got, proxy.FailureOther)
 	}
 }
 
