@@ -9,7 +9,8 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
-// An explicit connect owns its first wake and one retry within connectWindow.
+// An explicit connect owns its first wake and one retry within connectWindow
+// of online time. Time spent with no network does not consume that window.
 // A wake can already try more than one endpoint or transport.
 var connectWindow = time.Minute
 
@@ -25,10 +26,11 @@ type connectAttempt struct {
 	failures int // guarded by Daemon.mu
 }
 
-// Connect turns the proxy on for the user of an app, and gives the connect
-// up after connectWindow unless it reaches Mozilla.
+// Connect turns the proxy on for the user of an app. Its connection window
+// counts only while a physical network is available; an offline phone stays
+// pending until Android reports a network again.
 func (d *Daemon) Connect() {
-	ctx, cancel := context.WithTimeout(context.Background(), connectWindow)
+	ctx, cancel := context.WithCancel(context.Background())
 	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
 	d.mu.Lock()
 	d.endConnectLocked()
@@ -100,30 +102,43 @@ func (d *Daemon) retryConnect(attempt *connectAttempt) {
 }
 
 func (d *Daemon) watchConnect(attempt *connectAttempt) {
-	select {
-	case <-d.stop:
-		attempt.cancel()
-		return
-	case <-attempt.ctx.Done():
+	ticker := time.NewTicker(connectPoll)
+	defer ticker.Stop()
+	var onlineSince time.Time
+	for {
+		// A disconnected phone must not exhaust the explicit-connect
+		// window: keep the VPN service alive until Android reports a
+		// physical network again. Once online, retain the bounded window
+		// so a genuinely unreachable upstream does not wait forever.
+		if !netstate.Connected() {
+			onlineSince = time.Time{}
+		} else if onlineSince.IsZero() {
+			onlineSince = time.Now()
+		} else if time.Since(onlineSince) >= connectWindow {
+			d.mu.Lock()
+			reason := proxy.FailureOther
+			switch d.state.Code {
+			case CodeWaitingForNetwork:
+				reason = proxy.FailureNoNetwork
+			case CodeNoAccounts, CodeNoUsableAccount:
+				reason = proxy.FailureNoAccount
+			}
+			d.mu.Unlock()
+			if netstate.ReportedDown() {
+				reason = proxy.FailureNoNetwork
+			}
+			d.failConnect(attempt, reason)
+			return
+		}
+		select {
+		case <-d.stop:
+			attempt.cancel()
+			return
+		case <-attempt.ctx.Done():
+			return
+		case <-ticker.C:
+		}
 	}
-	if attempt.ctx.Err() != context.DeadlineExceeded {
-		return
-	}
-	// A still-running call has no confirmed cause. Use a neutral final
-	// message unless the supervisor knows what prevented it from starting.
-	d.mu.Lock()
-	reason := proxy.FailureOther
-	switch d.state.Code {
-	case CodeWaitingForNetwork:
-		reason = proxy.FailureNoNetwork
-	case CodeNoAccounts, CodeNoUsableAccount:
-		reason = proxy.FailureNoAccount
-	}
-	d.mu.Unlock()
-	if netstate.ReportedDown() {
-		reason = proxy.FailureNoNetwork
-	}
-	d.failConnect(attempt, reason)
 }
 
 // noteConnectFailure counts actual wakes, not requests rejected during
