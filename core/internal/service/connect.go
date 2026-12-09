@@ -5,8 +5,6 @@ import (
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
-	"github.com/thisisvista/vista-vpn/core/internal/netstate"
-	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
 // Explicit connects remain pending through temporary network and upstream failures.
