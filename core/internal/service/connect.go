@@ -9,26 +9,20 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
-// An explicit connect owns its first wake and one retry within connectWindow
-// of online time. Time spent with no network does not consume that window.
-// A wake can already try more than one endpoint or transport.
-var connectWindow = time.Minute
-
+// Explicit connects remain pending through temporary network and upstream failures.
+// Permanent account or quota failures are still surfaced immediately.
 const (
-	connectWakeLimit  = 2
-	connectPoll       = 200 * time.Millisecond
+	connectPoll       = time.Second
 	connectRetryDelay = 2 * time.Second
 )
 
 type connectAttempt struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
-	failures int // guarded by Daemon.mu
 }
 
-// Connect turns the proxy on for the user of an app. Its connection window
-// counts only while a physical network is available; an offline phone stays
-// pending until Android reports a network again.
+// Connect turns the proxy on and keeps the attempt pending until it succeeds,
+// the user cancels it, or a non-retryable account/quota error occurs.
 func (d *Daemon) Connect() {
 	ctx, cancel := context.WithCancel(context.Background())
 	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
@@ -45,7 +39,6 @@ func (d *Daemon) Connect() {
 		d.RequestRestart()
 	}
 	go d.retryConnect(attempt)
-	go d.watchConnect(attempt)
 }
 
 // markConnected completes an explicit connect only for the current engine.
@@ -101,48 +94,7 @@ func (d *Daemon) retryConnect(attempt *connectAttempt) {
 	}
 }
 
-func (d *Daemon) watchConnect(attempt *connectAttempt) {
-	ticker := time.NewTicker(connectPoll)
-	defer ticker.Stop()
-	var onlineSince time.Time
-	for {
-		// A disconnected phone must not exhaust the explicit-connect
-		// window: keep the VPN service alive until Android reports a
-		// physical network again. Once online, retain the bounded window
-		// so a genuinely unreachable upstream does not wait forever.
-		if !netstate.Connected() {
-			onlineSince = time.Time{}
-		} else if onlineSince.IsZero() {
-			onlineSince = time.Now()
-		} else if time.Since(onlineSince) >= connectWindow {
-			d.mu.Lock()
-			reason := proxy.FailureOther
-			switch d.state.Code {
-			case CodeWaitingForNetwork:
-				reason = proxy.FailureNoNetwork
-			case CodeNoAccounts, CodeNoUsableAccount:
-				reason = proxy.FailureNoAccount
-			}
-			d.mu.Unlock()
-			if netstate.ReportedDown() {
-				reason = proxy.FailureNoNetwork
-			}
-			d.failConnect(attempt, reason)
-			return
-		}
-		select {
-		case <-d.stop:
-			attempt.cancel()
-			return
-		case <-attempt.ctx.Done():
-			return
-		case <-ticker.C:
-		}
-	}
-}
-
-// noteConnectFailure counts actual wakes, not requests rejected during
-// backoff. A quota or account error that cannot improve soon ends the wait.
+// noteConnectFailure ends the attempt only for a non-retryable account or quota error.
 func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt, code string, lasting bool) {
 	if attempt == nil {
 		return
@@ -152,8 +104,7 @@ func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt
 		d.mu.Unlock()
 		return
 	}
-	attempt.failures++
-	done := lasting || attempt.failures >= connectWakeLimit
+	done := lasting
 	d.mu.Unlock()
 	if done {
 		d.failConnect(attempt, code)
