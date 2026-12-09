@@ -8,7 +8,6 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/netcheck"
 	"github.com/thisisvista/vista-vpn/core/internal/netstate"
-	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
 func connectFailure(t *testing.T, d *Daemon) string {
