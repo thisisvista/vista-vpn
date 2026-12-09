@@ -95,7 +95,6 @@ func TestConnectRetriesBeforePublishingFailure(t *testing.T) {
 
 // The app's button gives up; a browser's (a server's dashboard) does not.
 func TestPowerFromABrowserIsNotGivenUp(t *testing.T) {
-	shortConnectWindow(t)
 	d := runOffDaemon(t, "clear")
 	if rec := newDashboardClient(t, d).do(http.MethodPost, "/api/power", map[string]bool{"on": true}); rec.Code != http.StatusOK {
 		t.Fatalf("on: %d", rec.Code)
