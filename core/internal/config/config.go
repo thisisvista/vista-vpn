@@ -322,7 +322,7 @@ const (
 // applied to Vista's WARP sidecar. Empty values leave the engine defaults.
 func ValidateWarpOptions(w Warp) error {
 	if w.SNI != "" {
-		if len(w.SNI) > 253 || strings.ContainsAny(w.SNI, " /\\:\\t\\r\\n\\x00") {
+		if len(w.SNI) > 253 || strings.ContainsAny(w.SNI, " /\\:\t\r\n\x00") {
 			return errors.New("sni must be a DNS name without a scheme or port")
 		}
 		for _, label := range strings.Split(strings.TrimSuffix(strings.ToLower(w.SNI), "."), ".") {
