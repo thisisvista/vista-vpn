@@ -35,6 +35,12 @@ class _ServersPageState extends State<ServersPage> {
   String _country = '';
   bool _testing = false;
 
+  StreamSubscription<PingEvent>? _run;
+  int _runId = 0;
+  Set<String> _pending = {};
+  int _done = 0;
+  int _total = 0;
+
   /// The choice being saved ('' recommended, 'fastest', or a code).
   String? _busy;
   String? _summary;
@@ -49,6 +55,12 @@ class _ServersPageState extends State<ServersPage> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _run?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -98,31 +110,95 @@ class _ServersPageState extends State<ServersPage> {
     final codes = [
       for (final loc in _locations ?? const <Location>[]) loc.code,
     ];
+    final id = ++_runId;
+    await _run?.cancel();
+    if (!mounted) return;
     setState(() {
       _testing = true;
       _summary = null;
+      _pending = codes.toSet();
+      _done = 0;
+      _total = 0;
     });
     try {
-      final result = await _core.call((api) => api.pingLocations(codes, fresh: fresh));
-      final tested = {for (final loc in result.locations) loc.code: loc};
-      if (!mounted) return;
-      setState(() {
-        _locations = [
-          for (final loc in _locations ?? const <Location>[])
-            tested[loc.code] ?? loc,
-        ];
+      final events = await _core.call(
+        (api) async => api.pingLocationsLive(codes, fresh: fresh),
+      );
+      if (!mounted || id != _runId) return;
+      _run = events.listen(
+        (event) {
+          if (!mounted || id != _runId) return;
+          setState(() => _apply(l, event));
+        },
+        onError: (Object error) {
+          if (!mounted || id != _runId) return;
+          setState(_finish);
+          showError(
+            context,
+            error is CoreUnavailable
+                ? describeProblem(l, error)
+                : l.delayTestFailed,
+          );
+        },
+        onDone: () {
+          if (id == _runId) _run = null;
+          if (mounted && id == _runId && _testing) setState(_finish);
+        },
+      );
+    } on CoreApiException {
+      if (!mounted || id != _runId) return;
+      setState(_finish);
+      showError(context, l.delayTestFailed);
+    } on CoreUnavailable catch (e) {
+      if (!mounted || id != _runId) return;
+      setState(_finish);
+      showError(context, describeProblem(l, e));
+    }
+  }
+
+  void _apply(AppLocalizations l, PingEvent event) {
+    switch (event.type) {
+      case 'start':
+        _pending = event.codes.toSet();
+        _total = event.codes.length;
+        _done = 0;
+      case 'location':
+        final loc = event.location;
+        if (loc == null) return;
+        _replace({loc.code: loc});
+        _pending = {..._pending}..remove(loc.code);
+        _done++;
+      case 'result':
+        final result = event.result;
+        if (result == null) return;
+        _replace({for (final loc in result.locations) loc.code: loc});
         _pingedAt = result.pingedAt ?? DateTime.now();
         final answered = result.locations.where((loc) => loc.answered).length;
         _summary = l.delaySummary(answered, result.locations.length);
-      });
-    } on CoreApiException {
-      // The core's own words are for the log; the user gets what to do.
-      if (mounted) showError(context, l.delayTestFailed);
-    } on CoreUnavailable catch (e) {
-      if (mounted) showError(context, describeProblem(l, e));
-    } finally {
-      if (mounted) setState(() => _testing = false);
+        _finish();
+      case 'error':
+        _finish();
+        showError(context, l.delayTestFailed);
     }
+  }
+
+  void _replace(Map<String, Location> tested) {
+    _locations = [
+      for (final loc in _locations ?? const <Location>[])
+        tested[loc.code] ?? loc,
+    ];
+  }
+
+  void _finish() {
+    _testing = false;
+    _pending = {};
+  }
+
+  void _stop() {
+    _runId++;
+    unawaited(_run?.cancel());
+    _run = null;
+    setState(_finish);
   }
 
   /// Every country, without Mozilla's recommended location (the choice
@@ -207,19 +283,36 @@ class _ServersPageState extends State<ServersPage> {
         _SectionHeader(
           title: l.locationsSection,
           action: TextButton.icon(
-            onPressed: !_testing && _locations != null && !noAccounts
+            onPressed: _testing
+                ? _stop
+                : _locations != null && !noAccounts
                 ? () => _test(fresh: true)
                 : null,
             icon: _testing
-                ? const SizedBox.square(
-                    dimension: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
+                ? const Icon(Icons.stop_rounded, size: 18)
                 : const Icon(Icons.speed_rounded, size: 18),
-            label: Text(_testing ? l.testingDelay : l.testDelay),
+            label: Text(_testing ? l.stopDelayTest : l.testDelay),
           ),
         ),
-        if (delayLine != null)
+        if (_testing)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _total == 0 ? l.testingDelay : l.delayProgress(_done, _total),
+                  style: muted,
+                ),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                  value: _total == 0 ? null : _done / _total,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ],
+            ),
+          )
+        else if (delayLine != null)
           Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 8),
             child: Text(delayLine, style: muted),
@@ -239,7 +332,7 @@ class _ServersPageState extends State<ServersPage> {
                   leading: CountryFlag(code: loc.code, width: 36),
                   title: locationName(l, loc.code, loc.name),
                   subtitle: _subtitle(loc),
-                  delay: _Delay(location: loc, testing: _testing),
+                  delay: _Delay(location: loc, testing: _pending.contains(loc.code)),
                   selected: chosen == loc.code.toLowerCase(),
                   busy: _busy?.toLowerCase() == loc.code.toLowerCase(),
                   onTap: () => _choose(loc.code),
