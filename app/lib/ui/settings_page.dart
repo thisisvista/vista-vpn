@@ -570,7 +570,12 @@ class _SettingsPageState extends State<SettingsPage> {
                 icon: Icons.network_check_rounded,
                 title: l.localeName.startsWith('fa') ? 'انتقال WARP' : 'WARP transport',
                 value: _str(['warp', 'transport']),
-                onChanged: _saving ? null : (v) => _save({['warp', 'transport']: v}),
+                onChanged: _saving
+                    ? null
+                    : (v) => _save({
+                        ['warp', 'transport']: v,
+                        ['warp', 'noize']: v == 'h3' ? _str(['warp', 'noize']) : '',
+                      }),
                 options: [
                   ('', 'Default (HTTP/2)', null),
                   ('h2', 'HTTP/2', null),
