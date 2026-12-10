@@ -105,6 +105,50 @@ func TestStartUsesHTTP2ForDirectAndConfiguredUpstream(t *testing.T) {
 	}
 }
 
+func TestStartAppliesAdvancedAetherOptions(t *testing.T) {
+	manager, _, args, env := testManager(t, func(context.Context, string) error { return nil })
+	_, err := manager.Start(context.Background(), Options{
+		ScanMode: "turbo", SNI: "warp.example", IP: "v4",
+		Endpoint: "162.159.192.1:2408", MTU: 1280,
+		Transport: "h3", Noize: "gfw",
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer manager.Stop()
+	joinedArgs := strings.Join(args(), " ")
+	for _, want := range []string{"--h3", "--scan turbo", "--noize gfw"} {
+		if !strings.Contains(joinedArgs, want) {
+			t.Fatalf("arguments %q do not contain %q", joinedArgs, want)
+		}
+	}
+	joinedEnv := strings.Join(env(), "\n")
+	for _, want := range []string{
+		"AETHER_MASQUE_SNI=warp.example",
+		"AETHER_IP=v4",
+		"AETHER_PEER=162.159.192.1:2408",
+		"AETHER_MASQUE_MTU=1280",
+		"AETHER_NOIZE=gfw",
+	} {
+		if !strings.Contains(joinedEnv, want) {
+			t.Fatalf("environment does not contain %q", want)
+		}
+	}
+}
+
+func TestStartRejectsIncompatibleNoizeBeforeStartingChild(t *testing.T) {
+	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
+	_, err := manager.Start(context.Background(), Options{Transport: "h2", Noize: "gfw"})
+	if err == nil {
+		t.Fatal("expected HTTP/3-only noize to be rejected")
+	}
+	select {
+	case <-child.waiting:
+		t.Fatal("child must not start for invalid options")
+	default:
+	}
+}
+
 func TestStartRejectsInvalidUpstreamBeforeStartingChild(t *testing.T) {
 	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
 	_, err := manager.Start(context.Background(), Options{UpstreamURL: "file:///tmp/secret"})
