@@ -48,6 +48,9 @@ type LocationPing struct {
 	Recommended bool   `json:"recommended"`
 	PingMS      int64  `json:"ping_ms,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// Cached marks a previous measurement kept because this location was slow
+	// or did not answer during the current automatic test.
+	Cached bool `json:"cached,omitempty"`
 }
 
 func (p LocationPing) OK() bool { return p.Error == "" && p.PingMS > 0 }
