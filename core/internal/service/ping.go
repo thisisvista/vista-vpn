@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -91,7 +90,7 @@ func (d *Daemon) pingNetworkKey() string {
 	if identity != "" {
 		return identity
 	}
-	return fmt.Sprintf("generation:%s", strconv.FormatUint(d.networkChanges.Load(), 10))
+	return fmt.Sprintf("generation:%d", d.networkChanges.Load())
 }
 
 // measureLocations measures the given locations (all when codes is empty).
