@@ -461,6 +461,7 @@
   "testingDelay": "Testing… this can take a minute",
   "search": "Search",
   "noAnswer": "No answer",
+  "cachedPing": "Cached",
   "testedAgo": "Tested {ago}",
   "@testedAgo": {
     "placeholders": {
