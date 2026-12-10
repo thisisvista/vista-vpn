@@ -77,6 +77,17 @@ func (d *Daemon) warpStatus(mode string, engine *proxyEngine) *WarpStatus {
 // Mozilla's upstream dials to its loopback SOCKS5 endpoint. Guardian and
 // control-plane requests keep using the existing resolver. Fallback is
 // prewarmed separately and is selected only after the direct route fails.
+func warpOptions(w config.Warp, upstreamURL string) warp.Options {
+	scan := w.Scan
+	if scan == "" {
+		scan = "balanced"
+	}
+	return warp.Options{
+		ScanMode: scan, UpstreamURL: upstreamURL, SNI: w.SNI, IP: w.IP,
+		Endpoint: w.Endpoint, MTU: w.MTU, Transport: w.Transport, Noize: w.Noize,
+	}
+}
+
 func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *proxy.ControllerConfig) error {
 	switch e.cfg.Warp.Mode {
 	case "", config.WarpModeOff:
@@ -110,10 +121,7 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 	}
 	warpManager := e.warpManager
 	if !warpManager.Running() {
-		if _, err := warpManager.Start(ctx, warp.Options{
-			ScanMode:    "balanced",
-			UpstreamURL: upstreamURL,
-		}); err != nil {
+		if _, err := warpManager.Start(ctx, warpOptions(e.cfg.Warp, upstreamURL)); err != nil {
 			e.warpStartErr = err
 			return fmt.Errorf("starting WARP engine: %w", err)
 		}
@@ -171,10 +179,7 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 	go func() {
 		upstreamURL, err := aetherUpstreamURL(e.cfg.Network)
 		if err == nil {
-			_, err = manager.Start(startCtx, warp.Options{
-				ScanMode:    "balanced",
-				UpstreamURL: upstreamURL,
-			})
+			_, err = manager.Start(startCtx, warpOptions(e.cfg.Warp, upstreamURL))
 		}
 		e.warpMu.Lock()
 		e.warpStartErr = err
