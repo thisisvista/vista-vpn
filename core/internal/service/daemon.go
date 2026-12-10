@@ -586,6 +586,9 @@ func (d *Daemon) networkChange(up bool) {
 	change := d.networkChanges.Add(1)
 	d.mu.Lock()
 	d.networkChangedAt = time.Now()
+	// Measurements belong to the network that produced them. Keep the old
+	// rows visible, but force Fastest to measure again after a network change.
+	d.pingedAt = time.Time{}
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
 	if !up {
