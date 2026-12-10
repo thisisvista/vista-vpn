@@ -402,9 +402,17 @@ class CoreApi {
 
   /// Tests the real delay of [codes] (all when empty) through the tunnel;
   /// the proxy must run (409 otherwise). It can take two minutes.
-  Future<LocationList> pingLocations(List<String> codes) async =>
+  Future<LocationList> pingLocations(
+    List<String> codes, {
+    bool fresh = false,
+  }) async =>
       LocationList.fromJson(
-        await _json('POST', '/api/locations/ping', {'codes': codes}, _slowest),
+        await _json(
+          'POST',
+          '/api/locations/ping',
+          {'codes': codes, 'fresh': fresh},
+          _slowest,
+        ),
       );
 
   /// Chooses the location: a country code, `fastest`, or empty for the
