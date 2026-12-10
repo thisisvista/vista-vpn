@@ -10,6 +10,8 @@
  ============================================================================
  */
 
+#include <stdint.h>
+
 #include "hev-rbtree.h"
 
 typedef enum _HevRBTreeColor HevRBTreeColor;
