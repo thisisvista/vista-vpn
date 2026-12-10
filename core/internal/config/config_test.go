@@ -646,3 +646,30 @@ func TestResetConnectionPreservesPersonalSettings(t *testing.T) {
 		t.Fatal("system proxy, logging, account policy, or dashboard settings were not preserved")
 	}
 }
+
+func TestValidateWarpOptions(t *testing.T) {
+	valid := Warp{
+		Mode: WarpModeFallback, SNI: "warp.example", IP: "v4",
+		Endpoint: "162.159.192.1:2408", Scan: "turbo", MTU: 1280,
+		Transport: "h3", Noize: "gfw",
+	}
+	if err := ValidateWarpOptions(valid); err != nil {
+		t.Fatalf("valid WARP options: %v", err)
+	}
+	for name, options := range map[string]Warp{
+		"bad_sni": {SNI: "https://warp.example"},
+		"bad_ip": {IP: "ipv5"},
+		"bad_endpoint": {Endpoint: "warp.example:2408"},
+		"bad_scan": {Scan: "instant"},
+		"bad_mtu": {MTU: 1600},
+		"bad_transport": {Transport: "quic"},
+		"noize_without_h3": {Transport: "h2", Noize: "gfw"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := ValidateWarpOptions(options); err == nil {
+				t.Fatal("expected invalid WARP options to be rejected")
+			}
+		})
+	}
+}
+
