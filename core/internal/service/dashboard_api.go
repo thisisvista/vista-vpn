@@ -620,7 +620,7 @@ func (s *dashboardServer) handleLocationPing(w http.ResponseWriter, r *http.Requ
 			emit(map[string]any{"type": "location", "location": p})
 		}
 	}
-	pings, pingedAt, err := s.d.PingAll(ctx, in.Codes, in.Fresh, progress)
+	pings, pingedAt, err := s.d.PingAllWithProgress(ctx, in.Codes, in.Fresh, progress)
 	result := map[string]any{"locations": pings, "pinged_at": pingedAt, "target": proxy.PingTarget}
 	switch {
 	case err != nil && !started:
