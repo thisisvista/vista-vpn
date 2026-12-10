@@ -72,3 +72,32 @@ func TestPingNetworkKeyUsesPhysicalIdentityOrGeneration(t *testing.T) {
 		t.Fatalf("fallback network key = %q", got)
 	}
 }
+
+func TestLocationPingStreamWithoutAccountReturnsConflict(t *testing.T) {
+	d := newTestDaemon(t)
+	rec := newDashboardClient(t, d).do(
+		http.MethodPost,
+		"/api/locations/ping",
+		map[string]any{"stream": true},
+	)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "no enabled accounts") {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNetworkChangeInvalidatesLocationPingAge(t *testing.T) {
+	d := newTestDaemon(t)
+	d.mu.Lock()
+	d.pings = []proxy.LocationPing{{Code: "NL", PingMS: 40}}
+	d.pingedAt = time.Now()
+	d.mu.Unlock()
+
+	d.networkChange(false)
+
+	d.mu.Lock()
+	at := d.pingedAt
+	d.mu.Unlock()
+	if !at.IsZero() {
+		t.Fatalf("ping timestamp survived network change: %s", at)
+	}
+}
