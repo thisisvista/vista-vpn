@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"strconv"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -42,6 +44,12 @@ type Options struct {
 	StartupTimeout time.Duration
 	ScanMode       string
 	UpstreamURL    string
+	SNI            string
+	IP             string
+	Endpoint       string
+	MTU            int
+	Transport      string
+	Noize          string
 }
 
 type process interface {
@@ -163,6 +171,9 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := validateOptions(options); err != nil {
+		return "", err
+	}
 	scan := options.ScanMode
 	if scan == "" {
 		scan = "balanced"
@@ -177,26 +188,49 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("reserve WARP loopback endpoint: %w", err)
 	}
+	transport := options.Transport
+	if transport == "" {
+		transport = "h2"
+	}
 	args := []string{
 		"--masque",
+		"--" + transport,
 		"--bind", endpoint,
 		"--config", filepath.Join(m.dataDir, "aether.toml"),
 		"--masque-config", filepath.Join(m.dataDir, "aether-masque.toml"),
 		"--scan", scan,
-		"--noize", "firewall",
 		"--quick-reconnect",
 		"--dual",
 		"--startup-secs", defaultAetherStartupSecs,
 	}
-	// Use MASQUE over HTTP/2 for both direct and proxied starts. Many
-	// mobile carriers filter QUIC/UDP even when ordinary TCP works; Direct
-	// remains the first route for Mozilla, but WARP itself must use TCP so
-	// it can recover on those networks too.
-	args = append(args, "--h2")
+	noize := options.Noize
+	if noize == "" {
+		noize = "firewall"
+	}
+	if transport == "h3" {
+		args = append(args, "--noize", noize)
+	}
 
-	env := withoutEnv(os.Environ(), "AETHER_UPSTREAM")
+	// Credentials and manual engine settings travel in the environment,
+	// never in argv. Remove inherited AETHER_* overrides first.
+	env := withoutEnv(os.Environ(), "AETHER_UPSTREAM", "AETHER_MASQUE_SNI", "AETHER_IP", "AETHER_PEER", "AETHER_MASQUE_MTU", "AETHER_NOIZE")
 	if upstream != "" {
 		env = append(env, "AETHER_UPSTREAM="+upstream)
+	}
+	if options.SNI != "" {
+		env = append(env, "AETHER_MASQUE_SNI="+options.SNI)
+	}
+	if options.IP != "" {
+		env = append(env, "AETHER_IP="+options.IP)
+	}
+	if options.Endpoint != "" {
+		env = append(env, "AETHER_PEER="+options.Endpoint)
+	}
+	if options.MTU != 0 {
+		env = append(env, fmt.Sprintf("AETHER_MASQUE_MTU=%d", options.MTU))
+	}
+	if transport == "h3" && options.Noize != "" {
+		env = append(env, "AETHER_NOIZE="+options.Noize)
 	}
 	child := m.startProcess(m.binary, args, env)
 	if err := child.Start(); err != nil {
@@ -382,13 +416,61 @@ func (m *Manager) waitReady(ctx context.Context, endpoint string, done <-chan er
 	}
 }
 
-func withoutEnv(env []string, key string) []string {
-	prefix := key + "="
-	out := make([]string, 0, len(env)+1)
+func withoutEnv(env []string, keys ...string) []string {
+	blocked := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		blocked[key+"="] = true
+	}
+	out := make([]string, 0, len(env)+len(keys))
 	for _, item := range env {
-		if !strings.HasPrefix(item, prefix) {
+		keep := true
+		for prefix := range blocked {
+			if strings.HasPrefix(item, prefix) {
+				keep = false
+				break
+			}
+		}
+		if keep {
 			out = append(out, item)
 		}
 	}
 	return out
+}
+
+// validateOptions rejects unsupported manual Aether settings before the child
+// process is started. Config validation applies the same bounds to saved data.
+func validateOptions(o Options) error {
+	if o.SNI != "" && (len(o.SNI) > 253 || strings.ContainsAny(o.SNI, " /\\:\\t\\r\\n\\x00")) {
+		return errors.New("WARP SNI must be a DNS name without a scheme or port")
+	}
+	switch o.IP {
+	case "", "v4", "v6", "both":
+	default:
+		return fmt.Errorf("unsupported WARP IP version %q", o.IP)
+	}
+	if o.Endpoint != "" {
+		host, port, err := net.SplitHostPort(o.Endpoint)
+		if err != nil || net.ParseIP(host) == nil {
+			return errors.New("WARP endpoint must be an IP address and port")
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return errors.New("WARP endpoint port must be from 1 to 65535")
+		}
+	}
+	if o.MTU != 0 && (o.MTU < 576 || o.MTU > 1500) {
+		return fmt.Errorf("WARP MTU must be 0 or from 576 to 1500, not %d", o.MTU)
+	}
+	if o.Transport != "" && o.Transport != "h2" && o.Transport != "h3" {
+		return fmt.Errorf("unsupported WARP transport %q", o.Transport)
+	}
+	switch o.Noize {
+	case "", "off", "light", "firewall", "balanced", "gfw", "aggressive":
+	default:
+		return fmt.Errorf("unsupported WARP noize %q", o.Noize)
+	}
+	if o.Noize != "" && o.Transport != "h3" {
+		return errors.New("WARP noize is only available with HTTP/3")
+	}
+	return nil
 }
