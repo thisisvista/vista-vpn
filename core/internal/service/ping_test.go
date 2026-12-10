@@ -42,3 +42,33 @@ func TestSetLocationEndpoint(t *testing.T) {
 		t.Fatalf("country = %q, connect_failure = %q", got, failure)
 	}
 }
+
+func TestPingSkipActive(t *testing.T) {
+	now := time.Now()
+	until := now.Add(time.Minute)
+	if !pingSkipActive(false, now, until, true) {
+		t.Fatal("automatic run should reuse a still-fresh slow result")
+	}
+	if pingSkipActive(true, now, until, true) {
+		t.Fatal("manual fresh run must retest the location")
+	}
+	if pingSkipActive(false, now, now, true) {
+		t.Fatal("expired skip must not hide a location")
+	}
+	if pingSkipActive(false, now, until, false) {
+		t.Fatal("a location without a skip record must be measured")
+	}
+}
+
+func TestPingNetworkKeyUsesPhysicalIdentityOrGeneration(t *testing.T) {
+	d := &Daemon{}
+	d.networkIdentity = "wifi-fingerprint"
+	if got := d.pingNetworkKey(); got != "wifi-fingerprint" {
+		t.Fatalf("network key = %q", got)
+	}
+	d.networkIdentity = ""
+	d.networkChanges.Store(7)
+	if got := d.pingNetworkKey(); got != "generation:7" {
+		t.Fatalf("fallback network key = %q", got)
+	}
+}
