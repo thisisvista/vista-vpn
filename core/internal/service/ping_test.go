@@ -67,10 +67,16 @@ func TestPingNetworkKeyUsesPhysicalIdentityOrGeneration(t *testing.T) {
 	if got := d.pingNetworkKey(); got != "wifi-fingerprint" {
 		t.Fatalf("network key = %q", got)
 	}
+	if got := d.currentPingNetworkKey(); got != "wifi-fingerprint" {
+		t.Fatalf("current route key = %q", got)
+	}
 	d.networkIdentity = ""
 	d.networkChanges.Store(7)
 	if got := d.pingNetworkKey(); got != "generation:7" {
 		t.Fatalf("fallback network key = %q", got)
+	}
+	if got := d.currentPingNetworkKey(); got != "generation:7" {
+		t.Fatalf("current fallback route key = %q", got)
 	}
 }
 
