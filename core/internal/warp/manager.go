@@ -212,7 +212,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 
 	// Credentials and manual engine settings travel in the environment,
 	// never in argv. Remove inherited AETHER_* overrides first.
-	env := withoutEnv(os.Environ(), "AETHER_UPSTREAM", "AETHER_MASQUE_SNI", "AETHER_IP", "AETHER_PEER", "AETHER_MASQUE_MTU", "AETHER_NOIZE")
+	env := withoutEnv(os.Environ(), "AETHER_UPSTREAM", "AETHER_MASQUE_SNI", "AETHER_IP", "AETHER_PEER", "AETHER_MASQUE_MTU", "AETHER_NOIZE", "AETHER_SCAN")
 	if upstream != "" {
 		env = append(env, "AETHER_UPSTREAM="+upstream)
 	}
