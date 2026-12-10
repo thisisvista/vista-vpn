@@ -495,6 +495,106 @@ class _SettingsPageState extends State<SettingsPage> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ),
+          ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+            title: Text(
+              l.localeName.startsWith('fa') ? 'تنظیمات پیشرفته WARP' : 'Advanced WARP settings',
+            ),
+            subtitle: Text(
+              l.localeName.startsWith('fa')
+                  ? 'اختیاری؛ حالت خودکار برای بیشتر شبکه‌ها مناسب است.'
+                  : 'Optional; automatic settings are recommended for most networks.',
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              _TextSetting(
+                label: 'SNI',
+                hint: l.localeName.startsWith('fa')
+                    ? 'نام میزبان برای اتصال TLS؛ خالی = خودکار'
+                    : 'TLS server name; empty = automatic',
+                value: _str(['warp', 'sni']),
+                onSave: (v) => _save({['warp', 'sni']: v.trim()}),
+              ),
+              const SizedBox(height: 12),
+              _TextSetting(
+                label: l.localeName.startsWith('fa') ? 'Endpoint (IP:Port)' : 'Endpoint (IP:Port)',
+                hint: l.localeName.startsWith('fa')
+                    ? 'دروازه مشخص؛ خالی = جست‌وجوی خودکار'
+                    : 'Specific gateway; empty = automatic discovery',
+                value: _str(['warp', 'endpoint']),
+                onSave: (v) => _save({['warp', 'endpoint']: v.trim()}),
+              ),
+              const SizedBox(height: 8),
+              _Choice<String>(
+                icon: Icons.swap_horiz_rounded,
+                title: l.localeName.startsWith('fa') ? 'نسخه IP' : 'IP version',
+                value: _str(['warp', 'ip']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'ip']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'خودکار' : 'Automatic', null),
+                  ('v4', 'IPv4', null),
+                  ('v6', 'IPv6', null),
+                  ('both', l.localeName.startsWith('fa') ? 'هر دو' : 'Both', null),
+                ],
+              ),
+              _Choice<String>(
+                icon: Icons.speed_rounded,
+                title: l.localeName.startsWith('fa') ? 'روش جست‌وجو' : 'Gateway scan',
+                value: _str(['warp', 'scan']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'scan']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'پیش‌فرض' : 'Default', null),
+                  ('turbo', 'Turbo', null),
+                  ('balanced', 'Balanced', null),
+                  ('thorough', 'Thorough', null),
+                  ('verified', 'Verified', null),
+                  ('ironclad', 'Ironclad', null),
+                ],
+              ),
+              _TextSetting(
+                label: 'MTU',
+                hint: '576–1500; 0 or empty = automatic',
+                value: (_get(['warp', 'mtu'])?.toString() ?? ''),
+                validator: (v) {
+                  if (v.trim().isEmpty || v.trim() == '0') return null;
+                  final n = int.tryParse(v.trim());
+                  return n != null && n >= 576 && n <= 1500
+                      ? null
+                      : (l.localeName.startsWith('fa')
+                          ? 'مقدار باید بین ۵۷۶ تا ۱۵۰۰ باشد.'
+                          : 'Enter a value from 576 to 1500.');
+                },
+                onSave: (v) => _save({['warp', 'mtu']: int.tryParse(v.trim()) ?? 0}),
+              ),
+              _Choice<String>(
+                icon: Icons.network_check_rounded,
+                title: l.localeName.startsWith('fa') ? 'انتقال WARP' : 'WARP transport',
+                value: _str(['warp', 'transport']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'transport']: v}),
+                options: [
+                  ('', 'Default (HTTP/2)', null),
+                  ('h2', 'HTTP/2', null),
+                  ('h3', 'HTTP/3', null),
+                ],
+              ),
+              if (_str(['warp', 'transport']) == 'h3')
+                _Choice<String>(
+                  icon: Icons.tune_rounded,
+                  title: 'QUIC Noize',
+                  value: _str(['warp', 'noize']),
+                  onChanged: _saving ? null : (v) => _save({['warp', 'noize']: v}),
+                  options: [
+                    ('', 'Default', null),
+                    ('off', 'Off', null),
+                    ('light', 'Light', null),
+                    ('firewall', 'Firewall', null),
+                    ('balanced', 'Balanced', null),
+                    ('gfw', 'GFW', null),
+                    ('aggressive', 'Aggressive', null),
+                  ],
+                ),
+            ],
+          ),
           if (_core.status?.warp case final warp?) ...[
             Padding(
               padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8),
