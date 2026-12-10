@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -576,22 +577,61 @@ func (s *dashboardServer) handleLocations(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"locations": out, "pinged_at": pingedAt, "firefox_version": s.d.knownFirefoxVersion()})
 }
 
-// handleLocationPing measures every location's latency; the result is
-// sorted by latency and kept for GET /locations.
+// handleLocationPing measures location latency. With stream=true it sends
+// newline-delimited JSON progress records and cancels the probes if the client
+// closes the connection.
 func (s *dashboardServer) handleLocationPing(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		// Codes limits the test to these locations (the dashboard's tab).
-		Codes []string `json:"codes"`
+		Codes  []string `json:"codes"`
+		Fresh  bool     `json:"fresh"`
+		Stream bool     `json:"stream"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	pings, pingedAt, err := s.d.PingAll(r.Context(), in.Codes)
-	if err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	var (
+		progress PingProgress
+		started  bool
+	)
+	encoder := json.NewEncoder(w)
+	emit := func(v any) {
+		if !started {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Accel-Buffering", "no")
+			started = true
+		}
+		if encoder.Encode(v) != nil {
+			cancel()
+			return
+		}
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"locations": pings, "pinged_at": pingedAt, "target": proxy.PingTarget})
+	if in.Stream {
+		progress.Start = func(codes []string) {
+			emit(map[string]any{"type": "start", "codes": codes})
+		}
+		progress.Update = func(p proxy.LocationPing) {
+			emit(map[string]any{"type": "location", "location": p})
+		}
+	}
+	pings, pingedAt, err := s.d.PingAllWithProgress(ctx, in.Codes, in.Fresh, progress)
+	result := map[string]any{"locations": pings, "pinged_at": pingedAt, "target": proxy.PingTarget}
+	switch {
+	case err != nil && !started:
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		emit(map[string]any{"type": "error", "error": err.Error()})
+	case in.Stream:
+		emit(map[string]any{"type": "result", "result": result})
+	default:
+		writeJSON(w, http.StatusOK, result)
+	}
 }
 
 func (s *dashboardServer) handleConnectionTest(w http.ResponseWriter, r *http.Request) {

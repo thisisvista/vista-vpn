@@ -234,6 +234,10 @@ type Daemon struct {
 	// pingPass is the pass of measurements while the proxy is off, reused
 	// until shortly before it expires; pingMu guards it.
 	pingPass *guardian.ProxyPassInfo
+	// pingSkip keeps slow or unanswered locations out of automatic tests
+	// briefly. pingMu guards both fields.
+	pingSkip        map[string]time.Time
+	pingSkipNetwork string
 }
 
 func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
@@ -582,6 +586,9 @@ func (d *Daemon) networkChange(up bool) {
 	change := d.networkChanges.Add(1)
 	d.mu.Lock()
 	d.networkChangedAt = time.Now()
+	// Measurements belong to the network that produced them. Keep the old
+	// rows visible, but force Fastest to measure again after a network change.
+	d.pingedAt = time.Time{}
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
 	if !up {

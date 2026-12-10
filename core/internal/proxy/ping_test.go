@@ -196,3 +196,49 @@ func TestPingSubsetIsMergedIntoEarlierResults(t *testing.T) {
 		t.Fatalf("merged = %v", got)
 	}
 }
+
+func TestPingLocationsWithRunStreamsResults(t *testing.T) {
+	latency := map[string]time.Duration{
+		"us.example:2499": 80 * time.Millisecond,
+		"de.example:2499": 40 * time.Millisecond,
+		"jp.example:2499": 20 * time.Millisecond,
+		"fr.example:2499": 60 * time.Millisecond,
+	}
+	var updates atomic.Int32
+	results := PingLocationsWithRun(context.Background(), PingTargets(pingTestCountries()), PingRun{
+		Meter: func(_ context.Context, target Candidate) (time.Duration, error) {
+			return latency[target.Addr], nil
+		},
+		OnUpdate: func(LocationPing) { updates.Add(1) },
+	})
+	if got := updates.Load(); got != int32(len(results)) {
+		t.Fatalf("updates = %d, want %d", got, len(results))
+	}
+	if results[0].Code != "JP" || results[0].PingMS != 20 {
+		t.Fatalf("fastest streamed result = %+v", results[0])
+	}
+}
+
+func TestPingLocationsWithRunStopsQueuedWorkOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var calls, updates atomic.Int32
+	results := PingLocationsWithRun(ctx, PingTargets(pingTestCountries()), PingRun{
+		Meter: func(context.Context, Candidate) (time.Duration, error) {
+			calls.Add(1)
+			return time.Millisecond, nil
+		},
+		OnUpdate: func(LocationPing) { updates.Add(1) },
+	})
+	if calls.Load() != 0 {
+		t.Fatalf("meter called %d times after cancellation", calls.Load())
+	}
+	if updates.Load() != int32(len(results)) {
+		t.Fatalf("updates = %d, want %d", updates.Load(), len(results))
+	}
+	for _, result := range results {
+		if result.Error != "timeout" {
+			t.Fatalf("cancelled result = %+v", result)
+		}
+	}
+}

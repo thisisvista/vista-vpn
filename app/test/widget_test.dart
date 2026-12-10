@@ -236,21 +236,22 @@ class FakeApi implements CoreApi {
     'region_rules': ['geosite:ir', 'geoip:ir', 'geoip:private'],
   });
 
+  List<Map<String, Object?>> get _locationData => [
+    {
+      'code': 'NL',
+      'name': 'Netherlands',
+      'city': 'Amsterdam',
+      'recommended': true,
+      'ping_ms': 180,
+    },
+    {'code': 'DE', 'name': 'Germany', 'city': 'Frankfurt', 'ping_ms': 650},
+    // Marked locked in Mozilla's list; listed like any other.
+    {'code': 'JP', 'name': 'Japan', 'locked': true, 'ping_error': 'timeout'},
+  ];
+
   @override
-  Future<LocationList> locations() async => LocationList.fromJson({
-    'locations': [
-      {
-        'code': 'NL',
-        'name': 'Netherlands',
-        'city': 'Amsterdam',
-        'recommended': true,
-        'ping_ms': 180,
-      },
-      {'code': 'DE', 'name': 'Germany', 'city': 'Frankfurt', 'ping_ms': 650},
-      // Marked locked in Mozilla's list; listed like any other.
-      {'code': 'JP', 'name': 'Japan', 'locked': true, 'ping_error': 'timeout'},
-    ],
-  });
+  Future<LocationList> locations() async =>
+      LocationList.fromJson({'locations': _locationData});
 
   @override
   Future<void> setLocation(String country) async => location = country;
@@ -259,9 +260,38 @@ class FakeApi implements CoreApi {
   int pings = 0;
 
   @override
-  Future<LocationList> pingLocations(List<String> codes) async {
+  Future<LocationList> pingLocations(
+    List<String> codes, {
+    bool fresh = false,
+  }) async {
     pings++;
     return locations();
+  }
+
+  @override
+  Stream<PingEvent> pingLocationsLive(
+    List<String> codes, {
+    bool fresh = false,
+  }) async* {
+    pings++;
+    final selected = [
+      for (final loc in _locationData)
+        if (codes.isEmpty || codes.contains(loc['code'])) loc,
+    ];
+    final selectedCodes = [
+      for (final loc in selected) loc['code']! as String,
+    ];
+    yield PingEvent.fromJson({'type': 'start', 'codes': selectedCodes});
+    for (final loc in selected) {
+      yield PingEvent.fromJson({'type': 'location', 'location': loc});
+    }
+    yield PingEvent.fromJson({
+      'type': 'result',
+      'result': {
+        'locations': selected,
+        'pinged_at': DateTime.now().toIso8601String(),
+      },
+    });
   }
 
   /// The proxy's connections, in the order they started; clearing keeps

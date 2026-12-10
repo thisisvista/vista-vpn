@@ -196,9 +196,18 @@
   "modeRecommendedHint": "Mozilla مکان را برایتان انتخاب می‌کند.",
   "modeFastestHint": "مکانی با کمترین تأخیر در هر اتصال.",
   "testDelay": "تست تأخیر واقعی",
+  "stopDelayTest": "توقف تست",
+  "delayProgress": "{done} از {total} تست شده",
+  "@delayProgress": {
+    "placeholders": {
+      "done": {"type": "int"},
+      "total": {"type": "int"}
+    }
+  },
   "testingDelay": "در حال تست… ممکن است یک دقیقه طول بکشد",
   "search": "جستجو",
   "noAnswer": "بی‌پاسخ",
+  "cachedPing": "ذخیره‌شده",
   "testedAgo": "تست‌شده {ago}",
   "delaySummary": "{answered} از {total} پاسخ دادند",
   "noServers": "هنوز سروری نیست. وقتی هسته به Mozilla وصل شود، سرورها نمایش داده می‌شوند.",
