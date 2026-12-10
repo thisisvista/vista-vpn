@@ -74,6 +74,29 @@ class LocationList {
   final DateTime? pingedAt;
 }
 
+/// One record of a streamed real-delay test: start, location, result, or error.
+class PingEvent {
+  PingEvent.fromJson(Map<String, Object?> j)
+    : type = _str(j['type']),
+      codes = [
+        for (final c in (j['codes'] as List<Object?>? ?? const [])) _str(c),
+      ],
+      location = j['location'] is Map<String, Object?>
+          ? Location.fromJson(_map(j['location']))
+          : null,
+      result = j['result'] is Map<String, Object?>
+          ? LocationList.fromJson(_map(j['result']))
+          : null,
+      error = _str(j['error']);
+
+  final String type;
+  final List<String> codes;
+  final Location? location;
+  final LocationList? result;
+  final String error;
+}
+
+
 /// A line of the core's log (`GET /api/logs`).
 class LogEntry {
   LogEntry.fromJson(Map<String, Object?> j)
