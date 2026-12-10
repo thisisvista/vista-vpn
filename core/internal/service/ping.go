@@ -38,9 +38,9 @@ var errPingNeedsProxy = errors.New("start the proxy first: latency is measured t
 // pass and keeps the result for the dashboard and the terminal screen.
 // codes limits the measurement to those country codes; empty measures
 // every location. fresh bypasses the short slow-location cache.
-// PingAll preserves the batch API for desktop callers and tests.
+// PingAll preserves the batch API for explicit desktop tests; those are fresh.
 func (d *Daemon) PingAll(ctx context.Context, codes []string) ([]proxy.LocationPing, time.Time, error) {
-	return d.PingAllWithProgress(ctx, codes, false, PingProgress{})
+	return d.PingAllWithProgress(ctx, codes, true, PingProgress{})
 }
 
 // PingAllWithProgress optionally reports individual results to a streaming client.
