@@ -138,14 +138,25 @@ func TunnelMeter(token string, scopedDialers ...func(context.Context, string, st
 	}
 }
 
-// PingLocations measures every target concurrently and returns the results
-// sorted by latency, failed locations last.
+// PingRun describes a location measurement and optional live progress.
+type PingRun struct {
+	Meter pingMeter
+	// OnUpdate receives each location as soon as its result is known.
+	OnUpdate func(LocationPing)
+}
+
+// PingLocations keeps the simple batch API used by existing callers and tests.
 func PingLocations(ctx context.Context, targets []Candidate, meter pingMeter) []LocationPing {
+	return PingLocationsWithRun(ctx, targets, PingRun{Meter: meter})
+}
+
+// PingLocationsWithRun measures locations concurrently and reports results
+// as they arrive. A cancelled request stops queued probes; active probes
+// observe the same context and finish within their own timeout.
+func PingLocationsWithRun(ctx context.Context, targets []Candidate, run PingRun) []LocationPing {
 	ctx, cancel := context.WithTimeout(ctx, pingTotalLimit)
 	defer cancel()
 	results := make([]LocationPing, len(targets))
-	limit := make(chan struct{}, pingParallel)
-	var wg sync.WaitGroup
 	for i, target := range targets {
 		results[i] = LocationPing{
 			Code:        strings.ToUpper(target.CountryCode),
@@ -154,24 +165,44 @@ func PingLocations(ctx context.Context, targets []Candidate, meter pingMeter) []
 			Server:      target.Addr,
 			Recommended: target.IsRecommended(),
 		}
-		wg.Add(1)
-		go func(i int, target Candidate) {
-			defer wg.Done()
-			select {
-			case limit <- struct{}{}:
-			case <-ctx.Done():
-				results[i].Error = "timeout"
-				return
-			}
-			defer func() { <-limit }()
-			latency, err := meter(ctx, target)
-			if err != nil {
-				results[i].Error = pingErrorText(err)
-				return
-			}
-			results[i].PingMS = max(1, latency.Milliseconds())
-		}(i, target)
 	}
+	var updateMu sync.Mutex
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range min(pingParallel, len(targets)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				if ctx.Err() != nil {
+					results[i].Error = pingErrorText(context.DeadlineExceeded)
+				} else if latency, err := run.Meter(ctx, targets[i]); err != nil {
+					results[i].Error = pingErrorText(err)
+				} else {
+					results[i].PingMS = max(1, latency.Milliseconds())
+				}
+				if run.OnUpdate != nil {
+					updateMu.Lock()
+					run.OnUpdate(results[i])
+					updateMu.Unlock()
+				}
+			}
+		}()
+	}
+	for i := range targets {
+		select {
+		case next <- i:
+		case <-ctx.Done():
+			// Mark the locations that never started, then report them too.
+			results[i].Error = pingErrorText(context.DeadlineExceeded)
+			if run.OnUpdate != nil {
+				updateMu.Lock()
+				run.OnUpdate(results[i])
+				updateMu.Unlock()
+			}
+		}
+	}
+	close(next)
 	wg.Wait()
 	sortPings(results)
 	return results
