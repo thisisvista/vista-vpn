@@ -199,6 +199,7 @@
   "testingDelay": "در حال تست… ممکن است یک دقیقه طول بکشد",
   "search": "جستجو",
   "noAnswer": "بی‌پاسخ",
+  "cachedPing": "ذخیره‌شده",
   "testedAgo": "تست‌شده {ago}",
   "delaySummary": "{answered} از {total} پاسخ دادند",
   "noServers": "هنوز سروری نیست. وقتی هسته به Mozilla وصل شود، سرورها نمایش داده می‌شوند.",
