@@ -458,6 +458,14 @@
   "modeRecommendedHint": "Mozilla picks the location for you.",
   "modeFastestHint": "The location with the lowest delay at each connection.",
   "testDelay": "Test real delay",
+  "stopDelayTest": "Stop test",
+  "delayProgress": "{done} of {total} tested",
+  "@delayProgress": {
+    "placeholders": {
+      "done": {"type": "int"},
+      "total": {"type": "int"}
+    }
+  },
   "testingDelay": "Testing… this can take a minute",
   "search": "Search",
   "noAnswer": "No answer",
