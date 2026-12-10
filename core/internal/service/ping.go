@@ -105,6 +105,32 @@ func (d *Daemon) pingNetworkKey() string {
 	return fmt.Sprintf("generation:%d", d.networkChanges.Load())
 }
 
+// currentPingNetworkKey includes the route used for location probes. This
+// prevents Fastest from reusing a fresh measurement made over a different
+// direct/WARP path.
+func (d *Daemon) currentPingNetworkKey() string {
+	key := d.pingNetworkKey()
+	engine := d.currentEngine()
+	if engine == nil {
+		return key
+	}
+	useWarp := engine.cfg.Warp.Mode == config.WarpModeAlways ||
+		(engine.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp())
+	if controller := engine.currentController(); controller != nil && controller.UsesScopedUpstream() {
+		useWarp = true
+	}
+	if !useWarp {
+		return key
+	}
+	engine.warpMu.Lock()
+	manager := engine.warpManager
+	engine.warpMu.Unlock()
+	if manager != nil && manager.Running() {
+		return key + " via WARP"
+	}
+	return key
+}
+
 // pingSkipActive reports whether an automatic run should keep a prior result.
 func pingSkipActive(fresh bool, now, until time.Time, found bool) bool {
 	return !fresh && found && now.Before(until)
@@ -284,7 +310,11 @@ func (d *Daemon) lastPings() ([]proxy.LocationPing, time.Time) {
 // be measured.
 func (d *Daemon) resolveFastestCountry(ctx context.Context, token string) string {
 	results, at := d.lastPings()
-	if time.Since(at) > pingReuseAge {
+	routeKey := d.currentPingNetworkKey()
+	d.pingMu.Lock()
+	sameRoute := d.pingSkipNetwork == routeKey
+	d.pingMu.Unlock()
+	if time.Since(at) > pingReuseAge || !sameRoute {
 		results, _ = d.measureLocations(ctx, token, nil, false, PingProgress{})
 	}
 	best, ok := proxy.FastestLocation(results)
