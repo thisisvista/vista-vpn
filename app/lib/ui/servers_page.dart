@@ -93,7 +93,7 @@ class _ServersPageState extends State<ServersPage> {
     });
   }
 
-  Future<void> _test() async {
+  Future<void> _test({bool fresh = false}) async {
     final l = AppLocalizations.of(context);
     final codes = [
       for (final loc in _locations ?? const <Location>[]) loc.code,
@@ -103,7 +103,7 @@ class _ServersPageState extends State<ServersPage> {
       _summary = null;
     });
     try {
-      final result = await _core.call((api) => api.pingLocations(codes));
+      final result = await _core.call((api) => api.pingLocations(codes, fresh: fresh));
       final tested = {for (final loc in result.locations) loc.code: loc};
       if (!mounted) return;
       setState(() {
@@ -208,7 +208,7 @@ class _ServersPageState extends State<ServersPage> {
           title: l.locationsSection,
           action: TextButton.icon(
             onPressed: !_testing && _locations != null && !noAccounts
-                ? _test
+                ? () => _test(fresh: true)
                 : null,
             icon: _testing
                 ? const SizedBox.square(
@@ -252,8 +252,12 @@ class _ServersPageState extends State<ServersPage> {
 
   /// A location's second line: its city when it says more than the
   /// country.
-  String? _subtitle(Location loc) =>
-      loc.city.isNotEmpty && loc.city != loc.name ? loc.city : null;
+  String? _subtitle(Location loc) {
+    final parts = <String>[];
+    if (loc.city.isNotEmpty && loc.city != loc.name) parts.add(loc.city);
+    if (loc.cached) parts.add(AppLocalizations.of(context).cachedPing);
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
 }
 
 class _SectionHeader extends StatelessWidget {
