@@ -25,6 +25,12 @@ const (
 	slowPingSkip = 10 * time.Minute
 )
 
+// PingProgress receives the measured order and each location as it completes.
+type PingProgress struct {
+	Start  func(codes []string)
+	Update func(proxy.LocationPing)
+}
+
 // errPingNeedsProxy reports a latency measurement without a running proxy.
 var errPingNeedsProxy = errors.New("start the proxy first: latency is measured through the tunnel with the active account's proxy pass")
 
@@ -32,14 +38,14 @@ var errPingNeedsProxy = errors.New("start the proxy first: latency is measured t
 // pass and keeps the result for the dashboard and the terminal screen.
 // codes limits the measurement to those country codes; empty measures
 // every location. fresh bypasses the short slow-location cache.
-func (d *Daemon) PingAll(ctx context.Context, codes []string, fresh bool) ([]proxy.LocationPing, time.Time, error) {
+func (d *Daemon) PingAll(ctx context.Context, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time, error) {
 	engine := d.currentEngine()
 	if engine == nil {
 		token, err := d.offPass(ctx)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
-		results, at := d.measureLocations(ctx, token, codes, fresh)
+		results, at := d.measureLocations(ctx, token, codes, fresh, progress)
 		return results, at, nil
 	}
 	// A real-delay test wakes a sleeping proxy and keeps it awake.
@@ -52,7 +58,7 @@ func (d *Daemon) PingAll(ctx context.Context, codes []string, fresh bool) ([]pro
 	if token == "" {
 		return nil, time.Time{}, errPingNeedsProxy
 	}
-	results, at := d.measureLocations(ctx, token, codes, fresh)
+	results, at := d.measureLocations(ctx, token, codes, fresh, progress)
 	return results, at, nil
 }
 
@@ -101,7 +107,7 @@ func pingSkipActive(fresh bool, now, until time.Time, found bool) bool {
 // measureLocations measures the given locations (all when codes is empty).
 // Automatic runs skip recently slow/unanswered locations; a manual fresh run
 // tests every location. The old values remain visible and are marked Cached.
-func (d *Daemon) measureLocations(ctx context.Context, token string, codes []string, fresh bool) ([]proxy.LocationPing, time.Time) {
+func (d *Daemon) measureLocations(ctx context.Context, token string, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time) {
 	d.pingMu.Lock()
 	defer d.pingMu.Unlock()
 
@@ -184,8 +190,18 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 		}
 		return measure[i].CountryName < measure[j].CountryName
 	})
+	if progress.Start != nil {
+		order := make([]string, len(measure))
+		for i, target := range measure {
+			order[i] = strings.ToUpper(target.CountryCode)
+		}
+		progress.Start(order)
+	}
 	logx.Info("testing the real delay through the tunnel locations=%d skipped_slow=%d target=%s", len(measure), len(targets)-len(measure), proxy.PingTarget)
-	measured := proxy.PingLocations(ctx, measure, proxy.TunnelMeter(token, scopedDialer))
+	measured := proxy.PingLocationsWithRun(ctx, measure, proxy.PingRun{
+		Meter:    proxy.TunnelMeter(token, scopedDialer),
+		OnUpdate: progress.Update,
+	})
 	now = time.Now()
 
 	// A completely unanswered round means the network itself may be blocking
@@ -263,7 +279,7 @@ func (d *Daemon) lastPings() ([]proxy.LocationPing, time.Time) {
 func (d *Daemon) resolveFastestCountry(ctx context.Context, token string) string {
 	results, at := d.lastPings()
 	if time.Since(at) > pingReuseAge {
-		results, _ = d.measureLocations(ctx, token, nil, false)
+		results, _ = d.measureLocations(ctx, token, nil, false, PingProgress{})
 	}
 	best, ok := proxy.FastestLocation(results)
 	if !ok {
