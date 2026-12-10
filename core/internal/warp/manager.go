@@ -440,7 +440,7 @@ func withoutEnv(env []string, keys ...string) []string {
 // validateOptions rejects unsupported manual Aether settings before the child
 // process is started. Config validation applies the same bounds to saved data.
 func validateOptions(o Options) error {
-	if o.SNI != "" && (len(o.SNI) > 253 || strings.ContainsAny(o.SNI, " /\\:\\t\\r\\n\\x00")) {
+	if o.SNI != "" && (len(o.SNI) > 253 || strings.ContainsAny(o.SNI, " /\\:\t\r\n\x00")) {
 		return errors.New("WARP SNI must be a DNS name without a scheme or port")
 	}
 	switch o.IP {
