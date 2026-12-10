@@ -582,11 +582,13 @@ func (s *dashboardServer) handleLocationPing(w http.ResponseWriter, r *http.Requ
 	var in struct {
 		// Codes limits the test to these locations (the dashboard's tab).
 		Codes []string `json:"codes"`
+		// Fresh bypasses the short cache when the user explicitly retests.
+		Fresh bool `json:"fresh"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	pings, pingedAt, err := s.d.PingAll(r.Context(), in.Codes)
+	pings, pingedAt, err := s.d.PingAll(r.Context(), in.Codes, in.Fresh)
 	if err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
