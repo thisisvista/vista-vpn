@@ -93,6 +93,11 @@ func (d *Daemon) pingNetworkKey() string {
 	return fmt.Sprintf("generation:%d", d.networkChanges.Load())
 }
 
+// pingSkipActive reports whether an automatic run should keep a prior result.
+func pingSkipActive(fresh bool, now, until time.Time, found bool) bool {
+	return !fresh && found && now.Before(until)
+}
+
 // measureLocations measures the given locations (all when codes is empty).
 // Automatic runs skip recently slow/unanswered locations; a manual fresh run
 // tests every location. The old values remain visible and are marked Cached.
@@ -118,7 +123,7 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 	for _, target := range targets {
 		code := strings.ToUpper(target.CountryCode)
 		if !fresh && d.pingSkip != nil {
-			if until, ok := d.pingSkip[code]; ok && now.Before(until) {
+			if until, ok := d.pingSkip[code]; pingSkipActive(fresh, now, until, ok) {
 				continue
 			}
 		}
