@@ -415,6 +415,78 @@ class CoreApi {
         ),
       );
 
+  /// Streams the delay test as it runs. Cancelling the subscription closes
+  /// the local HTTP request, which cancels the probes in the core.
+  Stream<PingEvent> pingLocationsLive(
+    List<String> codes, {
+    bool fresh = false,
+  }) {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 3)
+      ..findProxy = (_) => 'DIRECT';
+    late final StreamController<PingEvent> events;
+    var cancelled = false;
+    events = StreamController<PingEvent>(
+      onListen: () async {
+        try {
+          final req = await client
+              .postUrl(endpoint.baseUri.replace(path: '/api/locations/ping'))
+              .timeout(_normal);
+          req.headers.set('X-Local-Token', endpoint.token);
+          req.headers.contentType = ContentType.json;
+          req.write(
+            jsonEncode({'codes': codes, 'fresh': fresh, 'stream': true}),
+          );
+          final res = await req.close().timeout(_slowest);
+          final lines = res
+              .transform(utf8.decoder)
+              .transform(const LineSplitter())
+              .timeout(_slowest);
+          if (res.statusCode != 200) {
+            final body = await lines.join('\n');
+            String message = 'HTTP ${res.statusCode}';
+            try {
+              if (jsonDecode(body) case {'error': final String e}) {
+                message = e;
+              }
+            } on FormatException {
+              // The HTTP status is enough when the body is not JSON.
+            }
+            throw CoreApiException(res.statusCode, message);
+          }
+          await for (final line in lines) {
+            if (cancelled) break;
+            if (line.isEmpty) continue;
+            final event = jsonDecode(line);
+            if (event is Map<String, Object?>) {
+              events.add(PingEvent.fromJson(event));
+            }
+          }
+        } catch (error) {
+          if (!cancelled) {
+            events.addError(
+              error is CoreApiException
+                  ? error
+                  : const CoreApiException(
+                      0,
+                      'The delay test connection ended unexpectedly.',
+                    ),
+            );
+          }
+        } finally {
+          client.close(force: true);
+          if (!cancelled) unawaited(events.close());
+        }
+      },
+      onCancel: () {
+        cancelled = true;
+        client.close(force: true);
+      },
+    );
+    return events.stream;
+  }
+
+
   /// Chooses the location: a country code, `fastest`, or empty for the
   /// recommended one. The proxy restarts.
   Future<void> setLocation(String country) =>
