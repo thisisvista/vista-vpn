@@ -79,6 +79,7 @@ func (p *commandProcess) Kill() error { return p.cmd.Process.Kill() }
 type aetherOutputWriter struct {
 	mu      sync.Mutex
 	pending []byte
+	onLine  func(string)
 }
 
 func (w *aetherOutputWriter) Write(p []byte) (int, error) {
@@ -112,6 +113,9 @@ func (w *aetherOutputWriter) logLine(line string) {
 	if line == "" {
 		return
 	}
+	if w.onLine != nil {
+		w.onLine(line)
+	}
 	lower := strings.ToLower(line)
 	if strings.Contains(line, "[-]") || strings.Contains(lower, "failed") ||
 		strings.Contains(lower, "error") || strings.Contains(lower, "timeout") ||
@@ -130,6 +134,7 @@ type Manager struct {
 	child        process
 	done         chan error
 	endpoint     string
+	tunnelReady  bool
 	startProcess func(binary string, args, env []string) process
 	probe        func(context.Context, string) error
 }
@@ -137,19 +142,20 @@ type Manager struct {
 // New creates a manager for the pinned Aether executable and private data
 // directory. It does not start the engine.
 func New(binary, dataDir string) *Manager {
-	return &Manager{
+	m := &Manager{
 		binary:  binary,
 		dataDir: dataDir,
-		startProcess: func(binary string, args, env []string) process {
-			cmd := exec.Command(binary, args...)
-			cmd.Env = env
-			output := &aetherOutputWriter{}
-			cmd.Stdout = output
-			cmd.Stderr = output
-			return &commandProcess{cmd: cmd, output: output}
-		},
-		probe: probeSOCKS5,
+		probe:   probeSOCKS5,
 	}
+	m.startProcess = func(binary string, args, env []string) process {
+		cmd := exec.Command(binary, args...)
+		cmd.Env = env
+		output := &aetherOutputWriter{onLine: m.noteAetherLine}
+		cmd.Stdout = output
+		cmd.Stderr = output
+		return &commandProcess{cmd: cmd, output: output}
+	}
+	return m
 }
 
 // Start launches Aether and waits until its local SOCKS5 endpoint completes a
@@ -185,6 +191,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		return "", fmt.Errorf("unsupported WARP scan mode %q", scan)
 	}
 
+	m.tunnelReady = false
 	endpoint, err := reserveLoopbackEndpoint()
 	if err != nil {
 		return "", fmt.Errorf("reserve WARP loopback endpoint: %w", err)
@@ -261,6 +268,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		m.mu.Lock()
 		if m.child == child {
 			m.child, m.done, m.endpoint = nil, nil, ""
+			m.tunnelReady = false
 		}
 		m.mu.Unlock()
 	}()
@@ -290,6 +298,7 @@ func (m *Manager) Stop() error {
 		return ErrNotRunning
 	}
 	m.endpoint = ""
+	m.tunnelReady = false
 	m.mu.Unlock()
 
 	if err := child.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
@@ -318,6 +327,31 @@ func (m *Manager) Running() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.child != nil
+}
+
+// TunnelReady reports whether Aether has logged a successful Cloudflare edge
+// selection for the current process. A listening local SOCKS5 port alone is
+// deliberately not considered an established WARP tunnel.
+func (m *Manager) TunnelReady() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.child != nil && m.tunnelReady
+}
+
+// noteAetherLine tracks only explicit tunnel lifecycle messages. Aether's
+// local SOCKS5 listener message is not sufficient evidence of gateway reachability.
+func (m *Manager) noteAetherLine(line string) {
+	lower := strings.ToLower(line)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	switch {
+	case strings.Contains(lower, "using cloudflare edge"):
+		m.tunnelReady = true
+	case strings.Contains(lower, "no usable masque gateway"),
+		strings.Contains(lower, "tunnel ended"),
+		strings.Contains(lower, "reconnecting"):
+		m.tunnelReady = false
+	}
 }
 
 // DialContext opens a TCP connection through the running Aether SOCKS5
