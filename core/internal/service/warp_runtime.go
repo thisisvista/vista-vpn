@@ -20,7 +20,11 @@ type WarpStatus struct {
 	Mode   string `json:"mode"`
 	State  string `json:"state"`
 	Ready  bool   `json:"ready"`
-	Active bool   `json:"active"`
+	Active  bool   `json:"active"`
+	Gateway string `json:"gateway,omitempty"`
+	Exit    string `json:"exit,omitempty"`
+	Colo    string `json:"colo,omitempty"`
+	Latency string `json:"latency,omitempty"`
 }
 
 func warpStatusState(ready, starting, active bool, startErr error) string {
@@ -72,10 +76,16 @@ func (d *Daemon) warpStatus(mode string, engine *proxyEngine) *WarpStatus {
 	if usingScoped && running && !ready && startErr == nil {
 		state = "connecting"
 	}
-	return &WarpStatus{
+	status := &WarpStatus{
 		Mode: mode, State: state,
 		Ready: ready, Active: active,
 	}
+	if manager != nil {
+		info := manager.Info()
+		status.Gateway, status.Exit = info.Gateway, info.Exit
+		status.Colo, status.Latency = info.Colo, info.Latency
+	}
+	return status
 }
 
 // prepareWarp configures the Aether sidecar for WARP Always and scopes
