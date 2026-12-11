@@ -138,6 +138,22 @@ func TestStartAppliesAdvancedAetherOptions(t *testing.T) {
 	}
 }
 
+func TestStartAppliesSelectedGatewayWay(t *testing.T) {
+	manager, _, args, env := testManager(t, func(context.Context, string) error { return nil })
+	_, err := manager.Start(context.Background(), Options{Way: "fragment"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer manager.Stop()
+	joinedArgs := strings.Join(args(), " ")
+	if !strings.Contains(joinedArgs, "--fragment-size 100-200") || !strings.Contains(joinedArgs, "--fragment-delay 1-3") {
+		t.Fatalf("fragment way args missing: %q", joinedArgs)
+	}
+	if !strings.Contains(strings.Join(env(), "\n"), "AETHER_MASQUE_H2_FRAGMENT_SNI=1") {
+		t.Fatal("fragment SNI environment setting missing")
+	}
+}
+
 func TestStartRejectsUnknownFingerprintBeforeStartingChild(t *testing.T) {
 	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
 	_, err := manager.Start(context.Background(), Options{Fingerprint: "safari"})
