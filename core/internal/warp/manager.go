@@ -50,6 +50,7 @@ type Options struct {
 	Transport      string
 	Noize          string
 	Fingerprint    string
+	Way            string
 }
 
 type process interface {
@@ -210,6 +211,11 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	if transport == "h3" {
 		args = append(args, "--noize", noize)
 	}
+	wayArgs, wayEnv, err := warpWay(options.Way)
+	if err != nil {
+		return "", err
+	}
+	args = append(args, wayArgs...)
 
 	// Credentials and manual engine settings travel in the environment,
 	// never in argv. Remove inherited AETHER_* overrides first.
@@ -221,10 +227,11 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		"AETHER_TLS_ALPS", "AETHER_TLS_TRUST_ANCHORS", "AETHER_TLS_SERVER_PADDING",
 		"AETHER_ENABLE_GREASE_SIGALGS", "AETHER_ENABLE_ECH_GREASE",
 		"AETHER_DISABLE_GREASE", "AETHER_DISABLE_SESSION_TICKET",
-		"AETHER_DISABLE_EXTENSION_PERMUTATION")
+		"AETHER_DISABLE_EXTENSION_PERMUTATION", "AETHER_MASQUE_H2_FRAGMENT_SNI")
 	if upstream != "" {
 		env = append(env, "AETHER_UPSTREAM="+upstream)
 	}
+	env = append(env, wayEnv...)
 	if options.SNI != "" {
 		env = append(env, "AETHER_MASQUE_SNI="+options.SNI)
 	}
@@ -446,6 +453,24 @@ func withoutEnv(env []string, keys ...string) []string {
 	return out
 }
 
+// warpWay returns the built-in gateway transport tactic. Auto/empty keeps
+// Aether's default behavior; explicit ways mirror the safe built-in choices
+// used by the upstream Arman integration.
+func warpWay(name string) ([]string, []string, error) {
+	switch name {
+	case "", "plain":
+		return nil, nil, nil
+	case "sni":
+		return nil, []string{"AETHER_MASQUE_SNI=android.chat.openai.com,openai.com,chatgpt.com,grok.com,nodejs.org,hubspot.com"}, nil
+	case "fragment":
+		return []string{"--fragment", "--fragment-size", "100-200", "--fragment-delay", "1-3"}, []string{"AETHER_MASQUE_H2_FRAGMENT_SNI=1"}, nil
+	case "fragment-fine":
+		return []string{"--fragment"}, []string{"AETHER_MASQUE_H2_FRAGMENT_SNI=1"}, nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported WARP connection way %q", name)
+	}
+}
+
 // fingerprintEnvironment returns the pinned Aether TLS profile selected by
 // the user. An empty fingerprint leaves Aether's own ClientHello unchanged.
 func fingerprintEnvironment(name string) []string {
@@ -519,6 +544,11 @@ func validateOptions(o Options) error {
 	case "", "chrome", "firefox":
 	default:
 		return fmt.Errorf("unsupported WARP TLS fingerprint %q", o.Fingerprint)
+	}
+	switch o.Way {
+	case "", "sni", "plain", "fragment", "fragment-fine":
+	default:
+		return fmt.Errorf("unsupported WARP connection way %q", o.Way)
 	}
 	return nil
 }
