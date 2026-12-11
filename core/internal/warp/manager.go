@@ -345,7 +345,11 @@ func (m *Manager) noteAetherLine(line string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	switch {
-	case strings.Contains(lower, "using cloudflare edge"):
+	case strings.Contains(lower, "socks5 server listening"),
+		strings.Contains(lower, "using cloudflare edge"):
+		// Upstream Aether emits its SOCKS listener-ready event only after
+		// its MASQUE tunnel has been established. A successful local SOCKS5
+		// greeting alone is not enough to set this state.
 		m.tunnelReady = true
 	case strings.Contains(lower, "no usable masque gateway"),
 		strings.Contains(lower, "tunnel ended"),
