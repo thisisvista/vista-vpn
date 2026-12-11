@@ -17,6 +17,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	xproxy "golang.org/x/net/proxy"
@@ -134,7 +135,7 @@ type Manager struct {
 	child        process
 	done         chan error
 	endpoint     string
-	tunnelReady  bool
+	tunnelReady  atomic.Bool
 	startProcess func(binary string, args, env []string) process
 	probe        func(context.Context, string) error
 }
@@ -191,7 +192,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		return "", fmt.Errorf("unsupported WARP scan mode %q", scan)
 	}
 
-	m.tunnelReady = false
+	m.tunnelReady.Store(false)
 	endpoint, err := reserveLoopbackEndpoint()
 	if err != nil {
 		return "", fmt.Errorf("reserve WARP loopback endpoint: %w", err)
@@ -268,7 +269,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		m.mu.Lock()
 		if m.child == child {
 			m.child, m.done, m.endpoint = nil, nil, ""
-			m.tunnelReady = false
+			m.tunnelReady.Store(false)
 		}
 		m.mu.Unlock()
 	}()
@@ -298,7 +299,7 @@ func (m *Manager) Stop() error {
 		return ErrNotRunning
 	}
 	m.endpoint = ""
-	m.tunnelReady = false
+	m.tunnelReady.Store(false)
 	m.mu.Unlock()
 
 	if err := child.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
@@ -335,26 +336,24 @@ func (m *Manager) Running() bool {
 func (m *Manager) TunnelReady() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.child != nil && m.tunnelReady
+	return m.child != nil && m.tunnelReady.Load()
 }
 
 // noteAetherLine tracks only explicit tunnel lifecycle messages. Aether's
 // local SOCKS5 listener message is not sufficient evidence of gateway reachability.
 func (m *Manager) noteAetherLine(line string) {
 	lower := strings.ToLower(line)
-	m.mu.Lock()
-	defer m.mu.Unlock()
 	switch {
 	case strings.Contains(lower, "socks5 server listening"),
 		strings.Contains(lower, "using cloudflare edge"):
 		// Upstream Aether emits its SOCKS listener-ready event only after
 		// its MASQUE tunnel has been established. A successful local SOCKS5
 		// greeting alone is not enough to set this state.
-		m.tunnelReady = true
+		m.tunnelReady.Store(true)
 	case strings.Contains(lower, "no usable masque gateway"),
 		strings.Contains(lower, "tunnel ended"),
 		strings.Contains(lower, "reconnecting"):
-		m.tunnelReady = false
+		m.tunnelReady.Store(false)
 	}
 }
 
