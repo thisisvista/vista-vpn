@@ -9,6 +9,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 	"github.com/thisisvista/vista-vpn/core/internal/tun"
 	"github.com/thisisvista/vista-vpn/core/internal/warp"
@@ -136,6 +137,7 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 		e.warpManager = warp.New(d.aetherBinaryPath, filepath.Join(d.paths.Dir, "warp"))
 	}
 	warpManager := e.warpManager
+	warpManager.SetNetworkAvailable(netstate.Connected())
 	if !warpManager.Running() {
 		if _, err := warpManager.Start(ctx, warpOptions(e.cfg.Warp, upstreamURL)); err != nil {
 			e.warpStartErr = err
@@ -187,6 +189,7 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 		e.warpManager = warp.New(d.aetherBinaryPath, filepath.Join(d.paths.Dir, "warp"))
 	}
 	manager := e.warpManager
+	manager.SetNetworkAvailable(netstate.Connected())
 	startCtx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	e.warpStartCancel, e.warpStartDone, e.warpStartErr = cancel, done, nil
