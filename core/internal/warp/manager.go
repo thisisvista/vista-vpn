@@ -171,9 +171,9 @@ func New(binary, dataDir string) *Manager {
 	return m
 }
 
-// Start launches Aether and waits until its local SOCKS5 endpoint completes a
-// no-auth SOCKS5 greeting. ctx bounds this startup attempt; Stop owns the
-// process lifetime after Start returns.
+// Start tries the selected Aether method (or the ordered Auto methods) until
+// Aether reports an established MASQUE tunnel and the local SOCKS5 endpoint
+// responds. The startup deadline covers the complete fallback sequence.
 func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -269,6 +269,8 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	if timeout <= 0 {
 		timeout = defaultStartupTimeout
 	}
+	startupCtx, startupCancel := context.WithTimeout(ctx, timeout)
+	defer startupCancel()
 	ways := startupWays(options)
 	var lastErr error
 	for _, way := range ways {
@@ -304,9 +306,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 			}
 			m.mu.Unlock()
 		}()
-		startupCtx, cancel := context.WithTimeout(ctx, timeout)
 		err = m.waitTunnelReady(startupCtx, endpoint, done, noGateway)
-		cancel()
 		if err == nil {
 			m.eventMu.Lock()
 			m.noGateway = nil
@@ -320,15 +320,15 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 			m.child, m.done, m.endpoint = nil, nil, ""
 		}
 		m.tunnelReady.Store(false)
-		if ctx.Err() != nil {
+		if startupCtx.Err() != nil {
 			break
 		}
 	}
 	m.eventMu.Lock()
 	m.noGateway = nil
 	m.eventMu.Unlock()
-	if ctx.Err() != nil {
-		return "", ctx.Err()
+	if startupCtx.Err() != nil {
+		return "", startupCtx.Err()
 	}
 	if lastErr == nil {
 		lastErr = errors.New("no WARP connection method was available")
