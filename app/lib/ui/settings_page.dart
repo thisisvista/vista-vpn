@@ -538,6 +538,17 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
               _Choice<String>(
+                icon: Icons.fingerprint_rounded,
+                title: l.localeName.startsWith('fa') ? 'اثر انگشت TLS' : 'TLS fingerprint',
+                value: _str(['warp', 'fingerprint']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'fingerprint']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'پیش‌فرض موتور' : 'Engine default', null),
+                  ('chrome', 'Chrome', null),
+                  ('firefox', 'Firefox', null),
+                ],
+              ),
+              _Choice<String>(
                 icon: Icons.speed_rounded,
                 title: l.localeName.startsWith('fa') ? 'روش جست‌وجو' : 'Gateway scan',
                 value: _str(['warp', 'scan']),
