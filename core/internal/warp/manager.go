@@ -52,6 +52,9 @@ type Options struct {
 	Noize          string
 	Fingerprint    string
 	Way            string
+	// PreferredWay is the last automatically selected method for this network.
+	// An explicit Way always takes precedence.
+	PreferredWay   string
 }
 
 type process interface {
@@ -155,6 +158,11 @@ type Manager struct {
 	supervisorActive bool
 	restartDelay func(int) time.Duration
 	processStartedAt time.Time
+	activeWay        string
+	shortTunnelCuts  int
+	networkMu        sync.Mutex
+	networkAvailable bool
+	networkChanged   chan struct{}
 }
 
 // New creates a manager for the pinned Aether executable and private data
@@ -165,6 +173,8 @@ func New(binary, dataDir string) *Manager {
 		dataDir: dataDir,
 		probe:   probeSOCKS5,
 		restartDelay: defaultRestartDelay,
+		networkAvailable: true,
+		networkChanged: make(chan struct{}, 1),
 	}
 	m.startProcess = func(binary string, args, env []string) process {
 		cmd := exec.Command(binary, args...)
@@ -317,6 +327,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		err = m.waitTunnelReady(startupCtx, endpoint, done, noGateway)
 		if err == nil {
 			m.processStartedAt = time.Now()
+			m.activeWay = way
 			m.startSupervisorLocked(options)
 			return endpoint, nil
 		}
@@ -447,8 +458,22 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		if ctx.Err() != nil {
 			return
 		}
-		if !startedAt.IsZero() && time.Since(startedAt) >= 5*time.Minute {
+		lifetime := time.Since(startedAt)
+		if !startedAt.IsZero() && lifetime >= 5*time.Minute {
 			attempt = 0
+			m.shortTunnelCuts = 0
+		} else if !startedAt.IsZero() && lifetime < time.Minute && options.Way == "" {
+			m.shortTunnelCuts++
+			if m.shortTunnelCuts >= 3 {
+				if next := nextAutomaticWay(m.activeWay, options); next != "" {
+					options.PreferredWay = next
+					logx.Warn("Aether: rotating automatic tunnel method after three short-lived connections; next=%s", next)
+				}
+				m.shortTunnelCuts = 0
+			}
+		}
+		if !m.waitForNetwork(ctx) {
+			return
 		}
 		delay := m.restartDelay
 		if delay == nil {
@@ -462,6 +487,14 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 			}
 			return
 		case <-timer.C:
+		case <-m.networkChanged:
+			if !timer.Stop() {
+				select { case <-timer.C: default: }
+			}
+			if !m.waitForNetwork(ctx) {
+				return
+			}
+			continue
 		}
 		if ctx.Err() != nil {
 			return
@@ -472,6 +505,40 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 			continue
 		}
 		attempt++
+	}
+}
+
+
+ // SetNetworkAvailable informs the supervisor about the underlying physical
+ // network. When offline, automatic restarts wait without penalizing a tunnel
+ // method; reconnecting releases the wait immediately.
+func (m *Manager) SetNetworkAvailable(available bool) {
+	m.networkMu.Lock()
+	changed := m.networkAvailable != available
+	m.networkAvailable = available
+	m.networkMu.Unlock()
+	if changed {
+		select {
+		case m.networkChanged <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (m *Manager) waitForNetwork(ctx context.Context) bool {
+	for {
+		m.networkMu.Lock()
+		available := m.networkAvailable
+		changed := m.networkChanged
+		m.networkMu.Unlock()
+		if available {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-changed:
+		}
 	}
 }
 
@@ -672,10 +739,41 @@ func startupWays(options Options) []string {
 	if options.Way != "" {
 		return []string{options.Way}
 	}
+	ways := []string{"sni", "plain", "fragment", "fragment-fine"}
 	if options.SNI != "" {
-		return []string{"sni", "fragment", "fragment-fine"}
+		ways = []string{"sni", "fragment", "fragment-fine"}
 	}
-	return []string{"sni", "plain", "fragment", "fragment-fine"}
+	if options.PreferredWay == "" {
+		return ways
+	}
+	start := -1
+	for i, way := range ways {
+		if way == options.PreferredWay {
+			start = i
+			break
+		}
+	}
+	if start <= 0 {
+		return ways
+	}
+	ordered := append([]string(nil), ways[start:]...)
+	return append(ordered, ways[:start]...)
+}
+
+// nextAutomaticWay rotates to the next supported automatic method after
+// repeated short-lived tunnel failures. Explicit user-selected methods never
+// rotate behind the user's back.
+func nextAutomaticWay(current string, options Options) string {
+	if options.Way != "" {
+		return ""
+	}
+	ways := startupWays(Options{SNI: options.SNI})
+	for i, way := range ways {
+		if way == current {
+			return ways[(i+1)%len(ways)]
+		}
+	}
+	return ways[0]
 }
 
 func withoutEnv(env []string, keys ...string) []string {
