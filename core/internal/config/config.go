@@ -310,6 +310,7 @@ type Warp struct {
 	MTU         int    `json:"mtu,omitempty"`
 	Transport   string `json:"transport,omitempty"`
 	Noize       string `json:"noize,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 const (
@@ -366,6 +367,11 @@ func ValidateWarpOptions(w Warp) error {
 	}
 	if w.Noize != "" && w.Transport != "h3" {
 		return errors.New("noize is only used with HTTP/3; set warp.transport to h3")
+	}
+	switch w.Fingerprint {
+	case "", "chrome", "firefox":
+	default:
+		return fmt.Errorf("fingerprint %q must be chrome or firefox", w.Fingerprint)
 	}
 	return nil
 }
