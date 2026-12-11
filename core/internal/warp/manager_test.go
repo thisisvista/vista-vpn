@@ -19,6 +19,7 @@ type fakeProcess struct {
 	waiting  chan struct{}
 	exited   chan struct{}
 	once     sync.Once
+	onStart  func()
 }
 
 func (p *fakeProcess) Start() error {
@@ -26,6 +27,9 @@ func (p *fakeProcess) Start() error {
 		return p.startErr
 	}
 	close(p.waiting)
+	if p.onStart != nil {
+		p.onStart()
+	}
 	return nil
 }
 func (p *fakeProcess) Wait() error {
@@ -47,6 +51,7 @@ func testManager(t *testing.T, probe func(context.Context, string) error) (*Mana
 	child := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
 	var args, env []string
 	manager := New(binary, filepath.Join(dir, "private"))
+	child.onStart = func() { manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345") }
 	manager.startProcess = func(_ string, gotArgs, gotEnv []string) process {
 		args = append([]string(nil), gotArgs...)
 		env = append([]string(nil), gotEnv...)
@@ -197,7 +202,8 @@ func TestStartStopsChildWhenReadinessTimesOut(t *testing.T) {
 	manager, child, _, _ := testManager(t, func(context.Context, string) error {
 		return errors.New("not ready")
 	})
-	_, err := manager.Start(context.Background(), Options{StartupTimeout: 20 * time.Millisecond})
+	child.onStart = nil
+	_, err := manager.Start(context.Background(), Options{Way: "plain", StartupTimeout: 20 * time.Millisecond})
 	if err == nil {
 		t.Fatal("expected startup timeout")
 	}
@@ -320,25 +326,41 @@ func TestDialContextFailsClosedWhenStoppedOrUDPRequested(t *testing.T) {
 }
 
 func TestTunnelReadyRequiresCloudflareEdgeSignal(t *testing.T) {
-	manager, _, _, _ := testManager(t, func(context.Context, string) error { return nil })
-	if _, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second}); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	defer manager.Stop()
-
+	manager := New("/unused", "/unused")
 	if manager.TunnelReady() {
-		t.Fatal("a local SOCKS5 greeting alone must not imply an established WARP tunnel")
+		t.Fatal("new manager must not report a ready tunnel")
 	}
 	manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
 	if !manager.TunnelReady() {
-		t.Fatal("Cloudflare edge selection should mark the tunnel ready")
+		t.Fatal("Aether tunnel-ready event should mark the tunnel ready")
 	}
 	manager.noteAetherLine("reconnecting")
 	if manager.TunnelReady() {
 		t.Fatal("reconnecting must clear tunnel readiness")
 	}
+	noGateway := make(chan struct{}, 1)
+	manager.eventMu.Lock()
+	manager.noGateway = noGateway
+	manager.eventMu.Unlock()
+	manager.noteAetherLine("no usable MASQUE gateway found")
+	select {
+	case <-noGateway:
+	default:
+		t.Fatal("no-gateway event was not forwarded to the startup supervisor")
+	}
 }
 
+func TestStartupWaysHonorsExplicitChoiceAndAutoFallback(t *testing.T) {
+	if got := strings.Join(startupWays(Options{Way: "fragment"}), ","); got != "fragment" {
+		t.Fatalf("explicit way = %q", got)
+	}
+	if got := strings.Join(startupWays(Options{}), ","); got != "sni,plain,fragment,fragment-fine" {
+		t.Fatalf("automatic ways = %q", got)
+	}
+	if got := strings.Join(startupWays(Options{SNI: "custom.example"}), ","); got != "sni,fragment,fragment-fine" {
+		t.Fatalf("custom-SNI automatic ways = %q", got)
+	}
+}
 func TestInfoParsesGatewayAndWarpExit(t *testing.T) {
 	manager := New("/unused", "/unused")
 	manager.noteAetherLine("[+] using cloudflare edge 162.159.192.2:2408")
