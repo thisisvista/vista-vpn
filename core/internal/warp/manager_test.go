@@ -83,6 +83,45 @@ func TestStartWaitsForSOCKSReadinessAndStopReapsChild(t *testing.T) {
 	}
 }
 
+func TestStartFallsBackAfterNoUsableGateway(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "aether")
+	if err := os.WriteFile(binary, []byte("test executable placeholder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager := New(binary, filepath.Join(dir, "private"))
+	first := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	second := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	first.onStart = func() { manager.noteAetherLine("no usable MASQUE gateway found") }
+	second.onStart = func() { manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345") }
+	var calls int
+	var firstEnv []string
+	manager.startProcess = func(_ string, args, env []string) process {
+		calls++
+		if calls == 1 {
+			firstEnv = append([]string(nil), env...)
+			return first
+		}
+		return second
+	}
+	manager.probe = func(context.Context, string) error { return nil }
+	if _, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second}); err != nil {
+		t.Fatalf("Start should recover using the next method: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("process starts = %d, want 2", calls)
+	}
+	if !strings.Contains(strings.Join(firstEnv, "\n"), "AETHER_MASQUE_SNI=") {
+		t.Fatal("first automatic attempt should use the SNI method")
+	}
+	if !manager.Running() || !manager.TunnelReady() {
+		t.Fatal("second method should leave a ready WARP process")
+	}
+	if err := manager.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
 func TestStartUsesHTTP2ForDirectAndConfiguredUpstream(t *testing.T) {
 	for _, upstream := range []string{"", "socks5://user:secret@127.0.0.1:1080"} {
 		t.Run(map[bool]string{true: "configured_upstream", false: "direct"}[upstream != ""], func(t *testing.T) {
