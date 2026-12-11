@@ -58,17 +58,22 @@ func (d *Daemon) warpStatus(mode string, engine *proxyEngine) *WarpStatus {
 		}
 	}
 	engine.warpMu.Unlock()
-	ready := manager != nil && manager.Running()
+	running := manager != nil && manager.Running()
+	ready := manager != nil && manager.TunnelReady()
 	usingScoped := false
 	if controller := engine.currentController(); controller != nil {
 		usingScoped = controller.UsesScopedUpstream()
 	}
-	active := ready && usingScoped
-	if usingScoped && !ready && startErr == nil {
+	active := running && usingScoped
+	if usingScoped && !running && startErr == nil {
 		startErr = errors.New("WARP route selected while the engine is not running")
 	}
+	state := warpStatusState(ready, starting, active && ready, startErr)
+	if usingScoped && running && !ready && startErr == nil {
+		state = "connecting"
+	}
 	return &WarpStatus{
-		Mode: mode, State: warpStatusState(ready, starting, active, startErr),
+		Mode: mode, State: state,
 		Ready: ready, Active: active,
 	}
 }
