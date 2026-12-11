@@ -49,6 +49,7 @@ type Options struct {
 	MTU            int
 	Transport      string
 	Noize          string
+	Fingerprint    string
 }
 
 type process interface {
@@ -212,7 +213,15 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 
 	// Credentials and manual engine settings travel in the environment,
 	// never in argv. Remove inherited AETHER_* overrides first.
-	env := withoutEnv(os.Environ(), "AETHER_UPSTREAM", "AETHER_MASQUE_SNI", "AETHER_IP", "AETHER_PEER", "AETHER_MASQUE_MTU", "AETHER_NOIZE", "AETHER_SCAN")
+	env := withoutEnv(os.Environ(),
+		"AETHER_UPSTREAM", "AETHER_MASQUE_SNI", "AETHER_IP", "AETHER_PEER",
+		"AETHER_MASQUE_MTU", "AETHER_NOIZE", "AETHER_SCAN",
+		"AETHER_TLS_CIPHERS", "AETHER_TLS13_CIPHERS", "AETHER_TLS_GROUPS",
+		"AETHER_TLS_KEY_SHARES", "AETHER_TLS_SIGALGS", "AETHER_TLS_CERT_COMPRESSION",
+		"AETHER_TLS_ALPS", "AETHER_TLS_TRUST_ANCHORS", "AETHER_TLS_SERVER_PADDING",
+		"AETHER_ENABLE_GREASE_SIGALGS", "AETHER_ENABLE_ECH_GREASE",
+		"AETHER_DISABLE_GREASE", "AETHER_DISABLE_SESSION_TICKET",
+		"AETHER_DISABLE_EXTENSION_PERMUTATION")
 	if upstream != "" {
 		env = append(env, "AETHER_UPSTREAM="+upstream)
 	}
@@ -231,6 +240,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	if transport == "h3" && options.Noize != "" {
 		env = append(env, "AETHER_NOIZE="+options.Noize)
 	}
+	env = append(env, fingerprintEnvironment(options.Fingerprint)...)
 	child := m.startProcess(m.binary, args, env)
 	if err := child.Start(); err != nil {
 		return "", fmt.Errorf("start WARP engine: %w", err)
@@ -436,6 +446,40 @@ func withoutEnv(env []string, keys ...string) []string {
 	return out
 }
 
+// fingerprintEnvironment returns the pinned Aether TLS profile selected by
+// the user. An empty fingerprint leaves Aether's own ClientHello unchanged.
+func fingerprintEnvironment(name string) []string {
+	switch name {
+	case "chrome":
+		return []string{
+			"AETHER_TLS_CIPHERS=ALL:!aPSK:!ECDSA+SHA1:!3DES",
+			"AETHER_TLS_GROUPS=X25519MLKEM768:X25519:P-256:P-384",
+			"AETHER_TLS_SIGALGS=mldsa44:mldsa65:mldsa87:ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha512",
+			"AETHER_TLS_CERT_COMPRESSION=brotli",
+			"AETHER_TLS_ALPS=new",
+			"AETHER_TLS_TRUST_ANCHORS=44947.2.1:44947.2.6:44947.2.13:44947.2.14:44947.2.15:44947.2.18:44947.2.19:44947.2.20:52580.200109.1.7:52580.200109.1.8:52580.200109.1.9:52580.200109.1.10:52580.200109.1.11:52580.200109.1.12:52580.200109.1.13:52580.200109.1.18:52580.200109.1.19:11129.9.1:11129.9.4:11129.9.5:11129.9.6:11129.9.7:11129.9.8:11129.9.10:11129.9.11:11129.9.12:11129.9.13:11129.9.15",
+			"AETHER_TLS_SERVER_PADDING=6000",
+			"AETHER_ENABLE_GREASE_SIGALGS=1",
+			"AETHER_ENABLE_ECH_GREASE=1",
+		}
+	case "firefox":
+		return []string{
+			"AETHER_TLS13_CIPHERS=TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_256_GCM_SHA384",
+			"AETHER_TLS_CIPHERS=ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA",
+			"AETHER_TLS_GROUPS=X25519MLKEM768:X25519:P-256:P-384:P-521",
+			"AETHER_TLS_KEY_SHARES=X25519MLKEM768:X25519:P-256",
+			"AETHER_TLS_SIGALGS=ecdsa_secp256r1_sha256:ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512:rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha256:rsa_pkcs1_sha384:rsa_pkcs1_sha512:ecdsa_sha1:rsa_pkcs1_sha1",
+			"AETHER_TLS_CERT_COMPRESSION=zlib:brotli:zstd",
+			"AETHER_DISABLE_GREASE=1",
+			"AETHER_ENABLE_ECH_GREASE=1",
+			"AETHER_DISABLE_SESSION_TICKET=1",
+			"AETHER_DISABLE_EXTENSION_PERMUTATION=1",
+		}
+	default:
+		return nil
+	}
+}
+
 // validateOptions rejects unsupported manual Aether settings before the child
 // process is started. Config validation applies the same bounds to saved data.
 func validateOptions(o Options) error {
@@ -470,6 +514,11 @@ func validateOptions(o Options) error {
 	}
 	if o.Noize != "" && o.Transport != "h3" {
 		return errors.New("WARP noize is only available with HTTP/3")
+	}
+	switch o.Fingerprint {
+	case "", "chrome", "firefox":
+	default:
+		return fmt.Errorf("unsupported WARP TLS fingerprint %q", o.Fingerprint)
 	}
 	return nil
 }
