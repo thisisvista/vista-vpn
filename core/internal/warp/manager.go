@@ -303,14 +303,16 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		m.child, m.done, m.endpoint = child, done, endpoint
 		go func() {
 			waitErr := child.Wait()
+			// Publish process exit before taking m.mu: Start holds that mutex
+			// while waiting for startup failures to be reaped.
+			done <- waitErr
+			close(done)
 			m.mu.Lock()
 			if m.child == child {
 				m.child, m.done, m.endpoint = nil, nil, ""
 				m.tunnelReady.Store(false)
 			}
 			m.mu.Unlock()
-			done <- waitErr
-			close(done)
 		}()
 		err = m.waitTunnelReady(startupCtx, endpoint, done, noGateway)
 		if err == nil {
