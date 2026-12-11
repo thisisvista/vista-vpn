@@ -128,8 +128,18 @@ func (w *aetherOutputWriter) logLine(line string) {
 }
 
 // Manager owns at most one Aether child process.
+type Info struct {
+	Gateway string
+	Exit    string
+	Colo    string
+	Latency string
+}
+
+// Manager owns at most one Aether child process.
 type Manager struct {
 	mu           sync.Mutex
+	infoMu       sync.Mutex
+	info         Info
 	binary       string
 	dataDir      string
 	child        process
@@ -330,9 +340,15 @@ func (m *Manager) Running() bool {
 	return m.child != nil
 }
 
-// TunnelReady reports whether Aether has logged a successful Cloudflare edge
-// selection for the current process. A listening local SOCKS5 port alone is
-// deliberately not considered an established WARP tunnel.
+// Info returns the latest gateway and WARP exit details reported by Aether.
+func (m *Manager) Info() Info {
+	m.infoMu.Lock()
+	defer m.infoMu.Unlock()
+	return m.info
+}
+
+// TunnelReady reports whether Aether has logged its tunnel-ready event.
+// A successful local SOCKS5 greeting alone is not considered sufficient.
 func (m *Manager) TunnelReady() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -343,6 +359,26 @@ func (m *Manager) TunnelReady() bool {
 // local SOCKS5 listener message is not sufficient evidence of gateway reachability.
 func (m *Manager) noteAetherLine(line string) {
 	lower := strings.ToLower(line)
+	m.infoMu.Lock()
+	if i := strings.Index(lower, "using cloudflare edge "); i >= 0 {
+		m.info.Gateway = strings.TrimSpace(line[i+len("using cloudflare edge "):])
+	}
+	if i := strings.Index(lower, "masque exit: "); i >= 0 {
+		rest := strings.TrimSpace(line[i+len("masque exit: "):])
+		if j := strings.Index(rest, ", "); j >= 0 {
+			rest = rest[j+2:]
+		}
+		m.info.Exit = rest
+		for _, part := range strings.Split(rest, ", ") {
+			if _, colo, ok := strings.Cut(part, " via "); ok {
+				m.info.Colo = strings.TrimSpace(colo)
+			}
+			if ms, ok := strings.CutSuffix(part, " to cloudflare"); ok {
+				m.info.Latency = strings.TrimSpace(ms)
+			}
+		}
+	}
+	m.infoMu.Unlock()
 	switch {
 	case strings.Contains(lower, "socks5 server listening"),
 		strings.Contains(lower, "using cloudflare edge"):
