@@ -85,6 +85,7 @@ func warpOptions(w config.Warp, upstreamURL string) warp.Options {
 	return warp.Options{
 		ScanMode: scan, UpstreamURL: upstreamURL, SNI: w.SNI, IP: w.IP,
 		Endpoint: w.Endpoint, MTU: w.MTU, Transport: w.Transport, Noize: w.Noize,
+		Fingerprint: w.Fingerprint,
 	}
 }
 
