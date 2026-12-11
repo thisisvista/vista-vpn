@@ -338,3 +338,19 @@ func TestTunnelReadyRequiresCloudflareEdgeSignal(t *testing.T) {
 		t.Fatal("reconnecting must clear tunnel readiness")
 	}
 }
+
+func TestInfoParsesGatewayAndWarpExit(t *testing.T) {
+	manager := New("/unused", "/unused")
+	manager.noteAetherLine("[+] using cloudflare edge 162.159.192.2:2408")
+	manager.noteAetherLine("[+] masque exit: 198.51.100.10, IR via FRA, 42ms to cloudflare, warp on")
+	info := manager.Info()
+	if info.Gateway != "162.159.192.2:2408" {
+		t.Fatalf("gateway = %q", info.Gateway)
+	}
+	if info.Colo != "FRA" || info.Latency != "42ms" {
+		t.Fatalf("colo=%q latency=%q", info.Colo, info.Latency)
+	}
+	if !strings.Contains(info.Exit, "IR via FRA") {
+		t.Fatalf("exit = %q", info.Exit)
+	}
+}
