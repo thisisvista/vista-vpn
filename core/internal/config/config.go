@@ -311,6 +311,7 @@ type Warp struct {
 	Transport   string `json:"transport,omitempty"`
 	Noize       string `json:"noize,omitempty"`
 	Fingerprint string `json:"fingerprint,omitempty"`
+	Way         string `json:"way,omitempty"`
 }
 
 const (
@@ -372,6 +373,11 @@ func ValidateWarpOptions(w Warp) error {
 	case "", "chrome", "firefox":
 	default:
 		return fmt.Errorf("fingerprint %q must be chrome or firefox", w.Fingerprint)
+	}
+	switch w.Way {
+	case "", "sni", "plain", "fragment", "fragment-fine":
+	default:
+		return fmt.Errorf("way %q is not a supported WARP connection way", w.Way)
 	}
 	return nil
 }
