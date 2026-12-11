@@ -150,6 +150,11 @@ type Manager struct {
 	probe        func(context.Context, string) error
 	eventMu      sync.Mutex
 	noGateway    chan struct{}
+	supervisorCancel context.CancelFunc
+	supervisorDone chan struct{}
+	supervisorActive bool
+	restartDelay func(int) time.Duration
+	processStartedAt time.Time
 }
 
 // New creates a manager for the pinned Aether executable and private data
@@ -159,6 +164,7 @@ func New(binary, dataDir string) *Manager {
 		binary:  binary,
 		dataDir: dataDir,
 		probe:   probeSOCKS5,
+		restartDelay: defaultRestartDelay,
 	}
 	m.startProcess = func(binary string, args, env []string) process {
 		cmd := exec.Command(binary, args...)
@@ -297,20 +303,19 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		m.child, m.done, m.endpoint = child, done, endpoint
 		go func() {
 			waitErr := child.Wait()
-			done <- waitErr
-			close(done)
 			m.mu.Lock()
 			if m.child == child {
 				m.child, m.done, m.endpoint = nil, nil, ""
 				m.tunnelReady.Store(false)
 			}
 			m.mu.Unlock()
+			done <- waitErr
+			close(done)
 		}()
 		err = m.waitTunnelReady(startupCtx, endpoint, done, noGateway)
 		if err == nil {
-			m.eventMu.Lock()
-			m.noGateway = nil
-			m.eventMu.Unlock()
+			m.processStartedAt = time.Now()
+			m.startSupervisorLocked(options)
 			return endpoint, nil
 		}
 		lastErr = fmt.Errorf("WARP startup using %s: %w", way, err)
@@ -340,9 +345,17 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 // than once; a stopped engine returns ErrNotRunning.
 func (m *Manager) Stop() error {
 	m.mu.Lock()
+	if m.supervisorCancel != nil {
+		m.supervisorCancel()
+	}
+	supervisorDone := m.supervisorDone
 	child, done := m.child, m.done
 	if child == nil {
 		m.mu.Unlock()
+		if supervisorDone != nil {
+			<-supervisorDone
+			return nil
+		}
 		return ErrNotRunning
 	}
 	m.endpoint = ""
@@ -354,13 +367,104 @@ func (m *Manager) Stop() error {
 		case <-done:
 			// The child may have exited between the caller's state check
 			// and Kill. A completed Wait means there is nothing left to stop.
-			return nil
 		case <-time.After(2 * time.Second):
 			return fmt.Errorf("stop WARP engine: %w", err)
 		}
+	} else {
+		<-done
 	}
-	<-done
+	if supervisorDone != nil {
+		<-supervisorDone
+	}
 	return nil
+}
+
+// defaultRestartDelay follows Arman's bounded restart backoff.
+func defaultRestartDelay(attempt int) time.Duration {
+	steps := [...]time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
+	if attempt < 0 {
+		attempt = 0
+	}
+	if attempt >= len(steps) {
+		attempt = len(steps) - 1
+	}
+	return steps[attempt]
+}
+
+// startSupervisorLocked starts one lifetime supervisor. Start holds m.mu.
+func (m *Manager) startSupervisorLocked(options Options) {
+	if m.supervisorActive {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	m.supervisorCancel, m.supervisorDone, m.supervisorActive = cancel, done, true
+	go m.supervise(ctx, options, done)
+}
+
+// supervise restarts Aether after an unexpected exit or a lost MASQUE
+// gateway. Aether handles ordinary in-process reconnects itself.
+func (m *Manager) supervise(ctx context.Context, options Options, finished chan struct{}) {
+	defer func() {
+		m.mu.Lock()
+		m.supervisorCancel, m.supervisorDone, m.supervisorActive = nil, nil, false
+		m.mu.Unlock()
+		close(finished)
+	}()
+	attempt := 0
+	for {
+		m.mu.Lock()
+		child, processDone, startedAt := m.child, m.done, m.processStartedAt
+		m.eventMu.Lock()
+		noGateway := m.noGateway
+		m.eventMu.Unlock()
+		m.mu.Unlock()
+
+		if child == nil || processDone == nil {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+		} else {
+			select {
+			case <-ctx.Done():
+				return
+			case <-processDone:
+			case <-noGateway:
+				_ = child.Kill()
+				<-processDone
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if !startedAt.IsZero() && time.Since(startedAt) >= 5*time.Minute {
+			attempt = 0
+		}
+		delay := m.restartDelay
+		if delay == nil {
+			delay = defaultRestartDelay
+		}
+		timer := time.NewTimer(delay(attempt))
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return
+		case <-timer.C:
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := m.Start(ctx, options); err != nil {
+			logx.Warn("Aether supervisor restart failed attempt=%d err=%s", attempt+1, logx.Err(err))
+			attempt++
+			continue
+		}
+		attempt++
+	}
 }
 
 // Endpoint returns the active loopback SOCKS5 address, or empty when stopped.
