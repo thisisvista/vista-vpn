@@ -110,7 +110,7 @@ func TestStartAppliesAdvancedAetherOptions(t *testing.T) {
 	_, err := manager.Start(context.Background(), Options{
 		ScanMode: "turbo", SNI: "warp.example", IP: "v4",
 		Endpoint: "162.159.192.1:2408", MTU: 1280,
-		Transport: "h3", Noize: "gfw",
+		Transport: "h3", Noize: "gfw", Fingerprint: "chrome",
 	})
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -129,10 +129,25 @@ func TestStartAppliesAdvancedAetherOptions(t *testing.T) {
 		"AETHER_PEER=162.159.192.1:2408",
 		"AETHER_MASQUE_MTU=1280",
 		"AETHER_NOIZE=gfw",
+		"AETHER_TLS_CIPHERS=ALL:!aPSK:!ECDSA+SHA1:!3DES",
+		"AETHER_TLS_ALPS=new",
 	} {
 		if !strings.Contains(joinedEnv, want) {
 			t.Fatalf("environment does not contain %q", want)
 		}
+	}
+}
+
+func TestStartRejectsUnknownFingerprintBeforeStartingChild(t *testing.T) {
+	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
+	_, err := manager.Start(context.Background(), Options{Fingerprint: "safari"})
+	if err == nil {
+		t.Fatal("expected unsupported TLS fingerprint to be rejected")
+	}
+	select {
+	case <-child.waiting:
+		t.Fatal("child must not start for invalid fingerprint")
+	default:
 	}
 }
 
