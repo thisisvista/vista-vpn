@@ -375,6 +375,12 @@ func (m *Manager) Stop() error {
 	} else {
 		<-done
 	}
+	m.mu.Lock()
+	if m.child == child {
+		m.child, m.done, m.endpoint = nil, nil, ""
+		m.tunnelReady.Store(false)
+	}
+	m.mu.Unlock()
 	if supervisorDone != nil {
 		<-supervisorDone
 	}
