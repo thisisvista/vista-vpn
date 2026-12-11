@@ -476,3 +476,44 @@ func TestInfoParsesGatewayAndWarpExit(t *testing.T) {
 		t.Fatalf("exit = %q", info.Exit)
 	}
 }
+
+
+func TestAutomaticWayPreferenceRotatesWithoutChangingExplicitChoice(t *testing.T) {
+	got := strings.Join(startupWays(Options{PreferredWay: "fragment"}), ",")
+	if got != "fragment,fragment-fine,sni,plain" {
+		t.Fatalf("preferred automatic order = %q", got)
+	}
+	got = strings.Join(startupWays(Options{SNI: "custom.example", PreferredWay: "fragment-fine"}), ",")
+	if got != "fragment-fine,sni,fragment" {
+		t.Fatalf("custom-SNI preferred order = %q", got)
+	}
+	if got := nextAutomaticWay("sni", Options{}); got != "plain" {
+		t.Fatalf("next automatic way = %q, want plain", got)
+	}
+	if got := nextAutomaticWay("plain", Options{Way: "plain"}); got != "" {
+		t.Fatalf("explicit method should not rotate, got %q", got)
+	}
+}
+
+func TestSupervisorWaitsUntilNetworkReturns(t *testing.T) {
+	manager := New("/unused", "/unused")
+	manager.SetNetworkAvailable(false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	finished := make(chan bool, 1)
+	go func() { finished <- manager.waitForNetwork(ctx) }()
+	select {
+	case <-finished:
+		t.Fatal("supervisor should wait while the physical network is offline")
+	case <-time.After(25 * time.Millisecond):
+	}
+	manager.SetNetworkAvailable(true)
+	select {
+	case ok := <-finished:
+		if !ok {
+			t.Fatal("supervisor should resume when the network returns")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("supervisor did not resume after network recovery")
+	}
+}
