@@ -665,6 +665,7 @@ func TestValidateWarpOptions(t *testing.T) {
 		"bad_transport": {Transport: "quic"},
 		"noize_without_h3": {Transport: "h2", Noize: "gfw"},
 		"bad_fingerprint": {Fingerprint: "safari"},
+		"bad_way": {Way: "magic"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := ValidateWarpOptions(options); err == nil {
