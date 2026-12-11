@@ -549,6 +549,19 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
               _Choice<String>(
+                icon: Icons.alt_route_rounded,
+                title: l.localeName.startsWith('fa') ? 'روش اتصال به دروازه' : 'Gateway connection way',
+                value: _str(['warp', 'way']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'way']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'خودکار' : 'Auto', null),
+                  ('sni', 'SNI', null),
+                  ('plain', 'Plain', null),
+                  ('fragment', 'Fragment', null),
+                  ('fragment-fine', l.localeName.startsWith('fa') ? 'Fragment دقیق (کند)' : 'Fine fragment (slow)', null),
+                ],
+              ),
+              _Choice<String>(
                 icon: Icons.speed_rounded,
                 title: l.localeName.startsWith('fa') ? 'روش جست‌وجو' : 'Gateway scan',
                 value: _str(['warp', 'scan']),
