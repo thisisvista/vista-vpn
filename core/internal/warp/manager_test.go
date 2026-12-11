@@ -318,3 +318,27 @@ func TestDialContextFailsClosedWhenStoppedOrUDPRequested(t *testing.T) {
 		t.Fatal("expected UDP to be rejected by the TCP-only WARP dialer")
 	}
 }
+
+func TestTunnelReadyRequiresCloudflareEdgeSignal(t *testing.T) {
+	manager, _, _, _ := testManager(t, func(context.Context, string) error { return nil })
+	if _, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer manager.Stop()
+
+	if manager.TunnelReady() {
+		t.Fatal("local SOCKS5 readiness must not imply an established WARP tunnel")
+	}
+	manager.noteAetherLine("socks5 server listening on 127.0.0.1:12345")
+	if manager.TunnelReady() {
+		t.Fatal("SOCKS5 listener log must not mark the WARP tunnel ready")
+	}
+	manager.noteAetherLine("using Cloudflare edge 162.159.192.1")
+	if !manager.TunnelReady() {
+		t.Fatal("Cloudflare edge selection should mark the tunnel ready")
+	}
+	manager.noteAetherLine("reconnecting")
+	if manager.TunnelReady() {
+		t.Fatal("reconnecting must clear tunnel readiness")
+	}
+}
