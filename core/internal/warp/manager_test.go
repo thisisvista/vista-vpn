@@ -159,6 +159,13 @@ func TestSupervisorRestartsUnexpectedAetherExit(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("supervisor did not restart Aether after the process exited")
 	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if manager.Running() && manager.TunnelReady() {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
 	if !manager.Running() || !manager.TunnelReady() {
 		t.Fatal("restarted Aether should be running and tunnel-ready")
 	}
