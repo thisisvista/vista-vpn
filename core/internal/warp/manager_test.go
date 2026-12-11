@@ -122,6 +122,60 @@ func TestStartFallsBackAfterNoUsableGateway(t *testing.T) {
 	}
 }
 
+func TestSupervisorRestartsUnexpectedAetherExit(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "aether")
+	if err := os.WriteFile(binary, []byte("test executable placeholder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager := New(binary, filepath.Join(dir, "private"))
+	manager.restartDelay = func(int) time.Duration { return time.Millisecond }
+	first := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	second := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	first.onStart = func() { manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345") }
+	secondStarted := make(chan struct{})
+	second.onStart = func() {
+		manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
+		close(secondStarted)
+	}
+	var mu sync.Mutex
+	calls := 0
+	manager.startProcess = func(_ string, _, _ []string) process {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if calls == 1 {
+			return first
+		}
+		return second
+	}
+	manager.probe = func(context.Context, string) error { return nil }
+	if _, err := manager.Start(context.Background(), Options{Way: "plain", StartupTimeout: time.Second}); err != nil {
+		t.Fatalf("initial Start: %v", err)
+	}
+	first.once.Do(func() { close(first.exited) }) // simulate an unexpected process exit
+	select {
+	case <-secondStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("supervisor did not restart Aether after the process exited")
+	}
+	if !manager.Running() || !manager.TunnelReady() {
+		t.Fatal("restarted Aether should be running and tunnel-ready")
+	}
+	if err := manager.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
+func TestRestartBackoffIsBounded(t *testing.T) {
+	want := []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute, time.Minute}
+	for i, expected := range want {
+		if got := defaultRestartDelay(i); got != expected {
+			t.Fatalf("delay(%d)=%s, want %s", i, got, expected)
+		}
+	}
+}
+
 func TestStartUsesHTTP2ForDirectAndConfiguredUpstream(t *testing.T) {
 	for _, upstream := range []string{"", "socks5://user:secret@127.0.0.1:1080"} {
 		t.Run(map[bool]string{true: "configured_upstream", false: "direct"}[upstream != ""], func(t *testing.T) {
