@@ -458,6 +458,11 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		if ctx.Err() != nil {
 			return
 		}
+		// Only judge a short tunnel while the physical network is up. A
+		// process that exits during an outage must not count against its method.
+		if !m.waitForNetwork(ctx) {
+			return
+		}
 		lifetime := time.Since(startedAt)
 		if !startedAt.IsZero() && lifetime >= 5*time.Minute {
 			attempt = 0
@@ -471,9 +476,6 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 				}
 				m.shortTunnelCuts = 0
 			}
-		}
-		if !m.waitForNetwork(ctx) {
-			return
 		}
 		delay := m.restartDelay
 		if delay == nil {
