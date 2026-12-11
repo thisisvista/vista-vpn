@@ -203,6 +203,9 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	}
 
 	m.tunnelReady.Store(false)
+	m.infoMu.Lock()
+	m.info = Info{}
+	m.infoMu.Unlock()
 	endpoint, err := reserveLoopbackEndpoint()
 	if err != nil {
 		return "", fmt.Errorf("reserve WARP loopback endpoint: %w", err)
