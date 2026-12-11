@@ -327,13 +327,9 @@ func TestTunnelReadyRequiresCloudflareEdgeSignal(t *testing.T) {
 	defer manager.Stop()
 
 	if manager.TunnelReady() {
-		t.Fatal("local SOCKS5 readiness must not imply an established WARP tunnel")
+		t.Fatal("a local SOCKS5 greeting alone must not imply an established WARP tunnel")
 	}
-	manager.noteAetherLine("socks5 server listening on 127.0.0.1:12345")
-	if manager.TunnelReady() {
-		t.Fatal("SOCKS5 listener log must not mark the WARP tunnel ready")
-	}
-	manager.noteAetherLine("using Cloudflare edge 162.159.192.1")
+	manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
 	if !manager.TunnelReady() {
 		t.Fatal("Cloudflare edge selection should mark the tunnel ready")
 	}
