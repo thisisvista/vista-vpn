@@ -234,11 +234,6 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	if transport == "h3" {
 		args = append(args, "--noize", noize)
 	}
-	wayArgs, wayEnv, err := warpWay(options.Way)
-	if err != nil {
-		return "", err
-	}
-	args = append(args, wayArgs...)
 
 	// Credentials and manual engine settings travel in the environment,
 	// never in argv. Remove inherited AETHER_* overrides first.
@@ -254,7 +249,6 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	if upstream != "" {
 		env = append(env, "AETHER_UPSTREAM="+upstream)
 	}
-	env = append(env, wayEnv...)
 	if options.SNI != "" {
 		env = append(env, "AETHER_MASQUE_SNI="+options.SNI)
 	}
@@ -271,37 +265,75 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		env = append(env, "AETHER_NOIZE="+options.Noize)
 	}
 	env = append(env, fingerprintEnvironment(options.Fingerprint)...)
-	child := m.startProcess(m.binary, args, env)
-	if err := child.Start(); err != nil {
-		return "", fmt.Errorf("start WARP engine: %w", err)
-	}
-	done := make(chan error, 1)
-	m.child, m.done, m.endpoint = child, done, endpoint
-	go func() {
-		err := child.Wait()
-		done <- err
-		close(done)
-		m.mu.Lock()
-		if m.child == child {
-			m.child, m.done, m.endpoint = nil, nil, ""
-			m.tunnelReady.Store(false)
-		}
-		m.mu.Unlock()
-	}()
-
 	timeout := options.StartupTimeout
 	if timeout <= 0 {
 		timeout = defaultStartupTimeout
 	}
-	startupCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	if err := m.waitReady(startupCtx, endpoint, done); err != nil {
+	ways := startupWays(options)
+	var lastErr error
+	for _, way := range ways {
+		wayArgs, wayEnv, err := warpWay(way)
+		if err != nil {
+			return "", err
+		}
+		attemptArgs := append(append([]string(nil), args...), wayArgs...)
+		attemptEnv := append(append([]string(nil), env...), wayEnv...)
+		if options.SNI != "" {
+			attemptEnv = append(attemptEnv, "AETHER_MASQUE_SNI="+options.SNI)
+		}
+		noGateway := make(chan struct{}, 1)
+		m.eventMu.Lock()
+		m.noGateway = noGateway
+		m.eventMu.Unlock()
+		m.tunnelReady.Store(false)
+		child := m.startProcess(m.binary, attemptArgs, attemptEnv)
+		if err := child.Start(); err != nil {
+			lastErr = fmt.Errorf("start WARP engine using %s: %w", way, err)
+			continue
+		}
+		done := make(chan error, 1)
+		m.child, m.done, m.endpoint = child, done, endpoint
+		go func() {
+			waitErr := child.Wait()
+			done <- waitErr
+			close(done)
+			m.mu.Lock()
+			if m.child == child {
+				m.child, m.done, m.endpoint = nil, nil, ""
+				m.tunnelReady.Store(false)
+			}
+			m.mu.Unlock()
+		}()
+		startupCtx, cancel := context.WithTimeout(ctx, timeout)
+		err = m.waitTunnelReady(startupCtx, endpoint, done, noGateway)
+		cancel()
+		if err == nil {
+			m.eventMu.Lock()
+			m.noGateway = nil
+			m.eventMu.Unlock()
+			return endpoint, nil
+		}
+		lastErr = fmt.Errorf("WARP startup using %s: %w", way, err)
 		_ = child.Kill()
 		<-done
-		m.child, m.done, m.endpoint = nil, nil, ""
-		return "", fmt.Errorf("WARP engine did not become ready: %w", err)
+		if m.child == child {
+			m.child, m.done, m.endpoint = nil, nil, ""
+		}
+		m.tunnelReady.Store(false)
+		if ctx.Err() != nil {
+			break
+		}
 	}
-	return endpoint, nil
+	m.eventMu.Lock()
+	m.noGateway = nil
+	m.eventMu.Unlock()
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no WARP connection method was available")
+	}
+	return "", lastErr
 }
 
 // Stop terminates the child and waits for it to exit. It is safe to call more
@@ -498,24 +530,40 @@ func probeSOCKS5(ctx context.Context, endpoint string) error {
 	return nil
 }
 
-func (m *Manager) waitReady(ctx context.Context, endpoint string, done <-chan error) error {
+func (m *Manager) waitTunnelReady(ctx context.Context, endpoint string, done <-chan error, noGateway <-chan struct{}) error {
 	ticker := time.NewTicker(readinessInterval)
 	defer ticker.Stop()
 	for {
-		if err := m.probe(ctx, endpoint); err == nil {
-			return nil
+		if m.TunnelReady() {
+			if err := m.probe(ctx, endpoint); err == nil {
+				return nil
+			}
 		}
 		select {
 		case err := <-done:
 			if err == nil {
-				return errors.New("WARP process exited before SOCKS5 became ready")
+				return errors.New("WARP process exited before establishing a MASQUE tunnel")
 			}
-			return fmt.Errorf("WARP process exited before SOCKS5 became ready: %w", err)
+			return fmt.Errorf("WARP process exited before establishing a MASQUE tunnel: %w", err)
+		case <-noGateway:
+			return errors.New("Aether found no usable MASQUE gateway")
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
 		}
 	}
+}
+
+// startupWays keeps explicit user choices fixed. Auto tries the lightweight
+// upstream sequence and avoids a duplicate plain attempt when custom SNI is set.
+func startupWays(options Options) []string {
+	if options.Way != "" {
+		return []string{options.Way}
+	}
+	if options.SNI != "" {
+		return []string{"sni", "fragment", "fragment-fine"}
+	}
+	return []string{"sni", "plain", "fragment", "fragment-fine"}
 }
 
 func withoutEnv(env []string, keys ...string) []string {
