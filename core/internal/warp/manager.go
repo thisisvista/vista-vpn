@@ -148,6 +148,8 @@ type Manager struct {
 	tunnelReady  atomic.Bool
 	startProcess func(binary string, args, env []string) process
 	probe        func(context.Context, string) error
+	eventMu      sync.Mutex
+	noGateway    chan struct{}
 }
 
 // New creates a manager for the pinned Aether executable and private data
@@ -353,13 +355,11 @@ func (m *Manager) Info() Info {
 // TunnelReady reports whether Aether has logged its tunnel-ready event.
 // A successful local SOCKS5 greeting alone is not considered sufficient.
 func (m *Manager) TunnelReady() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.child != nil && m.tunnelReady.Load()
+	return m.tunnelReady.Load()
 }
 
-// noteAetherLine tracks only explicit tunnel lifecycle messages. Aether's
-// local SOCKS5 listener message is not sufficient evidence of gateway reachability.
+// noteAetherLine tracks explicit Aether lifecycle events. Aether emits the
+// SOCKS5 listener message only after establishing its MASQUE tunnel.
 func (m *Manager) noteAetherLine(line string) {
 	lower := strings.ToLower(line)
 	m.infoMu.Lock()
@@ -389,8 +389,18 @@ func (m *Manager) noteAetherLine(line string) {
 		// its MASQUE tunnel has been established. A successful local SOCKS5
 		// greeting alone is not enough to set this state.
 		m.tunnelReady.Store(true)
-	case strings.Contains(lower, "no usable masque gateway"),
-		strings.Contains(lower, "tunnel ended"),
+	case strings.Contains(lower, "no usable masque gateway"):
+		m.tunnelReady.Store(false)
+		m.eventMu.Lock()
+		ch := m.noGateway
+		m.eventMu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+	case strings.Contains(lower, "tunnel ended"),
 		strings.Contains(lower, "reconnecting"):
 		m.tunnelReady.Store(false)
 	}
