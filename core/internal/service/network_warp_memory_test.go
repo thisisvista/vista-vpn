@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
@@ -144,5 +145,24 @@ func TestExplicitWayDoesNotReplaceRememberedAutomaticMethod(t *testing.T) {
 	d.rememberCurrentNetworkWarpSession("plain", warp.Info{Gateway: "162.159.192.3:2408"}, false)
 	if got := d.rememberedCurrentNetworkWarpWay(); got != "fragment" {
 		t.Fatalf("explicit method replaced automatic preference: %q", got)
+	}
+}
+
+func TestNetworkWarpNeedExpiresAfterTwentyFourHours(t *testing.T) {
+	dir := t.TempDir()
+	identity := strings.Repeat("9", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: identity}
+
+	memory := d.readNetworkWarpMemory()
+	memory.Networks[identity] = time.Now().UTC().Add(-23 * time.Hour)
+	d.writeNetworkWarpMemory(memory)
+	if !d.networkNeedsWarp() {
+		t.Fatal("a recent WARP fallback record should still be remembered")
+	}
+
+	memory.Networks[identity] = time.Now().UTC().Add(-25 * time.Hour)
+	d.writeNetworkWarpMemory(memory)
+	if d.networkNeedsWarp() {
+		t.Fatal("an expired WARP fallback record must return to Direct-first")
 	}
 }
