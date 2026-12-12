@@ -294,10 +294,8 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	ways := startupWays(options)
 	var lastErr error
 	for _, way := range ways {
-		if len(options.PreferredGateways) > 0 {
-			if err := writePreferredGateways(m.dataDir, options.PreferredGateways); err != nil {
-				logx.Warn("Aether: could not prepare remembered gateways: %s", logx.Err(err))
-			}
+		if err := writePreferredGateways(m.dataDir, options.PreferredGateways); err != nil {
+			logx.Warn("Aether: could not prepare remembered gateways: %s", logx.Err(err))
 		}
 		wayArgs, wayEnv, err := warpWay(way)
 		if err != nil {
@@ -938,7 +936,11 @@ func writePreferredGateways(dir string, gateways []string) error {
 		}
 	}
 	if len(valid) == 0 {
-		return nil
+		err := os.Remove(filepath.Join(dir, "aether-masque-lastconn.toml"))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "peer = %q\n", valid[0])
