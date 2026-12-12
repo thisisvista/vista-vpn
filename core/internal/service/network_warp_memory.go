@@ -218,7 +218,13 @@ func (d *Daemon) pruneNetworkWarpMemory(memory *networkWarpMemory) {
 
 func validRememberedOperatorSNI(name string) bool {
 	name = strings.TrimSpace(name)
-	if name == "" || len(name) > 253 || !strings.Contains(name, ".") || strings.ContainsAny(name, " ,/:\\\\\\t\\r\\n\\x00") { return false }
+	if name == "" || len(name) > 253 || !strings.Contains(name, ".") { return false }
+	for _, label := range strings.Split(name, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' { return false }
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-') { return false }
+		}
+	}
 	return true
 }
 
