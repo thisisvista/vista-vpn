@@ -171,7 +171,8 @@ func (d *Daemon) rememberCurrentNetworkWarpWay(way string) {
 	}
 	now := time.Now().UTC()
 	memory.Methods[identity] = networkWarpMethod{Way: way, UpdatedAt: now}
-	memory.Networks[identity] = now
+	// A successful WARP prewarm is not evidence that Direct failed.
+	// Only rememberCurrentNetworkNeedsWarp records a network as requiring WARP.
 	d.pruneNetworkWarpMemory(&memory)
 	d.writeNetworkWarpMemory(memory)
 }
@@ -282,5 +283,23 @@ func (d *Daemon) rememberCurrentNetworkWarpSession(way string, info warp.Info, r
 	}
 	memory.Networks[identity] = now
 	d.pruneNetworkWarpMemory(&memory)
+	d.writeNetworkWarpMemory(memory)
+}
+
+ 
+// forgetCurrentNetworkNeedsWarp clears the fallback preference after a real
+// successful Direct connection. Method and gateway history remain available.
+func (d *Daemon) forgetCurrentNetworkNeedsWarp() {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) {
+		return
+	}
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+	memory := d.readNetworkWarpMemory()
+	if _, ok := memory.Networks[identity]; !ok {
+		return
+	}
+	delete(memory.Networks, identity)
 	d.writeNetworkWarpMemory(memory)
 }
