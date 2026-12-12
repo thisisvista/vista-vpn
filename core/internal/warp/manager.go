@@ -55,9 +55,9 @@ type Options struct {
 	// PreferredWay is the last automatically selected method for this network.
 	// An explicit Way always takes precedence.
 	PreferredWay   string
-	// OnReady is called whenever an automatic or explicit method establishes a tunnel.
-	// Callers should persist only the method and a privacy-preserving network key.
-	OnReady        func(string)
+	PreferredGateways []string
+	// OnReady reports a confirmed tunnel and its Aether diagnostics.
+	OnReady        func(string, Info)
 }
 
 type process interface {
@@ -181,6 +181,7 @@ func New(binary, dataDir string) *Manager {
 	}
 	m.startProcess = func(binary string, args, env []string) process {
 		cmd := exec.Command(binary, args...)
+		cmd.Dir = m.dataDir
 		cmd.Env = env
 		output := &aetherOutputWriter{onLine: m.noteAetherLine}
 		cmd.Stdout = output
@@ -293,6 +294,11 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	ways := startupWays(options)
 	var lastErr error
 	for _, way := range ways {
+		if len(options.PreferredGateways) > 0 {
+			if err := writePreferredGateways(m.dataDir, options.PreferredGateways); err != nil {
+				logx.Warn("Aether: could not prepare remembered gateways: %s", logx.Err(err))
+			}
+		}
 		wayArgs, wayEnv, err := warpWay(way)
 		if err != nil {
 			return "", err
@@ -331,8 +337,8 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		if err == nil {
 			m.processStartedAt = time.Now()
 			m.activeWay = way
-			if options.Way == "" && options.OnReady != nil {
-				options.OnReady(way)
+			if options.OnReady != nil {
+				options.OnReady(way, m.Info())
 			}
 			m.startSupervisorLocked(options)
 			return endpoint, nil
@@ -903,4 +909,43 @@ func validateOptions(o Options) error {
 		return fmt.Errorf("unsupported WARP connection way %q", o.Way)
 	}
 	return nil
+}
+
+
+// writePreferredGateways seeds Aether's own last-connection file with a
+// bounded list of previously successful Cloudflare gateway IP endpoints.
+// Aether will try these before scanning for new gateways.
+func writePreferredGateways(dir string, gateways []string) error {
+	valid := make([]string, 0, min(len(gateways), 8))
+	seen := make(map[string]struct{})
+	for _, gateway := range gateways {
+		host, port, err := net.SplitHostPort(strings.TrimSpace(gateway))
+		if err != nil || net.ParseIP(host) == nil {
+			continue
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			continue
+		}
+		canonical := net.JoinHostPort(net.ParseIP(host).String(), strconv.Itoa(n))
+		if _, ok := seen[canonical]; ok {
+			continue
+		}
+		seen[canonical] = struct{}{}
+		valid = append(valid, canonical)
+		if len(valid) == 8 {
+			break
+		}
+	}
+	if len(valid) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "peer = %q\n", valid[0])
+	b.WriteString("recent = [\n")
+	for _, gateway := range valid {
+		fmt.Fprintf(&b, "    %q,\n", gateway)
+	}
+	b.WriteString("]\n")
+	return securefile.WritePrivate(filepath.Join(dir, "aether-masque-lastconn.toml"), []byte(b.String()))
 }
