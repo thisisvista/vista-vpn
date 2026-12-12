@@ -303,8 +303,16 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		}
 		attemptArgs := append(append([]string(nil), args...), wayArgs...)
 		attemptEnv := append(append([]string(nil), env...), wayEnv...)
-		if options.SNI != "" {
-			attemptEnv = append(attemptEnv, "AETHER_MASQUE_SNI="+options.SNI)
+		if way == "sni" {
+			selectedSNI, probeErr := chooseAutomaticSNI(startupCtx, options)
+			if probeErr != nil {
+				lastErr = fmt.Errorf("select WARP SNI: %w", probeErr)
+				logx.Warn("Aether: automatic SNI probe failed; trying the next connection method: %s", logx.Err(probeErr))
+				continue
+			}
+			attemptEnv = withoutEnv(attemptEnv, "AETHER_MASQUE_SNI")
+			attemptEnv = append(attemptEnv, "AETHER_MASQUE_SNI="+selectedSNI)
+			logx.Info("Aether: selected SNI %s after direct TLS probes", selectedSNI)
 		}
 		noGateway := make(chan struct{}, 1)
 		m.eventMu.Lock()
