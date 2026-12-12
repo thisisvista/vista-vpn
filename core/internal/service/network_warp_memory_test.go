@@ -199,3 +199,28 @@ func TestDirectRecoveryClearsOnlyWARPNeedPreference(t *testing.T) {
 		t.Fatalf("Direct recovery erased gateway history: %d", got)
 	}
 }
+
+func TestRememberedOperatorSNIIsHashedScopedAndExpires(t *testing.T) {
+	dir := t.TempDir()
+	key := strings.Repeat("e", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}}
+	d.rememberOperatorSNI(key, "nodejs.org")
+	if got := d.rememberedOperatorSNI(key); got != "nodejs.org" { t.Fatalf("remembered SNI = %q", got) }
+	if got := d.rememberedOperatorSNI(strings.Repeat("f", 64)); got != "" { t.Fatalf("SNI leaked across operators: %q", got) }
+	memory := d.readNetworkWarpMemory()
+	entry := memory.OperatorSNIs[key]
+	entry.UpdatedAt = time.Now().Add(-rememberedOperatorSNIAge - time.Hour)
+	memory.OperatorSNIs[key] = entry
+	d.writeNetworkWarpMemory(memory)
+	if got := d.rememberedOperatorSNI(key); got != "" { t.Fatalf("expired SNI = %q, want empty", got) }
+}
+func TestRememberOperatorSNIDropsInvalidNames(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}}
+	d.rememberOperatorSNI(strings.Repeat("a", 64), "https://bad.example/path")
+	if got := d.rememberedOperatorSNI(strings.Repeat("a", 64)); got != "" { t.Fatalf("invalid SNI persisted: %q", got) }
+}
+func TestOperatorKeyFromASNIsOpaqueAndStable(t *testing.T) {
+	first := operatorKeyFromASN("12345")
+	if len(first) != 64 || first == "12345" || first != operatorKeyFromASN("12345") { t.Fatalf("unexpected operator digest %q", first) }
+	if first == operatorKeyFromASN("54321") { t.Fatal("different ASNs produced the same operator digest") }
+}
