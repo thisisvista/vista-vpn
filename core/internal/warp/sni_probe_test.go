@@ -28,6 +28,17 @@ func TestChooseAutomaticSNIPrefersConfiguredOrder(t *testing.T) {
 	}
 }
 
+func TestChooseAutomaticSNIPrefersRememberedOperatorName(t *testing.T) {
+	old := probeAutomaticSNI
+	defer func() { probeAutomaticSNI = old }()
+	probeAutomaticSNI = func(_ context.Context, _, name string) error {
+		if name == "nodejs.org" || name == "openai.com" { return nil }
+		return errors.New("blocked")
+	}
+	got, err := chooseAutomaticSNI(context.Background(), Options{PreferredSNI: "nodejs.org"})
+	if err != nil { t.Fatal(err) }
+	if got != "nodejs.org" { t.Fatalf("selected SNI = %q, want remembered nodejs.org", got) }
+}
 func TestChooseAutomaticSNIFailsWhenEveryNameIsBlocked(t *testing.T) {
 	old := probeAutomaticSNI
 	defer func() { probeAutomaticSNI = old }()
