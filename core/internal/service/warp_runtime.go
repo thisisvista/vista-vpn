@@ -222,6 +222,7 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 			}
 			options.OnReady = func(way string, info warp.Info) {
 				d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
+				if options.OperatorKey != "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
 			}
 			_, err = manager.Start(startCtx, options)
 		}
