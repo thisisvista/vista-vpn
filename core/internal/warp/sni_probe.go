@@ -69,11 +69,24 @@ func chooseAutomaticSNI(ctx context.Context, options Options) (string, error) {
 		return options.SNI, nil
 	}
 	gateway := automaticSNIGateway(options)
-	candidates := make([]string, 0, len(automaticSNINames)+1)
-	if validAutomaticSNI(options.PreferredSNI) { candidates = append(candidates, options.PreferredSNI) }
-	for _, name := range automaticSNINames { if name != options.PreferredSNI { candidates = append(candidates, name) } }
 	probeCtx, cancel := context.WithTimeout(ctx, automaticSNIProbeTimeout)
 	defer cancel()
+
+	// A remembered name belongs to this operator/network profile. Probe it
+	// first and use it immediately when it still works; only fall back to the
+	// built-in list when that remembered choice has stopped working.
+	if validAutomaticSNI(options.PreferredSNI) {
+		if err := probeAutomaticSNI(probeCtx, gateway, options.PreferredSNI); err == nil {
+			return options.PreferredSNI, nil
+		}
+	}
+
+	candidates := make([]string, 0, len(automaticSNINames))
+	for _, name := range automaticSNINames {
+		if name != options.PreferredSNI {
+			candidates = append(candidates, name)
+		}
+	}
 
 	type result struct {
 		index int
