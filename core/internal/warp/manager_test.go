@@ -547,3 +547,18 @@ func TestWritePreferredGatewaysCreatesAetherLastConnectionFile(t *testing.T) {
 		t.Fatalf("invalid or duplicate gateway was written: %q", got)
 	}
 }
+
+
+func TestWriteEmptyPreferredGatewaysClearsPreviousNetwork(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "aether-masque-lastconn.toml")
+	if err := os.WriteFile(path, []byte("peer = \"162.159.192.2:2408\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePreferredGateways(dir, nil); err != nil {
+		t.Fatalf("writePreferredGateways with empty history: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("previous network gateway file remains, stat err=%v", err)
+	}
+}
