@@ -281,7 +281,6 @@ func (d *Daemon) rememberCurrentNetworkWarpSession(way string, info warp.Info, r
 		}
 		memory.Methods[identity] = networkWarpMethod{Way: way, UpdatedAt: now}
 	}
-	memory.Networks[identity] = now
 	d.pruneNetworkWarpMemory(&memory)
 	d.writeNetworkWarpMemory(memory)
 }
