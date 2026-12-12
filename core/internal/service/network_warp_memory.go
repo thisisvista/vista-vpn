@@ -31,11 +31,17 @@ type networkWarpGateway struct {
 	WorkedAt time.Time `json:"worked_at"`
 }
 
+type networkWarpSNI struct { Name string `json:"name"`; UpdatedAt time.Time `json:"updated_at"` }
+
+const rememberedOperatorSNIAge = 30 * 24 * time.Hour
+const maxRememberedOperators = 32
+
 type networkWarpMemory struct {
 	Version  int                             `json:"version"`
 	Networks map[string]time.Time            `json:"networks"`
 	Methods  map[string]networkWarpMethod    `json:"methods,omitempty"`
 	Gateways map[string][]networkWarpGateway `json:"gateways,omitempty"`
+	OperatorSNIs map[string]networkWarpSNI `json:"operator_snis,omitempty"`
 }
 
 func validNetworkIdentity(identity string) bool {
@@ -67,7 +73,8 @@ func (d *Daemon) readNetworkWarpMemory() networkWarpMemory {
 		Networks: make(map[string]time.Time),
 		Methods: make(map[string]networkWarpMethod),
 		Gateways: make(map[string][]networkWarpGateway),
-	}
+		OperatorSNIs: make(map[string]networkWarpSNI),
+}
 	data, err := os.ReadFile(filepath.Join(d.paths.Dir, networkWarpMemoryFile))
 	if err != nil {
 		return memory
@@ -85,6 +92,7 @@ func (d *Daemon) readNetworkWarpMemory() networkWarpMemory {
 	if saved.Gateways != nil {
 		memory.Gateways = saved.Gateways
 	}
+	if saved.OperatorSNIs != nil { memory.OperatorSNIs = saved.OperatorSNIs }
 	return memory
 }
 
@@ -206,6 +214,32 @@ func (d *Daemon) pruneNetworkWarpMemory(memory *networkWarpMemory) {
 	}
 }
 
+
+
+func (d *Daemon) rememberedOperatorSNI(operatorKey string) string {
+	if !validNetworkIdentity(operatorKey) { return "" }
+	entry, ok := d.readNetworkWarpMemory().OperatorSNIs[operatorKey]
+	if !ok || !validAutomaticSNI(entry.Name) || entry.UpdatedAt.IsZero() { return "" }
+	age := time.Since(entry.UpdatedAt)
+	if age < 0 || age > rememberedOperatorSNIAge { return "" }
+	return entry.Name
+}
+func (d *Daemon) rememberOperatorSNI(operatorKey, name string) {
+	if !validNetworkIdentity(operatorKey) || !validAutomaticSNI(name) { return }
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+	memory := d.readNetworkWarpMemory()
+	if memory.OperatorSNIs == nil { memory.OperatorSNIs = make(map[string]networkWarpSNI) }
+	memory.OperatorSNIs[operatorKey] = networkWarpSNI{Name:name, UpdatedAt:time.Now().UTC()}
+	if len(memory.OperatorSNIs) > maxRememberedOperators {
+		type item struct { key string; at time.Time }
+		items := make([]item,0,len(memory.OperatorSNIs))
+		for key, entry := range memory.OperatorSNIs { items=append(items,item{key,entry.UpdatedAt}) }
+		sort.Slice(items,func(i,j int) bool { return items[i].at.Before(items[j].at) })
+		for _, old := range items[:len(items)-maxRememberedOperators] { delete(memory.OperatorSNIs,old.key) }
+	}
+	d.writeNetworkWarpMemory(memory)
+}
 
 // validRememberedGateway accepts only literal IP:port endpoints from Aether.
 func validRememberedGateway(address string) bool {
