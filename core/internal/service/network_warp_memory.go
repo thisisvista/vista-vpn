@@ -177,6 +177,7 @@ func (d *Daemon) pruneNetworkWarpMemory(memory *networkWarpMemory) {
 		for _, old := range entries[:len(entries)-maxRememberedNetworks] {
 			delete(memory.Networks, old.key)
 			delete(memory.Methods, old.key)
+			delete(memory.Gateways, old.key)
 		}
 	}
 	if len(memory.Methods) > maxRememberedNetworks {
