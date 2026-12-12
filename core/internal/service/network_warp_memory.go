@@ -19,6 +19,7 @@ const networkWarpMemoryFile = "network-warp.json"
 const maxRememberedNetworks = 32
 const maxRememberedGateways = 24
 const rememberedGatewayAge = 30 * 24 * time.Hour
+const rememberedWarpNeedAge = 24 * time.Hour
 
 type networkWarpMethod struct {
 	Way       string    `json:"way"`
@@ -108,8 +109,14 @@ func (d *Daemon) networkNeedsWarp() bool {
 	if json.Unmarshal(data, &memory) != nil || memory.Version != 1 {
 		return false
 	}
-	_, ok := memory.Networks[identity]
-	return ok
+	recordedAt, ok := memory.Networks[identity]
+	if !ok || recordedAt.IsZero() {
+		return false
+	}
+	age := time.Since(recordedAt)
+	// Match Arman's 24-hour direct-failure memory: a network that once
+	// needed WARP must be tried Direct-first again after the recovery window.
+	return age >= 0 && age <= rememberedWarpNeedAge
 }
 
 // rememberCurrentNetworkNeedsWarp stores only Android's SHA-256 fingerprint,
