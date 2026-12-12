@@ -517,3 +517,33 @@ func TestSupervisorWaitsUntilNetworkReturns(t *testing.T) {
 		t.Fatal("supervisor did not resume after network recovery")
 	}
 }
+
+
+func TestWritePreferredGatewaysCreatesAetherLastConnectionFile(t *testing.T) {
+	dir := t.TempDir()
+	err := writePreferredGateways(dir, []string{
+		"162.159.192.2:2408",
+		"not-an-ip:2408",
+		"162.159.192.3:2408",
+		"162.159.192.2:2408",
+	})
+	if err != nil {
+		t.Fatalf("writePreferredGateways: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "aether-masque-lastconn.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+	for _, want := range []string{
+		"peer = \"162.159.192.2:2408\"",
+		"\"162.159.192.3:2408\"",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("last connection file %q missing %q", got, want)
+		}
+	}
+	if strings.Contains(got, "not-an-ip") || strings.Count(got, "162.159.192.2:2408") != 2 {
+		t.Fatalf("invalid or duplicate gateway was written: %q", got)
+	}
+}
