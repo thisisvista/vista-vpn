@@ -69,6 +69,9 @@ func chooseAutomaticSNI(ctx context.Context, options Options) (string, error) {
 		return options.SNI, nil
 	}
 	gateway := automaticSNIGateway(options)
+	candidates := make([]string, 0, len(automaticSNINames)+1)
+	if validAutomaticSNI(options.PreferredSNI) { candidates = append(candidates, options.PreferredSNI) }
+	for _, name := range candidates { if name != options.PreferredSNI { candidates = append(candidates, name) } }
 	probeCtx, cancel := context.WithTimeout(ctx, automaticSNIProbeTimeout)
 	defer cancel()
 
@@ -76,7 +79,7 @@ func chooseAutomaticSNI(ctx context.Context, options Options) (string, error) {
 		index int
 		err   error
 	}
-	results := make(chan result, len(automaticSNINames))
+	results := make(chan result, len(candidates))
 	var wg sync.WaitGroup
 	for i, name := range automaticSNINames {
 		wg.Add(1)
@@ -90,13 +93,13 @@ func chooseAutomaticSNI(ctx context.Context, options Options) (string, error) {
 		close(results)
 	}()
 
-	success := make([]bool, len(automaticSNINames))
+	success := make([]bool, len(candidates))
 	for {
 		select {
 		case <-probeCtx.Done():
 			for i, ok := range success {
 				if ok {
-					return automaticSNINames[i], nil
+					return candidates[i], nil
 				}
 			}
 			return "", fmt.Errorf("automatic SNI probe timed out for %s: %w", gateway, probeCtx.Err())
