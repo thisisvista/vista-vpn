@@ -817,7 +817,7 @@ func warpWay(name string) ([]string, []string, error) {
 	case "", "plain":
 		return nil, nil, nil
 	case "sni":
-		return nil, []string{"AETHER_MASQUE_SNI=android.chat.openai.com,openai.com,chatgpt.com,grok.com,nodejs.org,hubspot.com"}, nil
+		return nil, []string{"AETHER_MASQUE_SNI=android.chat.openai.com"}, nil
 	case "fragment":
 		return []string{"--fragment", "--fragment-size", "100-200", "--fragment-delay", "1-3"}, []string{"AETHER_MASQUE_H2_FRAGMENT_SNI=1"}, nil
 	case "fragment-fine":
