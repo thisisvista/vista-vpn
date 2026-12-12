@@ -331,7 +331,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		if err == nil {
 			m.processStartedAt = time.Now()
 			m.activeWay = way
-			if options.OnReady != nil {
+			if options.Way == "" && options.OnReady != nil {
 				options.OnReady(way)
 			}
 			m.startSupervisorLocked(options)
