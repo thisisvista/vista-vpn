@@ -58,3 +58,49 @@ func TestNetworkWarpMemoryPersistsAcrossDaemonRestart(t *testing.T) {
 		t.Fatal("persisted WARP preference must not apply to a different network")
 	}
 }
+
+
+func TestRememberedWarpMethodIsScopedToNetwork(t *testing.T) {
+	dir := t.TempDir()
+	firstID := strings.Repeat("a", 64)
+	secondID := strings.Repeat("b", 64)
+	first := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: firstID}
+	second := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: secondID}
+
+	first.rememberCurrentNetworkWarpWay("fragment")
+	if got := first.rememberedCurrentNetworkWarpWay(); got != "fragment" {
+		t.Fatalf("first network remembered method = %q, want fragment", got)
+	}
+	if got := second.rememberedCurrentNetworkWarpWay(); got != "" {
+		t.Fatalf("second network inherited another network's method %q", got)
+	}
+	second.rememberCurrentNetworkWarpWay("sni")
+	if got := first.rememberedCurrentNetworkWarpWay(); got != "fragment" {
+		t.Fatalf("first network method changed to %q", got)
+	}
+	if got := second.rememberedCurrentNetworkWarpWay(); got != "sni" {
+		t.Fatalf("second network remembered method = %q, want sni", got)
+	}
+}
+
+func TestRememberedWarpMethodPreservesLegacyMemoryAndRejectsInvalid(t *testing.T) {
+	dir := t.TempDir()
+	identity := strings.Repeat("c", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: identity}
+	d.rememberCurrentNetworkNeedsWarp()
+
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "" {
+		t.Fatalf("unexpected method before one succeeds: %q", got)
+	}
+	d.rememberCurrentNetworkWarpWay("not-a-method")
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "" {
+		t.Fatalf("invalid method was persisted as %q", got)
+	}
+	d.rememberCurrentNetworkWarpWay("plain")
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "plain" {
+		t.Fatalf("remembered method = %q, want plain", got)
+	}
+	if !d.networkNeedsWarp() {
+		t.Fatal("saving method removed the existing WARP network preference")
+	}
+}
