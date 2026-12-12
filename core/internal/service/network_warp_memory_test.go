@@ -1,8 +1,11 @@
 package service
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 func TestNetworkWarpMemoryIsScopedToFingerprint(t *testing.T) {
@@ -102,5 +105,39 @@ func TestRememberedWarpMethodPreservesLegacyMemoryAndRejectsInvalid(t *testing.T
 	}
 	if !d.networkNeedsWarp() {
 		t.Fatal("saving method removed the existing WARP network preference")
+	}
+}
+
+
+func TestRememberedGatewaysAreScopedAndBounded(t *testing.T) {
+	dir := t.TempDir()
+	identity := strings.Repeat("e", 64)
+	other := strings.Repeat("f", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: identity}
+	d.rememberCurrentNetworkWarpSession("fragment", warp.Info{Gateway: "162.159.192.2:2408"}, true)
+	d.rememberCurrentNetworkWarpSession("sni", warp.Info{Gateway: "162.159.192.3:2408"}, true)
+	got := d.rememberedCurrentNetworkWarpGateways()
+	if len(got) != 2 || got[0] != "162.159.192.3:2408" || got[1] != "162.159.192.2:2408" {
+		t.Fatalf("remembered gateways = %#v", got)
+	}
+	d.networkIdentity = other
+	if got := d.rememberedCurrentNetworkWarpGateways(); len(got) != 0 {
+		t.Fatalf("gateways leaked to another network: %#v", got)
+	}
+	d.networkIdentity = identity
+	for i := 10; i < 40; i++ {
+		d.rememberCurrentNetworkWarpSession("plain", warp.Info{Gateway: fmt.Sprintf("162.159.192.%d:2408", i)}, false)
+	}
+	if got := d.rememberedCurrentNetworkWarpGateways(); len(got) != maxRememberedGateways {
+		t.Fatalf("gateway history length = %d, want %d", len(got), maxRememberedGateways)
+	}
+}
+
+func TestExplicitWayDoesNotReplaceRememberedAutomaticMethod(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}, networkIdentity: strings.Repeat("a", 64)}
+	d.rememberCurrentNetworkWarpSession("fragment", warp.Info{Gateway: "162.159.192.2:2408"}, true)
+	d.rememberCurrentNetworkWarpSession("plain", warp.Info{Gateway: "162.159.192.3:2408"}, false)
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "fragment" {
+		t.Fatalf("explicit method replaced automatic preference: %q", got)
 	}
 }
