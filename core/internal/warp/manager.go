@@ -11,11 +11,13 @@ import (
 	"io"
 	"net"
 	"net/url"
+	"strconv"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	xproxy "golang.org/x/net/proxy"
@@ -42,6 +44,20 @@ type Options struct {
 	StartupTimeout time.Duration
 	ScanMode       string
 	UpstreamURL    string
+	SNI            string
+	IP             string
+	Endpoint       string
+	MTU            int
+	Transport      string
+	Noize          string
+	Fingerprint    string
+	Way            string
+	// PreferredWay is the last automatically selected method for this network.
+	// An explicit Way always takes precedence.
+	PreferredWay   string
+	PreferredGateways []string
+	// OnReady reports a confirmed tunnel and its Aether diagnostics.
+	OnReady        func(string, Info)
 }
 
 type process interface {
@@ -70,6 +86,7 @@ func (p *commandProcess) Kill() error { return p.cmd.Process.Kill() }
 type aetherOutputWriter struct {
 	mu      sync.Mutex
 	pending []byte
+	onLine  func(string)
 }
 
 func (w *aetherOutputWriter) Write(p []byte) (int, error) {
@@ -103,6 +120,9 @@ func (w *aetherOutputWriter) logLine(line string) {
 	if line == "" {
 		return
 	}
+	if w.onLine != nil {
+		w.onLine(line)
+	}
 	lower := strings.ToLower(line)
 	if strings.Contains(line, "[-]") || strings.Contains(lower, "failed") ||
 		strings.Contains(lower, "error") || strings.Contains(lower, "timeout") ||
@@ -114,38 +134,66 @@ func (w *aetherOutputWriter) logLine(line string) {
 }
 
 // Manager owns at most one Aether child process.
+type Info struct {
+	Gateway string
+	Exit    string
+	Colo    string
+	Latency string
+}
+
+// Manager owns at most one Aether child process.
 type Manager struct {
 	mu           sync.Mutex
+	infoMu       sync.Mutex
+	info         Info
 	binary       string
 	dataDir      string
 	child        process
 	done         chan error
 	endpoint     string
+	tunnelReady  atomic.Bool
 	startProcess func(binary string, args, env []string) process
 	probe        func(context.Context, string) error
+	eventMu      sync.Mutex
+	noGateway    chan struct{}
+	supervisorCancel context.CancelFunc
+	supervisorDone chan struct{}
+	supervisorActive bool
+	restartDelay func(int) time.Duration
+	processStartedAt time.Time
+	activeWay        string
+	shortTunnelCuts  int
+	networkMu        sync.Mutex
+	networkAvailable bool
+	networkChanged   chan struct{}
 }
 
 // New creates a manager for the pinned Aether executable and private data
 // directory. It does not start the engine.
 func New(binary, dataDir string) *Manager {
-	return &Manager{
+	m := &Manager{
 		binary:  binary,
 		dataDir: dataDir,
-		startProcess: func(binary string, args, env []string) process {
-			cmd := exec.Command(binary, args...)
-			cmd.Env = env
-			output := &aetherOutputWriter{}
-			cmd.Stdout = output
-			cmd.Stderr = output
-			return &commandProcess{cmd: cmd, output: output}
-		},
-		probe: probeSOCKS5,
+		probe:   probeSOCKS5,
+		restartDelay: defaultRestartDelay,
+		networkAvailable: true,
+		networkChanged: make(chan struct{}, 1),
 	}
+	m.startProcess = func(binary string, args, env []string) process {
+		cmd := exec.Command(binary, args...)
+		cmd.Dir = m.dataDir
+		cmd.Env = env
+		output := &aetherOutputWriter{onLine: m.noteAetherLine}
+		cmd.Stdout = output
+		cmd.Stderr = output
+		return &commandProcess{cmd: cmd, output: output}
+	}
+	return m
 }
 
-// Start launches Aether and waits until its local SOCKS5 endpoint completes a
-// no-auth SOCKS5 greeting. ctx bounds this startup attempt; Stop owns the
-// process lifetime after Start returns.
+// Start tries the selected Aether method (or the ordered Auto methods) until
+// Aether reports an established MASQUE tunnel and the local SOCKS5 endpoint
+// responds. The startup deadline covers the complete fallback sequence.
 func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -163,6 +211,9 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if err := validateOptions(options); err != nil {
+		return "", err
+	}
 	scan := options.ScanMode
 	if scan == "" {
 		scan = "balanced"
@@ -173,73 +224,173 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		return "", fmt.Errorf("unsupported WARP scan mode %q", scan)
 	}
 
+	m.tunnelReady.Store(false)
+	m.infoMu.Lock()
+	m.info = Info{}
+	m.infoMu.Unlock()
 	endpoint, err := reserveLoopbackEndpoint()
 	if err != nil {
 		return "", fmt.Errorf("reserve WARP loopback endpoint: %w", err)
 	}
+	transport := options.Transport
+	if transport == "" {
+		transport = "h2"
+	}
 	args := []string{
 		"--masque",
+		"--" + transport,
 		"--bind", endpoint,
 		"--config", filepath.Join(m.dataDir, "aether.toml"),
 		"--masque-config", filepath.Join(m.dataDir, "aether-masque.toml"),
 		"--scan", scan,
-		"--noize", "firewall",
 		"--quick-reconnect",
 		"--dual",
 		"--startup-secs", defaultAetherStartupSecs,
 	}
-	// Use MASQUE over HTTP/2 for both direct and proxied starts. Many
-	// mobile carriers filter QUIC/UDP even when ordinary TCP works; Direct
-	// remains the first route for Mozilla, but WARP itself must use TCP so
-	// it can recover on those networks too.
-	args = append(args, "--h2")
+	noize := options.Noize
+	if noize == "" {
+		noize = "firewall"
+	}
+	if transport == "h3" {
+		args = append(args, "--noize", noize)
+	}
 
-	env := withoutEnv(os.Environ(), "AETHER_UPSTREAM")
+	// Credentials and manual engine settings travel in the environment,
+	// never in argv. Remove inherited AETHER_* overrides first.
+	env := withoutEnv(os.Environ(),
+		"AETHER_UPSTREAM", "AETHER_MASQUE_SNI", "AETHER_IP", "AETHER_PEER",
+		"AETHER_MASQUE_MTU", "AETHER_NOIZE", "AETHER_SCAN",
+		"AETHER_TLS_CIPHERS", "AETHER_TLS13_CIPHERS", "AETHER_TLS_GROUPS",
+		"AETHER_TLS_KEY_SHARES", "AETHER_TLS_SIGALGS", "AETHER_TLS_CERT_COMPRESSION",
+		"AETHER_TLS_ALPS", "AETHER_TLS_TRUST_ANCHORS", "AETHER_TLS_SERVER_PADDING",
+		"AETHER_ENABLE_GREASE_SIGALGS", "AETHER_ENABLE_ECH_GREASE",
+		"AETHER_DISABLE_GREASE", "AETHER_DISABLE_SESSION_TICKET",
+		"AETHER_DISABLE_EXTENSION_PERMUTATION", "AETHER_MASQUE_H2_FRAGMENT_SNI")
 	if upstream != "" {
 		env = append(env, "AETHER_UPSTREAM="+upstream)
 	}
-	child := m.startProcess(m.binary, args, env)
-	if err := child.Start(); err != nil {
-		return "", fmt.Errorf("start WARP engine: %w", err)
+	if options.SNI != "" {
+		env = append(env, "AETHER_MASQUE_SNI="+options.SNI)
 	}
-	done := make(chan error, 1)
-	m.child, m.done, m.endpoint = child, done, endpoint
-	go func() {
-		err := child.Wait()
-		done <- err
-		close(done)
-		m.mu.Lock()
-		if m.child == child {
-			m.child, m.done, m.endpoint = nil, nil, ""
-		}
-		m.mu.Unlock()
-	}()
-
+	if options.IP != "" {
+		env = append(env, "AETHER_IP="+options.IP)
+	}
+	if options.Endpoint != "" {
+		env = append(env, "AETHER_PEER="+options.Endpoint)
+	}
+	if options.MTU != 0 {
+		env = append(env, fmt.Sprintf("AETHER_MASQUE_MTU=%d", options.MTU))
+	}
+	if transport == "h3" && options.Noize != "" {
+		env = append(env, "AETHER_NOIZE="+options.Noize)
+	}
+	env = append(env, fingerprintEnvironment(options.Fingerprint)...)
 	timeout := options.StartupTimeout
 	if timeout <= 0 {
 		timeout = defaultStartupTimeout
 	}
-	startupCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	if err := m.waitReady(startupCtx, endpoint, done); err != nil {
+	startupCtx, startupCancel := context.WithTimeout(ctx, timeout)
+	defer startupCancel()
+	ways := startupWays(options)
+	var lastErr error
+	for _, way := range ways {
+		if err := writePreferredGateways(m.dataDir, options.PreferredGateways); err != nil {
+			logx.Warn("Aether: could not prepare remembered gateways: %s", logx.Err(err))
+		}
+		wayArgs, wayEnv, err := warpWay(way)
+		if err != nil {
+			return "", err
+		}
+		attemptArgs := append(append([]string(nil), args...), wayArgs...)
+		attemptEnv := append(append([]string(nil), env...), wayEnv...)
+		if way == "sni" {
+			selectedSNI, probeErr := chooseAutomaticSNI(startupCtx, options)
+			if probeErr != nil {
+				lastErr = fmt.Errorf("select WARP SNI: %w", probeErr)
+				logx.Warn("Aether: automatic SNI probe failed; trying the next connection method: %s", logx.Err(probeErr))
+				continue
+			}
+			attemptEnv = withoutEnv(attemptEnv, "AETHER_MASQUE_SNI")
+			attemptEnv = append(attemptEnv, "AETHER_MASQUE_SNI="+selectedSNI)
+			logx.Info("Aether: selected SNI %s after direct TLS probes", selectedSNI)
+		}
+		noGateway := make(chan struct{}, 1)
+		m.eventMu.Lock()
+		m.noGateway = noGateway
+		m.eventMu.Unlock()
+		m.tunnelReady.Store(false)
+		child := m.startProcess(m.binary, attemptArgs, attemptEnv)
+		if err := child.Start(); err != nil {
+			lastErr = fmt.Errorf("start WARP engine using %s: %w", way, err)
+			continue
+		}
+		done := make(chan error, 1)
+		m.child, m.done, m.endpoint = child, done, endpoint
+		go func() {
+			waitErr := child.Wait()
+			// Publish process exit before taking m.mu: Start holds that mutex
+			// while waiting for startup failures to be reaped.
+			done <- waitErr
+			close(done)
+			m.mu.Lock()
+			if m.child == child {
+				m.child, m.done, m.endpoint = nil, nil, ""
+				m.tunnelReady.Store(false)
+			}
+			m.mu.Unlock()
+		}()
+		err = m.waitTunnelReady(startupCtx, endpoint, done, noGateway)
+		if err == nil {
+			m.processStartedAt = time.Now()
+			m.activeWay = way
+			if options.OnReady != nil {
+				options.OnReady(way, m.Info())
+			}
+			m.startSupervisorLocked(options)
+			return endpoint, nil
+		}
+		lastErr = fmt.Errorf("WARP startup using %s: %w", way, err)
 		_ = child.Kill()
 		<-done
-		m.child, m.done, m.endpoint = nil, nil, ""
-		return "", fmt.Errorf("WARP engine did not become ready: %w", err)
+		if m.child == child {
+			m.child, m.done, m.endpoint = nil, nil, ""
+		}
+		m.tunnelReady.Store(false)
+		if startupCtx.Err() != nil {
+			break
+		}
 	}
-	return endpoint, nil
+	m.eventMu.Lock()
+	m.noGateway = nil
+	m.eventMu.Unlock()
+	if startupCtx.Err() != nil {
+		return "", startupCtx.Err()
+	}
+	if lastErr == nil {
+		lastErr = errors.New("no WARP connection method was available")
+	}
+	return "", lastErr
 }
 
 // Stop terminates the child and waits for it to exit. It is safe to call more
 // than once; a stopped engine returns ErrNotRunning.
 func (m *Manager) Stop() error {
 	m.mu.Lock()
+	if m.supervisorCancel != nil {
+		m.supervisorCancel()
+	}
+	supervisorDone := m.supervisorDone
 	child, done := m.child, m.done
 	if child == nil {
 		m.mu.Unlock()
+		if supervisorDone != nil {
+			<-supervisorDone
+			return nil
+		}
 		return ErrNotRunning
 	}
 	m.endpoint = ""
+	m.tunnelReady.Store(false)
 	m.mu.Unlock()
 
 	if err := child.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
@@ -247,13 +398,168 @@ func (m *Manager) Stop() error {
 		case <-done:
 			// The child may have exited between the caller's state check
 			// and Kill. A completed Wait means there is nothing left to stop.
-			return nil
 		case <-time.After(2 * time.Second):
 			return fmt.Errorf("stop WARP engine: %w", err)
 		}
+	} else {
+		<-done
 	}
-	<-done
+	m.mu.Lock()
+	if m.child == child {
+		m.child, m.done, m.endpoint = nil, nil, ""
+		m.tunnelReady.Store(false)
+	}
+	m.mu.Unlock()
+	if supervisorDone != nil {
+		<-supervisorDone
+	}
 	return nil
+}
+
+// defaultRestartDelay follows Arman's bounded restart backoff.
+func defaultRestartDelay(attempt int) time.Duration {
+	steps := [...]time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute}
+	if attempt < 0 {
+		attempt = 0
+	}
+	if attempt >= len(steps) {
+		attempt = len(steps) - 1
+	}
+	return steps[attempt]
+}
+
+// startSupervisorLocked starts one lifetime supervisor. Start holds m.mu.
+func (m *Manager) startSupervisorLocked(options Options) {
+	if m.supervisorActive {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	m.supervisorCancel, m.supervisorDone, m.supervisorActive = cancel, done, true
+	go m.supervise(ctx, options, done)
+}
+
+// supervise restarts Aether after an unexpected exit or a lost MASQUE
+// gateway. Aether handles ordinary in-process reconnects itself.
+func (m *Manager) supervise(ctx context.Context, options Options, finished chan struct{}) {
+	defer func() {
+		m.mu.Lock()
+		m.supervisorCancel, m.supervisorDone, m.supervisorActive = nil, nil, false
+		m.mu.Unlock()
+		close(finished)
+	}()
+	attempt := 0
+	for {
+		m.mu.Lock()
+		child, processDone, startedAt := m.child, m.done, m.processStartedAt
+		m.eventMu.Lock()
+		noGateway := m.noGateway
+		m.eventMu.Unlock()
+		m.mu.Unlock()
+
+		if child == nil || processDone == nil {
+			select {
+			case <-ctx.Done():
+				return
+			default:
+			}
+		} else {
+			select {
+			case <-ctx.Done():
+				return
+			case <-processDone:
+			case <-noGateway:
+				_ = child.Kill()
+				<-processDone
+			}
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		// Only judge a short tunnel while the physical network is up. A
+		// process that exits during an outage must not count against its method.
+		if !m.waitForNetwork(ctx) {
+			return
+		}
+		lifetime := time.Since(startedAt)
+		if !startedAt.IsZero() && lifetime >= 5*time.Minute {
+			attempt = 0
+			m.shortTunnelCuts = 0
+		} else if !startedAt.IsZero() && lifetime < time.Minute && options.Way == "" {
+			m.shortTunnelCuts++
+			if m.shortTunnelCuts >= 3 {
+				if next := nextAutomaticWay(m.activeWay, options); next != "" {
+					options.PreferredWay = next
+					logx.Warn("Aether: rotating automatic tunnel method after three short-lived connections; next=%s", next)
+				}
+				m.shortTunnelCuts = 0
+			}
+		}
+		delay := m.restartDelay
+		if delay == nil {
+			delay = defaultRestartDelay
+		}
+		timer := time.NewTimer(delay(attempt))
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				<-timer.C
+			}
+			return
+		case <-timer.C:
+		case <-m.networkChanged:
+			if !timer.Stop() {
+				select { case <-timer.C: default: }
+			}
+			if !m.waitForNetwork(ctx) {
+				return
+			}
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if _, err := m.Start(ctx, options); err != nil {
+			logx.Warn("Aether supervisor restart failed attempt=%d err=%s", attempt+1, logx.Err(err))
+			attempt++
+			continue
+		}
+		attempt++
+	}
+}
+
+
+ // SetNetworkAvailable informs the supervisor about the underlying physical
+ // network. When offline, automatic restarts wait without penalizing a tunnel
+ // method; reconnecting releases the wait immediately.
+func (m *Manager) SetNetworkAvailable(available bool) {
+	m.networkMu.Lock()
+	changed := m.networkAvailable != available
+	m.networkAvailable = available
+	m.networkMu.Unlock()
+	if changed {
+		select {
+		case m.networkChanged <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (m *Manager) waitForNetwork(ctx context.Context) bool {
+	for {
+		m.networkMu.Lock()
+		available := m.networkAvailable
+		changed := m.networkChanged
+		m.networkMu.Unlock()
+		if available {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-changed:
+		}
+	}
 }
 
 // Endpoint returns the active loopback SOCKS5 address, or empty when stopped.
@@ -268,6 +574,67 @@ func (m *Manager) Running() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.child != nil
+}
+
+// Info returns the latest gateway and WARP exit details reported by Aether.
+func (m *Manager) Info() Info {
+	m.infoMu.Lock()
+	defer m.infoMu.Unlock()
+	return m.info
+}
+
+// TunnelReady reports whether Aether has logged its tunnel-ready event.
+// A successful local SOCKS5 greeting alone is not considered sufficient.
+func (m *Manager) TunnelReady() bool {
+	return m.tunnelReady.Load()
+}
+
+// noteAetherLine tracks explicit Aether lifecycle events. Aether emits the
+// SOCKS5 listener message only after establishing its MASQUE tunnel.
+func (m *Manager) noteAetherLine(line string) {
+	lower := strings.ToLower(line)
+	m.infoMu.Lock()
+	if i := strings.Index(lower, "using cloudflare edge "); i >= 0 {
+		m.info.Gateway = strings.TrimSpace(line[i+len("using cloudflare edge "):])
+	}
+	if i := strings.Index(lower, "masque exit: "); i >= 0 {
+		rest := strings.TrimSpace(line[i+len("masque exit: "):])
+		if j := strings.Index(rest, ", "); j >= 0 {
+			rest = rest[j+2:]
+		}
+		m.info.Exit = rest
+		for _, part := range strings.Split(rest, ", ") {
+			if _, colo, ok := strings.Cut(part, " via "); ok {
+				m.info.Colo = strings.TrimSpace(colo)
+			}
+			if ms, ok := strings.CutSuffix(part, " to cloudflare"); ok {
+				m.info.Latency = strings.TrimSpace(ms)
+			}
+		}
+	}
+	m.infoMu.Unlock()
+	switch {
+	case strings.Contains(lower, "socks5 server listening"),
+		strings.Contains(lower, "using cloudflare edge"):
+		// Upstream Aether emits its SOCKS listener-ready event only after
+		// its MASQUE tunnel has been established. A successful local SOCKS5
+		// greeting alone is not enough to set this state.
+		m.tunnelReady.Store(true)
+	case strings.Contains(lower, "no usable masque gateway"):
+		m.tunnelReady.Store(false)
+		m.eventMu.Lock()
+		ch := m.noGateway
+		m.eventMu.Unlock()
+		if ch != nil {
+			select {
+			case ch <- struct{}{}:
+			default:
+			}
+		}
+	case strings.Contains(lower, "tunnel ended"),
+		strings.Contains(lower, "reconnecting"):
+		m.tunnelReady.Store(false)
+	}
 }
 
 // DialContext opens a TCP connection through the running Aether SOCKS5
@@ -362,19 +729,23 @@ func probeSOCKS5(ctx context.Context, endpoint string) error {
 	return nil
 }
 
-func (m *Manager) waitReady(ctx context.Context, endpoint string, done <-chan error) error {
+func (m *Manager) waitTunnelReady(ctx context.Context, endpoint string, done <-chan error, noGateway <-chan struct{}) error {
 	ticker := time.NewTicker(readinessInterval)
 	defer ticker.Stop()
 	for {
-		if err := m.probe(ctx, endpoint); err == nil {
-			return nil
+		if m.TunnelReady() {
+			if err := m.probe(ctx, endpoint); err == nil {
+				return nil
+			}
 		}
 		select {
 		case err := <-done:
 			if err == nil {
-				return errors.New("WARP process exited before SOCKS5 became ready")
+				return errors.New("WARP process exited before establishing a MASQUE tunnel")
 			}
-			return fmt.Errorf("WARP process exited before SOCKS5 became ready: %w", err)
+			return fmt.Errorf("WARP process exited before establishing a MASQUE tunnel: %w", err)
+		case <-noGateway:
+			return errors.New("Aether found no usable MASQUE gateway")
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
@@ -382,13 +753,209 @@ func (m *Manager) waitReady(ctx context.Context, endpoint string, done <-chan er
 	}
 }
 
-func withoutEnv(env []string, key string) []string {
-	prefix := key + "="
-	out := make([]string, 0, len(env)+1)
+// startupWays keeps explicit user choices fixed. Auto tries the lightweight
+// upstream sequence and avoids a duplicate plain attempt when custom SNI is set.
+func startupWays(options Options) []string {
+	if options.Way != "" {
+		return []string{options.Way}
+	}
+	ways := []string{"sni", "plain", "fragment", "fragment-fine"}
+	if options.SNI != "" {
+		ways = []string{"sni", "fragment", "fragment-fine"}
+	}
+	if options.PreferredWay == "" {
+		return ways
+	}
+	start := -1
+	for i, way := range ways {
+		if way == options.PreferredWay {
+			start = i
+			break
+		}
+	}
+	if start <= 0 {
+		return ways
+	}
+	ordered := append([]string(nil), ways[start:]...)
+	return append(ordered, ways[:start]...)
+}
+
+// nextAutomaticWay rotates to the next supported automatic method after
+// repeated short-lived tunnel failures. Explicit user-selected methods never
+// rotate behind the user's back.
+func nextAutomaticWay(current string, options Options) string {
+	if options.Way != "" {
+		return ""
+	}
+	ways := startupWays(Options{SNI: options.SNI})
+	for i, way := range ways {
+		if way == current {
+			return ways[(i+1)%len(ways)]
+		}
+	}
+	return ways[0]
+}
+
+func withoutEnv(env []string, keys ...string) []string {
+	blocked := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		blocked[key+"="] = true
+	}
+	out := make([]string, 0, len(env)+len(keys))
 	for _, item := range env {
-		if !strings.HasPrefix(item, prefix) {
+		keep := true
+		for prefix := range blocked {
+			if strings.HasPrefix(item, prefix) {
+				keep = false
+				break
+			}
+		}
+		if keep {
 			out = append(out, item)
 		}
 	}
 	return out
+}
+
+// warpWay returns the built-in gateway transport tactic. Auto/empty keeps
+// Aether's default behavior; explicit ways mirror the safe built-in choices
+// used by the upstream Arman integration.
+func warpWay(name string) ([]string, []string, error) {
+	switch name {
+	case "", "plain":
+		return nil, nil, nil
+	case "sni":
+		return nil, []string{"AETHER_MASQUE_SNI=android.chat.openai.com"}, nil
+	case "fragment":
+		return []string{"--fragment", "--fragment-size", "100-200", "--fragment-delay", "1-3"}, []string{"AETHER_MASQUE_H2_FRAGMENT_SNI=1"}, nil
+	case "fragment-fine":
+		return []string{"--fragment"}, []string{"AETHER_MASQUE_H2_FRAGMENT_SNI=1"}, nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported WARP connection way %q", name)
+	}
+}
+
+// fingerprintEnvironment returns the pinned Aether TLS profile selected by
+// the user. An empty fingerprint leaves Aether's own ClientHello unchanged.
+func fingerprintEnvironment(name string) []string {
+	switch name {
+	case "chrome":
+		return []string{
+			"AETHER_TLS_CIPHERS=ALL:!aPSK:!ECDSA+SHA1:!3DES",
+			"AETHER_TLS_GROUPS=X25519MLKEM768:X25519:P-256:P-384",
+			"AETHER_TLS_SIGALGS=mldsa44:mldsa65:mldsa87:ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha512",
+			"AETHER_TLS_CERT_COMPRESSION=brotli",
+			"AETHER_TLS_ALPS=new",
+			"AETHER_TLS_TRUST_ANCHORS=44947.2.1:44947.2.6:44947.2.13:44947.2.14:44947.2.15:44947.2.18:44947.2.19:44947.2.20:52580.200109.1.7:52580.200109.1.8:52580.200109.1.9:52580.200109.1.10:52580.200109.1.11:52580.200109.1.12:52580.200109.1.13:52580.200109.1.18:52580.200109.1.19:11129.9.1:11129.9.4:11129.9.5:11129.9.6:11129.9.7:11129.9.8:11129.9.10:11129.9.11:11129.9.12:11129.9.13:11129.9.15",
+			"AETHER_TLS_SERVER_PADDING=6000",
+			"AETHER_ENABLE_GREASE_SIGALGS=1",
+			"AETHER_ENABLE_ECH_GREASE=1",
+		}
+	case "firefox":
+		return []string{
+			"AETHER_TLS13_CIPHERS=TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_256_GCM_SHA384",
+			"AETHER_TLS_CIPHERS=ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-AES256-SHA:ECDHE-ECDSA-AES128-SHA:ECDHE-RSA-AES128-SHA:ECDHE-RSA-AES256-SHA:AES128-GCM-SHA256:AES256-GCM-SHA384:AES128-SHA:AES256-SHA",
+			"AETHER_TLS_GROUPS=X25519MLKEM768:X25519:P-256:P-384:P-521",
+			"AETHER_TLS_KEY_SHARES=X25519MLKEM768:X25519:P-256",
+			"AETHER_TLS_SIGALGS=ecdsa_secp256r1_sha256:ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512:rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha256:rsa_pkcs1_sha384:rsa_pkcs1_sha512:ecdsa_sha1:rsa_pkcs1_sha1",
+			"AETHER_TLS_CERT_COMPRESSION=zlib:brotli:zstd",
+			"AETHER_DISABLE_GREASE=1",
+			"AETHER_ENABLE_ECH_GREASE=1",
+			"AETHER_DISABLE_SESSION_TICKET=1",
+			"AETHER_DISABLE_EXTENSION_PERMUTATION=1",
+		}
+	default:
+		return nil
+	}
+}
+
+// validateOptions rejects unsupported manual Aether settings before the child
+// process is started. Config validation applies the same bounds to saved data.
+func validateOptions(o Options) error {
+	if o.SNI != "" && (len(o.SNI) > 253 || strings.ContainsAny(o.SNI, " /\\:\t\r\n\x00")) {
+		return errors.New("WARP SNI must be a DNS name without a scheme or port")
+	}
+	switch o.IP {
+	case "", "v4", "v6", "both":
+	default:
+		return fmt.Errorf("unsupported WARP IP version %q", o.IP)
+	}
+	if o.Endpoint != "" {
+		host, port, err := net.SplitHostPort(o.Endpoint)
+		if err != nil || net.ParseIP(host) == nil {
+			return errors.New("WARP endpoint must be an IP address and port")
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return errors.New("WARP endpoint port must be from 1 to 65535")
+		}
+	}
+	if o.MTU != 0 && (o.MTU < 576 || o.MTU > 1500) {
+		return fmt.Errorf("WARP MTU must be 0 or from 576 to 1500, not %d", o.MTU)
+	}
+	if o.Transport != "" && o.Transport != "h2" && o.Transport != "h3" {
+		return fmt.Errorf("unsupported WARP transport %q", o.Transport)
+	}
+	switch o.Noize {
+	case "", "off", "light", "firewall", "balanced", "gfw", "aggressive":
+	default:
+		return fmt.Errorf("unsupported WARP noize %q", o.Noize)
+	}
+	if o.Noize != "" && o.Transport != "h3" {
+		return errors.New("WARP noize is only available with HTTP/3")
+	}
+	switch o.Fingerprint {
+	case "", "chrome", "firefox":
+	default:
+		return fmt.Errorf("unsupported WARP TLS fingerprint %q", o.Fingerprint)
+	}
+	switch o.Way {
+	case "", "sni", "plain", "fragment", "fragment-fine":
+	default:
+		return fmt.Errorf("unsupported WARP connection way %q", o.Way)
+	}
+	return nil
+}
+
+
+// writePreferredGateways seeds Aether's own last-connection file with a
+// bounded list of previously successful Cloudflare gateway IP endpoints.
+// Aether will try these before scanning for new gateways.
+func writePreferredGateways(dir string, gateways []string) error {
+	valid := make([]string, 0, min(len(gateways), 8))
+	seen := make(map[string]struct{})
+	for _, gateway := range gateways {
+		host, port, err := net.SplitHostPort(strings.TrimSpace(gateway))
+		if err != nil || net.ParseIP(host) == nil {
+			continue
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			continue
+		}
+		canonical := net.JoinHostPort(net.ParseIP(host).String(), strconv.Itoa(n))
+		if _, ok := seen[canonical]; ok {
+			continue
+		}
+		seen[canonical] = struct{}{}
+		valid = append(valid, canonical)
+		if len(valid) == 8 {
+			break
+		}
+	}
+	if len(valid) == 0 {
+		err := os.Remove(filepath.Join(dir, "aether-masque-lastconn.toml"))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "peer = %q\n", valid[0])
+	b.WriteString("recent = [\n")
+	for _, gateway := range valid {
+		fmt.Fprintf(&b, "    %q,\n", gateway)
+	}
+	b.WriteString("]\n")
+	return securefile.WritePrivate(filepath.Join(dir, "aether-masque-lastconn.toml"), []byte(b.String()))
 }

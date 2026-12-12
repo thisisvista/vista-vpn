@@ -1,8 +1,12 @@
 package service
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 func TestNetworkWarpMemoryIsScopedToFingerprint(t *testing.T) {
@@ -56,5 +60,142 @@ func TestNetworkWarpMemoryPersistsAcrossDaemonRestart(t *testing.T) {
 	restarted.networkIdentityMu.Unlock()
 	if restarted.networkNeedsWarp() {
 		t.Fatal("persisted WARP preference must not apply to a different network")
+	}
+}
+
+func TestRememberedWarpMethodIsScopedToNetwork(t *testing.T) {
+	dir := t.TempDir()
+	firstID := strings.Repeat("a", 64)
+	secondID := strings.Repeat("b", 64)
+	first := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: firstID}
+	second := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: secondID}
+
+	first.rememberCurrentNetworkWarpWay("fragment")
+	if got := first.rememberedCurrentNetworkWarpWay(); got != "fragment" {
+		t.Fatalf("first network remembered method = %q, want fragment", got)
+	}
+	if got := second.rememberedCurrentNetworkWarpWay(); got != "" {
+		t.Fatalf("second network inherited another network's method %q", got)
+	}
+	second.rememberCurrentNetworkWarpWay("sni")
+	if got := first.rememberedCurrentNetworkWarpWay(); got != "fragment" {
+		t.Fatalf("first network method changed to %q", got)
+	}
+	if got := second.rememberedCurrentNetworkWarpWay(); got != "sni" {
+		t.Fatalf("second network remembered method = %q, want sni", got)
+	}
+}
+
+func TestRememberedWarpMethodPreservesLegacyMemoryAndRejectsInvalid(t *testing.T) {
+	dir := t.TempDir()
+	identity := strings.Repeat("c", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: identity}
+	d.rememberCurrentNetworkNeedsWarp()
+
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "" {
+		t.Fatalf("unexpected method before one succeeds: %q", got)
+	}
+	d.rememberCurrentNetworkWarpWay("not-a-method")
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "" {
+		t.Fatalf("invalid method was persisted as %q", got)
+	}
+	d.rememberCurrentNetworkWarpWay("plain")
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "plain" {
+		t.Fatalf("remembered method = %q, want plain", got)
+	}
+	if !d.networkNeedsWarp() {
+		t.Fatal("saving method removed the existing WARP network preference")
+	}
+}
+
+func TestRememberedGatewaysAreScopedAndBounded(t *testing.T) {
+	dir := t.TempDir()
+	identity := strings.Repeat("e", 64)
+	other := strings.Repeat("f", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: identity}
+	d.rememberCurrentNetworkWarpSession("fragment", warp.Info{Gateway: "162.159.192.2:2408"}, true)
+	d.rememberCurrentNetworkWarpSession("sni", warp.Info{Gateway: "162.159.192.3:2408"}, true)
+	got := d.rememberedCurrentNetworkWarpGateways()
+	if len(got) != 2 || got[0] != "162.159.192.3:2408" || got[1] != "162.159.192.2:2408" {
+		t.Fatalf("remembered gateways = %#v", got)
+	}
+	d.networkIdentity = other
+	if got := d.rememberedCurrentNetworkWarpGateways(); len(got) != 0 {
+		t.Fatalf("gateways leaked to another network: %#v", got)
+	}
+	d.networkIdentity = identity
+	for i := 10; i < 40; i++ {
+		d.rememberCurrentNetworkWarpSession("plain", warp.Info{Gateway: fmt.Sprintf("162.159.192.%d:2408", i)}, false)
+	}
+
+	// Keep up to 24 successful gateways in private history, but hand only
+	// the newest 8 to Aether for its next startup.
+	memory := d.readNetworkWarpMemory()
+	if got := len(memory.Gateways[identity]); got != maxRememberedGateways {
+		t.Fatalf("stored gateway history length = %d, want %d", got, maxRememberedGateways)
+	}
+	if got := d.rememberedCurrentNetworkWarpGateways(); len(got) != 8 {
+		t.Fatalf("gateways handed to Aether = %d, want 8", len(got))
+	}
+}
+
+func TestExplicitWayDoesNotReplaceRememberedAutomaticMethod(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}, networkIdentity: strings.Repeat("a", 64)}
+	d.rememberCurrentNetworkWarpSession("fragment", warp.Info{Gateway: "162.159.192.2:2408"}, true)
+	d.rememberCurrentNetworkWarpSession("plain", warp.Info{Gateway: "162.159.192.3:2408"}, false)
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "fragment" {
+		t.Fatalf("explicit method replaced automatic preference: %q", got)
+	}
+}
+
+func TestNetworkWarpNeedExpiresAfterTwentyFourHours(t *testing.T) {
+	dir := t.TempDir()
+	identity := strings.Repeat("9", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: identity}
+
+	memory := d.readNetworkWarpMemory()
+	memory.Networks[identity] = time.Now().UTC().Add(-23 * time.Hour)
+	d.writeNetworkWarpMemory(memory)
+	if !d.networkNeedsWarp() {
+		t.Fatal("a recent WARP fallback record should still be remembered")
+	}
+
+	memory.Networks[identity] = time.Now().UTC().Add(-25 * time.Hour)
+	d.writeNetworkWarpMemory(memory)
+	if d.networkNeedsWarp() {
+		t.Fatal("an expired WARP fallback record must return to Direct-first")
+	}
+}
+
+func TestSuccessfulWarpPrewarmDoesNotMarkNetworkAsNeedingWarp(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}, networkIdentity: strings.Repeat("7", 64)}
+	d.rememberCurrentNetworkWarpSession("fragment", warp.Info{Gateway: "162.159.192.2:2408"}, true)
+	if d.networkNeedsWarp() {
+		t.Fatal("a successful WARP prewarm must not imply Direct failed")
+	}
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "fragment" {
+		t.Fatalf("prewarmed method history was not retained: %q", got)
+	}
+	if got := len(d.rememberedCurrentNetworkWarpGateways()); got != 1 {
+		t.Fatalf("prewarmed gateway history was not retained: %d", got)
+	}
+}
+
+func TestDirectRecoveryClearsOnlyWARPNeedPreference(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}, networkIdentity: strings.Repeat("8", 64)}
+	d.rememberCurrentNetworkNeedsWarp()
+	d.rememberCurrentNetworkWarpSession("plain", warp.Info{Gateway: "162.159.192.3:2408"}, true)
+	if !d.networkNeedsWarp() {
+		t.Fatal("expected WARP need to be recorded")
+	}
+	d.forgetCurrentNetworkNeedsWarp()
+	if d.networkNeedsWarp() {
+		t.Fatal("Direct recovery did not clear the WARP need preference")
+	}
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "plain" {
+		t.Fatalf("Direct recovery erased the useful method history: %q", got)
+	}
+	if got := len(d.rememberedCurrentNetworkWarpGateways()); got != 1 {
+		t.Fatalf("Direct recovery erased gateway history: %d", got)
 	}
 }

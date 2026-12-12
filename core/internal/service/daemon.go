@@ -584,6 +584,15 @@ func (d *Daemon) NetworkChangedWithIdentity(up bool, identity string) {
 // watchNetwork.
 func (d *Daemon) networkChange(up bool) {
 	change := d.networkChanges.Add(1)
+	// Keep the WARP supervisor informed about the underlying physical network.
+	// It must not rotate methods or burn restart attempts while the device is offline.
+	if engine := d.currentEngine(); engine != nil {
+		engine.warpMu.Lock()
+		if engine.warpManager != nil {
+			engine.warpManager.SetNetworkAvailable(up)
+		}
+		engine.warpMu.Unlock()
+	}
 	d.mu.Lock()
 	d.networkChangedAt = time.Now()
 	// Measurements belong to the network that produced them. Keep the old

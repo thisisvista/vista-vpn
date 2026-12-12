@@ -302,7 +302,16 @@ type Network struct {
 // exit, not here.
 // Warp selects the Aether-backed upstream mode. Android defaults to Direct-first automatic fallback.
 type Warp struct {
-	Mode string `json:"mode"`
+	Mode        string `json:"mode"`
+	SNI         string `json:"sni,omitempty"`
+	IP          string `json:"ip,omitempty"`
+	Endpoint    string `json:"endpoint,omitempty"`
+	Scan        string `json:"scan,omitempty"`
+	MTU         int    `json:"mtu,omitempty"`
+	Transport   string `json:"transport,omitempty"`
+	Noize       string `json:"noize,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Way         string `json:"way,omitempty"`
 }
 
 const (
@@ -310,6 +319,68 @@ const (
 	WarpModeFallback = "fallback"
 	WarpModeAlways   = "always"
 )
+
+// ValidateWarpOptions checks the Aether settings that can be safely
+// applied to Vista's WARP sidecar. Empty values leave the engine defaults.
+func ValidateWarpOptions(w Warp) error {
+	if w.SNI != "" {
+		if len(w.SNI) > 253 || strings.ContainsAny(w.SNI, " /\\:\t\r\n\x00") {
+			return errors.New("sni must be a DNS name without a scheme or port")
+		}
+		for _, label := range strings.Split(strings.TrimSuffix(strings.ToLower(w.SNI), "."), ".") {
+			if label == "" || len(label) > 63 || strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+				return fmt.Errorf("sni %q is not a valid DNS name", w.SNI)
+			}
+		}
+	}
+	switch w.IP {
+	case "", "v4", "v6", "both":
+	default:
+		return fmt.Errorf("ip %q must be v4, v6, or both", w.IP)
+	}
+	if w.Endpoint != "" {
+		host, port, err := net.SplitHostPort(w.Endpoint)
+		if err != nil || net.ParseIP(host) == nil {
+			return errors.New("endpoint must be an IP address and port")
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return errors.New("endpoint port must be from 1 to 65535")
+		}
+	}
+	switch w.Scan {
+	case "", "turbo", "balanced", "thorough", "verified", "ironclad":
+	default:
+		return fmt.Errorf("scan %q is not a supported scan mode", w.Scan)
+	}
+	if w.MTU != 0 && (w.MTU < 576 || w.MTU > 1500) {
+		return fmt.Errorf("mtu must be 0 (automatic) or from 576 to 1500, not %d", w.MTU)
+	}
+	switch w.Transport {
+	case "", "h2", "h3":
+	default:
+		return fmt.Errorf("transport %q must be h2 or h3", w.Transport)
+	}
+	switch w.Noize {
+	case "", "off", "light", "firewall", "balanced", "gfw", "aggressive":
+	default:
+		return fmt.Errorf("noize %q is not supported", w.Noize)
+	}
+	if w.Noize != "" && w.Transport != "h3" {
+		return errors.New("noize is only used with HTTP/3; set warp.transport to h3")
+	}
+	switch w.Fingerprint {
+	case "", "chrome", "firefox":
+	default:
+		return fmt.Errorf("fingerprint %q must be chrome or firefox", w.Fingerprint)
+	}
+	switch w.Way {
+	case "", "sni", "plain", "fragment", "fragment-fine":
+	default:
+		return fmt.Errorf("way %q is not a supported WARP connection way", w.Way)
+	}
+	return nil
+}
 
 type DNS struct {
 	// Servers are queried at the same time and the first answer wins:
@@ -771,6 +842,9 @@ func (c Config) Validate() error {
 	case "", WarpModeOff, WarpModeFallback, WarpModeAlways:
 	default:
 		return fmt.Errorf("warp.mode %q is not supported; it must be %q, %q, or %q", c.Warp.Mode, WarpModeOff, WarpModeFallback, WarpModeAlways)
+	}
+	if err := ValidateWarpOptions(c.Warp); err != nil {
+		return fmt.Errorf("warp: %w", err)
 	}
 	r := c.Routing
 	if err := routing.ValidateRegion(r.Region); err != nil {

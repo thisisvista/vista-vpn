@@ -19,6 +19,7 @@ type fakeProcess struct {
 	waiting  chan struct{}
 	exited   chan struct{}
 	once     sync.Once
+	onStart  func()
 }
 
 func (p *fakeProcess) Start() error {
@@ -26,6 +27,9 @@ func (p *fakeProcess) Start() error {
 		return p.startErr
 	}
 	close(p.waiting)
+	if p.onStart != nil {
+		p.onStart()
+	}
 	return nil
 }
 func (p *fakeProcess) Wait() error {
@@ -47,6 +51,7 @@ func testManager(t *testing.T, probe func(context.Context, string) error) (*Mana
 	child := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
 	var args, env []string
 	manager := New(binary, filepath.Join(dir, "private"))
+	child.onStart = func() { manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345") }
 	manager.startProcess = func(_ string, gotArgs, gotEnv []string) process {
 		args = append([]string(nil), gotArgs...)
 		env = append([]string(nil), gotEnv...)
@@ -78,6 +83,106 @@ func TestStartWaitsForSOCKSReadinessAndStopReapsChild(t *testing.T) {
 	}
 }
 
+func TestStartFallsBackAfterNoUsableGateway(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "aether")
+	if err := os.WriteFile(binary, []byte("test executable placeholder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager := New(binary, filepath.Join(dir, "private"))
+	first := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	second := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	first.onStart = func() { manager.noteAetherLine("no usable MASQUE gateway found") }
+	second.onStart = func() { manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345") }
+	var calls int
+	var firstEnv []string
+	manager.startProcess = func(_ string, args, env []string) process {
+		calls++
+		if calls == 1 {
+			firstEnv = append([]string(nil), env...)
+			return first
+		}
+		return second
+	}
+	manager.probe = func(context.Context, string) error { return nil }
+	if _, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second}); err != nil {
+		t.Fatalf("Start should recover using the next method: %v", err)
+	}
+	if calls != 2 {
+		t.Fatalf("process starts = %d, want 2", calls)
+	}
+	if !strings.Contains(strings.Join(firstEnv, "\n"), "AETHER_MASQUE_SNI=") {
+		t.Fatal("first automatic attempt should use the SNI method")
+	}
+	if !manager.Running() || !manager.TunnelReady() {
+		t.Fatal("second method should leave a ready WARP process")
+	}
+	if err := manager.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
+func TestSupervisorRestartsUnexpectedAetherExit(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "aether")
+	if err := os.WriteFile(binary, []byte("test executable placeholder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager := New(binary, filepath.Join(dir, "private"))
+	manager.restartDelay = func(int) time.Duration { return time.Millisecond }
+	first := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	second := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	first.onStart = func() { manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345") }
+	secondStarted := make(chan struct{})
+	second.onStart = func() {
+		manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
+		close(secondStarted)
+	}
+	var mu sync.Mutex
+	calls := 0
+	manager.startProcess = func(_ string, _, _ []string) process {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if calls == 1 {
+			return first
+		}
+		return second
+	}
+	manager.probe = func(context.Context, string) error { return nil }
+	if _, err := manager.Start(context.Background(), Options{Way: "plain", StartupTimeout: time.Second}); err != nil {
+		t.Fatalf("initial Start: %v", err)
+	}
+	first.once.Do(func() { close(first.exited) }) // simulate an unexpected process exit
+	select {
+	case <-secondStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("supervisor did not restart Aether after the process exited")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if manager.Running() && manager.TunnelReady() {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if !manager.Running() || !manager.TunnelReady() {
+		t.Fatal("restarted Aether should be running and tunnel-ready")
+	}
+	if err := manager.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
+func TestRestartBackoffIsBounded(t *testing.T) {
+	want := []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute, time.Minute}
+	for i, expected := range want {
+		if got := defaultRestartDelay(i); got != expected {
+			t.Fatalf("delay(%d)=%s, want %s", i, got, expected)
+		}
+	}
+}
+
 func TestStartUsesHTTP2ForDirectAndConfiguredUpstream(t *testing.T) {
 	for _, upstream := range []string{"", "socks5://user:secret@127.0.0.1:1080"} {
 		t.Run(map[bool]string{true: "configured_upstream", false: "direct"}[upstream != ""], func(t *testing.T) {
@@ -105,6 +210,81 @@ func TestStartUsesHTTP2ForDirectAndConfiguredUpstream(t *testing.T) {
 	}
 }
 
+func TestStartAppliesAdvancedAetherOptions(t *testing.T) {
+	manager, _, args, env := testManager(t, func(context.Context, string) error { return nil })
+	_, err := manager.Start(context.Background(), Options{
+		ScanMode: "turbo", SNI: "warp.example", IP: "v4",
+		Endpoint: "162.159.192.1:2408", MTU: 1280,
+		Transport: "h3", Noize: "gfw", Fingerprint: "chrome",
+	})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer manager.Stop()
+	joinedArgs := strings.Join(args(), " ")
+	for _, want := range []string{"--h3", "--scan turbo", "--noize gfw"} {
+		if !strings.Contains(joinedArgs, want) {
+			t.Fatalf("arguments %q do not contain %q", joinedArgs, want)
+		}
+	}
+	joinedEnv := strings.Join(env(), "\n")
+	for _, want := range []string{
+		"AETHER_MASQUE_SNI=warp.example",
+		"AETHER_IP=v4",
+		"AETHER_PEER=162.159.192.1:2408",
+		"AETHER_MASQUE_MTU=1280",
+		"AETHER_NOIZE=gfw",
+		"AETHER_TLS_CIPHERS=ALL:!aPSK:!ECDSA+SHA1:!3DES",
+		"AETHER_TLS_ALPS=new",
+	} {
+		if !strings.Contains(joinedEnv, want) {
+			t.Fatalf("environment does not contain %q", want)
+		}
+	}
+}
+
+func TestStartAppliesSelectedGatewayWay(t *testing.T) {
+	manager, _, args, env := testManager(t, func(context.Context, string) error { return nil })
+	_, err := manager.Start(context.Background(), Options{Way: "fragment"})
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer manager.Stop()
+	joinedArgs := strings.Join(args(), " ")
+	if !strings.Contains(joinedArgs, "--fragment-size 100-200") || !strings.Contains(joinedArgs, "--fragment-delay 1-3") {
+		t.Fatalf("fragment way args missing: %q", joinedArgs)
+	}
+	if !strings.Contains(strings.Join(env(), "\n"), "AETHER_MASQUE_H2_FRAGMENT_SNI=1") {
+		t.Fatal("fragment SNI environment setting missing")
+	}
+}
+
+func TestStartRejectsUnknownFingerprintBeforeStartingChild(t *testing.T) {
+	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
+	_, err := manager.Start(context.Background(), Options{Fingerprint: "safari"})
+	if err == nil {
+		t.Fatal("expected unsupported TLS fingerprint to be rejected")
+	}
+	select {
+	case <-child.waiting:
+		t.Fatal("child must not start for invalid fingerprint")
+	default:
+	}
+}
+
+func TestStartRejectsIncompatibleNoizeBeforeStartingChild(t *testing.T) {
+	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
+	_, err := manager.Start(context.Background(), Options{Transport: "h2", Noize: "gfw"})
+	if err == nil {
+		t.Fatal("expected HTTP/3-only noize to be rejected")
+	}
+	select {
+	case <-child.waiting:
+		t.Fatal("child must not start for invalid options")
+	default:
+	}
+}
+
 func TestStartRejectsInvalidUpstreamBeforeStartingChild(t *testing.T) {
 	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
 	_, err := manager.Start(context.Background(), Options{UpstreamURL: "file:///tmp/secret"})
@@ -122,7 +302,8 @@ func TestStartStopsChildWhenReadinessTimesOut(t *testing.T) {
 	manager, child, _, _ := testManager(t, func(context.Context, string) error {
 		return errors.New("not ready")
 	})
-	_, err := manager.Start(context.Background(), Options{StartupTimeout: 20 * time.Millisecond})
+	child.onStart = nil
+	_, err := manager.Start(context.Background(), Options{Way: "plain", StartupTimeout: 20 * time.Millisecond})
 	if err == nil {
 		t.Fatal("expected startup timeout")
 	}
@@ -241,5 +422,143 @@ func TestDialContextFailsClosedWhenStoppedOrUDPRequested(t *testing.T) {
 	manager.endpoint = "127.0.0.1:1"
 	if _, err := manager.DialContext(context.Background(), "udp", "mozilla.example:443"); err == nil {
 		t.Fatal("expected UDP to be rejected by the TCP-only WARP dialer")
+	}
+}
+
+func TestTunnelReadyRequiresCloudflareEdgeSignal(t *testing.T) {
+	manager := New("/unused", "/unused")
+	if manager.TunnelReady() {
+		t.Fatal("new manager must not report a ready tunnel")
+	}
+	manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
+	if !manager.TunnelReady() {
+		t.Fatal("Aether tunnel-ready event should mark the tunnel ready")
+	}
+	manager.noteAetherLine("reconnecting")
+	if manager.TunnelReady() {
+		t.Fatal("reconnecting must clear tunnel readiness")
+	}
+	noGateway := make(chan struct{}, 1)
+	manager.eventMu.Lock()
+	manager.noGateway = noGateway
+	manager.eventMu.Unlock()
+	manager.noteAetherLine("no usable MASQUE gateway found")
+	select {
+	case <-noGateway:
+	default:
+		t.Fatal("no-gateway event was not forwarded to the startup supervisor")
+	}
+}
+
+func TestStartupWaysHonorsExplicitChoiceAndAutoFallback(t *testing.T) {
+	if got := strings.Join(startupWays(Options{Way: "fragment"}), ","); got != "fragment" {
+		t.Fatalf("explicit way = %q", got)
+	}
+	if got := strings.Join(startupWays(Options{}), ","); got != "sni,plain,fragment,fragment-fine" {
+		t.Fatalf("automatic ways = %q", got)
+	}
+	if got := strings.Join(startupWays(Options{SNI: "custom.example"}), ","); got != "sni,fragment,fragment-fine" {
+		t.Fatalf("custom-SNI automatic ways = %q", got)
+	}
+}
+func TestInfoParsesGatewayAndWarpExit(t *testing.T) {
+	manager := New("/unused", "/unused")
+	manager.noteAetherLine("[+] using cloudflare edge 162.159.192.2:2408")
+	manager.noteAetherLine("[+] masque exit: 198.51.100.10, IR via FRA, 42ms to cloudflare, warp on")
+	info := manager.Info()
+	if info.Gateway != "162.159.192.2:2408" {
+		t.Fatalf("gateway = %q", info.Gateway)
+	}
+	if info.Colo != "FRA" || info.Latency != "42ms" {
+		t.Fatalf("colo=%q latency=%q", info.Colo, info.Latency)
+	}
+	if !strings.Contains(info.Exit, "IR via FRA") {
+		t.Fatalf("exit = %q", info.Exit)
+	}
+}
+
+
+func TestAutomaticWayPreferenceRotatesWithoutChangingExplicitChoice(t *testing.T) {
+	got := strings.Join(startupWays(Options{PreferredWay: "fragment"}), ",")
+	if got != "fragment,fragment-fine,sni,plain" {
+		t.Fatalf("preferred automatic order = %q", got)
+	}
+	got = strings.Join(startupWays(Options{SNI: "custom.example", PreferredWay: "fragment-fine"}), ",")
+	if got != "fragment-fine,sni,fragment" {
+		t.Fatalf("custom-SNI preferred order = %q", got)
+	}
+	if got := nextAutomaticWay("sni", Options{}); got != "plain" {
+		t.Fatalf("next automatic way = %q, want plain", got)
+	}
+	if got := nextAutomaticWay("plain", Options{Way: "plain"}); got != "" {
+		t.Fatalf("explicit method should not rotate, got %q", got)
+	}
+}
+
+func TestSupervisorWaitsUntilNetworkReturns(t *testing.T) {
+	manager := New("/unused", "/unused")
+	manager.SetNetworkAvailable(false)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	finished := make(chan bool, 1)
+	go func() { finished <- manager.waitForNetwork(ctx) }()
+	select {
+	case <-finished:
+		t.Fatal("supervisor should wait while the physical network is offline")
+	case <-time.After(25 * time.Millisecond):
+	}
+	manager.SetNetworkAvailable(true)
+	select {
+	case ok := <-finished:
+		if !ok {
+			t.Fatal("supervisor should resume when the network returns")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("supervisor did not resume after network recovery")
+	}
+}
+
+
+func TestWritePreferredGatewaysCreatesAetherLastConnectionFile(t *testing.T) {
+	dir := t.TempDir()
+	err := writePreferredGateways(dir, []string{
+		"162.159.192.2:2408",
+		"not-an-ip:2408",
+		"162.159.192.3:2408",
+		"162.159.192.2:2408",
+	})
+	if err != nil {
+		t.Fatalf("writePreferredGateways: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "aether-masque-lastconn.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := string(raw)
+	for _, want := range []string{
+		"peer = \"162.159.192.2:2408\"",
+		"\"162.159.192.3:2408\"",
+	} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("last connection file %q missing %q", got, want)
+		}
+	}
+	if strings.Contains(got, "not-an-ip") || strings.Count(got, "162.159.192.2:2408") != 2 {
+		t.Fatalf("invalid or duplicate gateway was written: %q", got)
+	}
+}
+
+
+func TestWriteEmptyPreferredGatewaysClearsPreviousNetwork(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "aether-masque-lastconn.toml")
+	if err := os.WriteFile(path, []byte("peer = \"162.159.192.2:2408\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writePreferredGateways(dir, nil); err != nil {
+		t.Fatalf("writePreferredGateways with empty history: %v", err)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("previous network gateway file remains, stat err=%v", err)
 	}
 }

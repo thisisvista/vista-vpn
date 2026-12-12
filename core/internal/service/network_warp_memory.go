@@ -3,20 +3,39 @@ package service
 import (
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/securefile"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 const networkWarpMemoryFile = "network-warp.json"
 const maxRememberedNetworks = 32
+const maxRememberedGateways = 24
+const rememberedGatewayAge = 30 * 24 * time.Hour
+const rememberedWarpNeedAge = 24 * time.Hour
+
+type networkWarpMethod struct {
+	Way       string    `json:"way"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type networkWarpGateway struct {
+	Address  string    `json:"address"`
+	WorkedAt time.Time `json:"worked_at"`
+}
 
 type networkWarpMemory struct {
-	Version  int                  `json:"version"`
-	Networks map[string]time.Time `json:"networks"`
+	Version  int                             `json:"version"`
+	Networks map[string]time.Time            `json:"networks"`
+	Methods  map[string]networkWarpMethod    `json:"methods,omitempty"`
+	Gateways map[string][]networkWarpGateway `json:"gateways,omitempty"`
 }
 
 func validNetworkIdentity(identity string) bool {
@@ -27,10 +46,54 @@ func validNetworkIdentity(identity string) bool {
 	return err == nil
 }
 
+func validRememberedWarpWay(way string) bool {
+	switch way {
+	case "sni", "plain", "fragment", "fragment-fine":
+		return true
+	default:
+		return false
+	}
+}
+
 func (d *Daemon) currentNetworkIdentity() string {
 	d.networkIdentityMu.RLock()
 	defer d.networkIdentityMu.RUnlock()
 	return d.networkIdentity
+}
+
+func (d *Daemon) readNetworkWarpMemory() networkWarpMemory {
+	memory := networkWarpMemory{
+		Version: 1,
+		Networks: make(map[string]time.Time),
+		Methods: make(map[string]networkWarpMethod),
+		Gateways: make(map[string][]networkWarpGateway),
+	}
+	data, err := os.ReadFile(filepath.Join(d.paths.Dir, networkWarpMemoryFile))
+	if err != nil {
+		return memory
+	}
+	var saved networkWarpMemory
+	if json.Unmarshal(data, &saved) != nil || saved.Version != 1 {
+		return memory
+	}
+	if saved.Networks != nil {
+		memory.Networks = saved.Networks
+	}
+	if saved.Methods != nil {
+		memory.Methods = saved.Methods
+	}
+	if saved.Gateways != nil {
+		memory.Gateways = saved.Gateways
+	}
+	return memory
+}
+
+func (d *Daemon) writeNetworkWarpMemory(memory networkWarpMemory) {
+	data, err := json.Marshal(memory)
+	if err != nil {
+		return
+	}
+	_ = securefile.WritePrivate(filepath.Join(d.paths.Dir, networkWarpMemoryFile), data)
 }
 
 func (d *Daemon) networkNeedsWarp() bool {
@@ -46,8 +109,14 @@ func (d *Daemon) networkNeedsWarp() bool {
 	if json.Unmarshal(data, &memory) != nil || memory.Version != 1 {
 		return false
 	}
-	_, ok := memory.Networks[identity]
-	return ok
+	recordedAt, ok := memory.Networks[identity]
+	if !ok || recordedAt.IsZero() {
+		return false
+	}
+	age := time.Since(recordedAt)
+	// Match Arman's 24-hour direct-failure memory: a network that once
+	// needed WARP must be tried Direct-first again after the recovery window.
+	return age >= 0 && age <= rememberedWarpNeedAge
 }
 
 // rememberCurrentNetworkNeedsWarp stores only Android's SHA-256 fingerprint,
@@ -61,20 +130,59 @@ func (d *Daemon) rememberCurrentNetworkNeedsWarp() {
 	d.networkMemoryMu.Lock()
 	defer d.networkMemoryMu.Unlock()
 
-	path := filepath.Join(d.paths.Dir, networkWarpMemoryFile)
-	memory := networkWarpMemory{Version: 1, Networks: make(map[string]time.Time)}
-	if data, err := os.ReadFile(path); err == nil {
-		var saved networkWarpMemory
-		if json.Unmarshal(data, &saved) == nil && saved.Version == 1 && saved.Networks != nil {
-			memory = saved
-		}
-	}
+	memory := d.readNetworkWarpMemory()
 	memory.Networks[identity] = time.Now().UTC()
+	d.pruneNetworkWarpMemory(&memory)
+	d.writeNetworkWarpMemory(memory)
+}
+
+// rememberedCurrentNetworkWarpWay returns the last successfully established
+// automatic method for this network. Invalid or stale entries are ignored.
+func (d *Daemon) rememberedCurrentNetworkWarpWay() string {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) {
+		return ""
+	}
+	memory := d.readNetworkWarpMemory()
+	entry, ok := memory.Methods[identity]
+	if !ok || !validRememberedWarpWay(entry.Way) {
+		return ""
+	}
+	return entry.Way
+}
+
+// rememberCurrentNetworkWarpWay persists only the confirmed working method,
+// keyed by the SHA-256 network fingerprint. It never stores raw SSID/carrier
+// names, gateway addresses, DNS values, or public IPs.
+func (d *Daemon) rememberCurrentNetworkWarpWay(way string) {
+	if !validRememberedWarpWay(way) {
+		return
+	}
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) {
+		return
+	}
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+
+	memory := d.readNetworkWarpMemory()
+	if memory.Methods == nil {
+		memory.Methods = make(map[string]networkWarpMethod)
+	}
+	now := time.Now().UTC()
+	memory.Methods[identity] = networkWarpMethod{Way: way, UpdatedAt: now}
+	// A successful WARP prewarm is not evidence that Direct failed.
+	// Only rememberCurrentNetworkNeedsWarp records a network as requiring WARP.
+	d.pruneNetworkWarpMemory(&memory)
+	d.writeNetworkWarpMemory(memory)
+}
+
+func (d *Daemon) pruneNetworkWarpMemory(memory *networkWarpMemory) {
+	type entry struct {
+		key string
+		at  time.Time
+	}
 	if len(memory.Networks) > maxRememberedNetworks {
-		type entry struct {
-			key string
-			at  time.Time
-		}
 		entries := make([]entry, 0, len(memory.Networks))
 		for key, at := range memory.Networks {
 			entries = append(entries, entry{key, at})
@@ -82,14 +190,115 @@ func (d *Daemon) rememberCurrentNetworkNeedsWarp() {
 		sort.Slice(entries, func(i, j int) bool { return entries[i].at.Before(entries[j].at) })
 		for _, old := range entries[:len(entries)-maxRememberedNetworks] {
 			delete(memory.Networks, old.key)
+			delete(memory.Methods, old.key)
+			delete(memory.Gateways, old.key)
 		}
 	}
-	data, err := json.Marshal(memory)
-	if err != nil {
+	if len(memory.Methods) > maxRememberedNetworks {
+		entries := make([]entry, 0, len(memory.Methods))
+		for key, method := range memory.Methods {
+			entries = append(entries, entry{key, method.UpdatedAt})
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].at.Before(entries[j].at) })
+		for _, old := range entries[:len(entries)-maxRememberedNetworks] {
+			delete(memory.Methods, old.key)
+		}
+	}
+}
+
+
+// validRememberedGateway accepts only literal IP:port endpoints from Aether.
+func validRememberedGateway(address string) bool {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(address))
+	if err != nil || net.ParseIP(host) == nil {
+		return false
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n > 0 && n <= 65535
+}
+
+// rememberedCurrentNetworkWarpGateways returns recent, validated gateways
+// for this network only, newest first. The list is bounded before Aether uses it.
+func (d *Daemon) rememberedCurrentNetworkWarpGateways() []string {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) {
+		return nil
+	}
+	memory := d.readNetworkWarpMemory()
+	entries := memory.Gateways[identity]
+	now := time.Now().UTC()
+	out := make([]string, 0, min(len(entries), 8))
+	for _, entry := range entries {
+		if !validRememberedGateway(entry.Address) || entry.WorkedAt.IsZero() || now.Sub(entry.WorkedAt) > rememberedGatewayAge {
+			continue
+		}
+		out = append(out, entry.Address)
+		if len(out) == 8 {
+			break
+		}
+	}
+	return out
+}
+
+// rememberCurrentNetworkWarpSession records a confirmed Aether gateway for
+// the current network. Only automatic method choices are remembered; explicit
+// user-selected ways are never overwritten.
+func (d *Daemon) rememberCurrentNetworkWarpSession(way string, info warp.Info, rememberWay bool) {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) {
 		return
 	}
-	if err := securefile.WritePrivate(path, data); err != nil {
-		// A memory-write failure must never affect the VPN connection.
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+
+	memory := d.readNetworkWarpMemory()
+	now := time.Now().UTC()
+	if validRememberedGateway(info.Gateway) {
+		if memory.Gateways == nil {
+			memory.Gateways = make(map[string][]networkWarpGateway)
+		}
+		entries := memory.Gateways[identity]
+		updated := false
+		for i := range entries {
+			if entries[i].Address == info.Gateway {
+				entries[i].WorkedAt = now
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			entries = append(entries, networkWarpGateway{Address: info.Gateway, WorkedAt: now})
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].WorkedAt.After(entries[j].WorkedAt) })
+		if len(entries) > maxRememberedGateways {
+			entries = entries[:maxRememberedGateways]
+		}
+		memory.Gateways[identity] = entries
+	}
+	if rememberWay && validRememberedWarpWay(way) {
+		if memory.Methods == nil {
+			memory.Methods = make(map[string]networkWarpMethod)
+		}
+		memory.Methods[identity] = networkWarpMethod{Way: way, UpdatedAt: now}
+	}
+	d.pruneNetworkWarpMemory(&memory)
+	d.writeNetworkWarpMemory(memory)
+}
+
+ 
+// forgetCurrentNetworkNeedsWarp clears the fallback preference after a real
+// successful Direct connection. Method and gateway history remain available.
+func (d *Daemon) forgetCurrentNetworkNeedsWarp() {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) {
 		return
 	}
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+	memory := d.readNetworkWarpMemory()
+	if _, ok := memory.Networks[identity]; !ok {
+		return
+	}
+	delete(memory.Networks, identity)
+	d.writeNetworkWarpMemory(memory)
 }

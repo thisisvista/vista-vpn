@@ -9,6 +9,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 	"github.com/thisisvista/vista-vpn/core/internal/tun"
 	"github.com/thisisvista/vista-vpn/core/internal/warp"
@@ -20,7 +21,11 @@ type WarpStatus struct {
 	Mode   string `json:"mode"`
 	State  string `json:"state"`
 	Ready  bool   `json:"ready"`
-	Active bool   `json:"active"`
+	Active  bool   `json:"active"`
+	Gateway string `json:"gateway,omitempty"`
+	Exit    string `json:"exit,omitempty"`
+	Colo    string `json:"colo,omitempty"`
+	Latency string `json:"latency,omitempty"`
 }
 
 func warpStatusState(ready, starting, active bool, startErr error) string {
@@ -58,25 +63,48 @@ func (d *Daemon) warpStatus(mode string, engine *proxyEngine) *WarpStatus {
 		}
 	}
 	engine.warpMu.Unlock()
-	ready := manager != nil && manager.Running()
+	running := manager != nil && manager.Running()
+	ready := manager != nil && manager.TunnelReady()
 	usingScoped := false
 	if controller := engine.currentController(); controller != nil {
 		usingScoped = controller.UsesScopedUpstream()
 	}
-	active := ready && usingScoped
-	if usingScoped && !ready && startErr == nil {
+	active := running && usingScoped
+	if usingScoped && !running && startErr == nil {
 		startErr = errors.New("WARP route selected while the engine is not running")
 	}
-	return &WarpStatus{
-		Mode: mode, State: warpStatusState(ready, starting, active, startErr),
+	state := warpStatusState(ready, starting, active && ready, startErr)
+	if usingScoped && running && !ready && startErr == nil {
+		state = "connecting"
+	}
+	status := &WarpStatus{
+		Mode: mode, State: state,
 		Ready: ready, Active: active,
 	}
+	if manager != nil {
+		info := manager.Info()
+		status.Gateway, status.Exit = info.Gateway, info.Exit
+		status.Colo, status.Latency = info.Colo, info.Latency
+	}
+	return status
 }
 
 // prepareWarp configures the Aether sidecar for WARP Always and scopes
 // Mozilla's upstream dials to its loopback SOCKS5 endpoint. Guardian and
 // control-plane requests keep using the existing resolver. Fallback is
 // prewarmed separately and is selected only after the direct route fails.
+func warpOptions(w config.Warp, upstreamURL string) warp.Options {
+	scan := w.Scan
+	if scan == "" {
+		scan = "balanced"
+	}
+	return warp.Options{
+		ScanMode: scan, UpstreamURL: upstreamURL, SNI: w.SNI, IP: w.IP,
+		Endpoint: w.Endpoint, MTU: w.MTU, Transport: w.Transport, Noize: w.Noize,
+		Fingerprint: w.Fingerprint, Way: w.Way,
+	}
+}
+
 func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *proxy.ControllerConfig) error {
 	switch e.cfg.Warp.Mode {
 	case "", config.WarpModeOff:
@@ -109,11 +137,17 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 		e.warpManager = warp.New(d.aetherBinaryPath, filepath.Join(d.paths.Dir, "warp"))
 	}
 	warpManager := e.warpManager
+	warpManager.SetNetworkAvailable(netstate.Connected())
 	if !warpManager.Running() {
-		if _, err := warpManager.Start(ctx, warp.Options{
-			ScanMode:    "balanced",
-			UpstreamURL: upstreamURL,
-		}); err != nil {
+		options := warpOptions(e.cfg.Warp, upstreamURL)
+		if options.Way == "" {
+			options.PreferredWay = d.rememberedCurrentNetworkWarpWay()
+			options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
+		}
+		options.OnReady = func(way string, info warp.Info) {
+			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
+		}
+		if _, err := warpManager.Start(ctx, options); err != nil {
 			e.warpStartErr = err
 			return fmt.Errorf("starting WARP engine: %w", err)
 		}
@@ -163,6 +197,7 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 		e.warpManager = warp.New(d.aetherBinaryPath, filepath.Join(d.paths.Dir, "warp"))
 	}
 	manager := e.warpManager
+	manager.SetNetworkAvailable(netstate.Connected())
 	startCtx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	e.warpStartCancel, e.warpStartDone, e.warpStartErr = cancel, done, nil
@@ -171,10 +206,15 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 	go func() {
 		upstreamURL, err := aetherUpstreamURL(e.cfg.Network)
 		if err == nil {
-			_, err = manager.Start(startCtx, warp.Options{
-				ScanMode:    "balanced",
-				UpstreamURL: upstreamURL,
-			})
+			options := warpOptions(e.cfg.Warp, upstreamURL)
+			if options.Way == "" {
+				options.PreferredWay = d.rememberedCurrentNetworkWarpWay()
+				options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
+			}
+			options.OnReady = func(way string, info warp.Info) {
+				d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
+			}
+			_, err = manager.Start(startCtx, options)
 		}
 		e.warpMu.Lock()
 		e.warpStartErr = err

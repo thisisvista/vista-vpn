@@ -1,0 +1,74 @@
+package warp
+
+import (
+	"context"
+	"errors"
+	"testing"
+)
+
+func TestChooseAutomaticSNIPrefersConfiguredOrder(t *testing.T) {
+	old := probeAutomaticSNI
+	defer func() { probeAutomaticSNI = old }()
+	probeAutomaticSNI = func(_ context.Context, gateway, name string) error {
+		if gateway != "192.0.2.10:443" {
+			t.Errorf("gateway = %q", gateway)
+		}
+		if name == "openai.com" || name == "grok.com" {
+			return nil
+		}
+		return errors.New("blocked")
+	}
+
+	got, err := chooseAutomaticSNI(context.Background(), Options{Endpoint: "192.0.2.10:443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "openai.com" {
+		t.Fatalf("selected SNI = %q, want first successful name openai.com", got)
+	}
+}
+
+func TestChooseAutomaticSNIFailsWhenEveryNameIsBlocked(t *testing.T) {
+	old := probeAutomaticSNI
+	defer func() { probeAutomaticSNI = old }()
+	probeAutomaticSNI = func(context.Context, string, string) error {
+		return errors.New("blocked")
+	}
+
+	if got, err := chooseAutomaticSNI(context.Background(), Options{}); err == nil || got != "" {
+		t.Fatalf("chooseAutomaticSNI() = %q, %v; want no name and an error", got, err)
+	}
+}
+
+func TestChooseAutomaticSNIHonorsManualNameWithoutProbing(t *testing.T) {
+	old := probeAutomaticSNI
+	defer func() { probeAutomaticSNI = old }()
+	probeAutomaticSNI = func(context.Context, string, string) error {
+		t.Fatal("manual SNI must not trigger automatic probes")
+		return nil
+	}
+
+	got, err := chooseAutomaticSNI(context.Background(), Options{SNI: "custom.example"})
+	if err != nil || got != "custom.example" {
+		t.Fatalf("chooseAutomaticSNI() = %q, %v", got, err)
+	}
+}
+
+func TestAutomaticSNIGatewaySelection(t *testing.T) {
+	tests := []struct {
+		name string
+		opts Options
+		want string
+	}{
+		{name: "default IPv4", want: "162.159.198.2:443"},
+		{name: "IPv6", opts: Options{IP: "v6"}, want: "[2606:4700:103::2]:443"},
+		{name: "manual endpoint", opts: Options{IP: "v6", Endpoint: "192.0.2.20:8443"}, want: "192.0.2.20:8443"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := automaticSNIGateway(tt.opts); got != tt.want {
+				t.Fatalf("automaticSNIGateway() = %q, want %q", got, tt.want)
+			}
+		})
+	}
+}

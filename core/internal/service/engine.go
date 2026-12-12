@@ -424,6 +424,11 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			logx.Warn("direct upstream failed and WARP was not ready: %s", logx.Err(warpErr))
 		}
 	}
+	if err == nil && controller != nil && !controller.UsesScopedUpstream() {
+		// A successful Direct session proves this network no longer needs
+		// the remembered WARP-first preference.
+		d.forgetCurrentNetworkNeedsWarp()
+	}
 	if err != nil {
 		// A server that keeps failing to connect gives way to another of
 		// the location, saved as the persisted choice that the next wake
@@ -527,6 +532,9 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		} else {
 			logx.Warn("direct reconnect failed and WARP was not ready: %s", logx.Err(warpErr))
 		}
+	}
+	if err == nil && controller != nil && !controller.UsesScopedUpstream() {
+		d.forgetCurrentNetworkNeedsWarp()
 	}
 	if err != nil {
 		if next, ok := cfg.Failover.Failed(cfg.Location, fallbackList(cfg.Fallback), cfg.Server, err); ok {
