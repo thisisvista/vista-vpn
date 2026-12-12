@@ -55,6 +55,9 @@ type Options struct {
 	// PreferredWay is the last automatically selected method for this network.
 	// An explicit Way always takes precedence.
 	PreferredWay   string
+	// OnReady is called whenever an automatic or explicit method establishes a tunnel.
+	// Callers should persist only the method and a privacy-preserving network key.
+	OnReady        func(string)
 }
 
 type process interface {
@@ -328,6 +331,9 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		if err == nil {
 			m.processStartedAt = time.Now()
 			m.activeWay = way
+			if options.OnReady != nil {
+				options.OnReady(way)
+			}
 			m.startSupervisorLocked(options)
 			return endpoint, nil
 		}
