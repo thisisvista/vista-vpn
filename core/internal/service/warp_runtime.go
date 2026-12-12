@@ -142,8 +142,11 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 		options := warpOptions(e.cfg.Warp, upstreamURL)
 		if options.Way == "" {
 			options.PreferredWay = d.rememberedCurrentNetworkWarpWay()
+			options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
 		}
-		options.OnReady = d.rememberCurrentNetworkWarpWay
+		options.OnReady = func(way string, info warp.Info) {
+			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
+		}
 		if _, err := warpManager.Start(ctx, options); err != nil {
 			e.warpStartErr = err
 			return fmt.Errorf("starting WARP engine: %w", err)
@@ -206,8 +209,11 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 			options := warpOptions(e.cfg.Warp, upstreamURL)
 			if options.Way == "" {
 				options.PreferredWay = d.rememberedCurrentNetworkWarpWay()
+				options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
 			}
-			options.OnReady = d.rememberCurrentNetworkWarpWay
+			options.OnReady = func(way string, info warp.Info) {
+				d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
+			}
 			_, err = manager.Start(startCtx, options)
 		}
 		e.warpMu.Lock()
