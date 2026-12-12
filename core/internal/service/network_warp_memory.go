@@ -25,6 +25,11 @@ type networkWarpMethod struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+type networkWarpGateway struct {
+	Address  string    `json:"address"`
+	WorkedAt time.Time `json:"worked_at"`
+}
+
 type networkWarpMemory struct {
 	Version  int                             `json:"version"`
 	Networks map[string]time.Time            `json:"networks"`
