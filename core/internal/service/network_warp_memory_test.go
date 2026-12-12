@@ -62,7 +62,6 @@ func TestNetworkWarpMemoryPersistsAcrossDaemonRestart(t *testing.T) {
 	}
 }
 
-
 func TestRememberedWarpMethodIsScopedToNetwork(t *testing.T) {
 	dir := t.TempDir()
 	firstID := strings.Repeat("a", 64)
@@ -108,7 +107,6 @@ func TestRememberedWarpMethodPreservesLegacyMemoryAndRejectsInvalid(t *testing.T
 	}
 }
 
-
 func TestRememberedGatewaysAreScopedAndBounded(t *testing.T) {
 	dir := t.TempDir()
 	identity := strings.Repeat("e", 64)
@@ -128,8 +126,15 @@ func TestRememberedGatewaysAreScopedAndBounded(t *testing.T) {
 	for i := 10; i < 40; i++ {
 		d.rememberCurrentNetworkWarpSession("plain", warp.Info{Gateway: fmt.Sprintf("162.159.192.%d:2408", i)}, false)
 	}
-	if got := d.rememberedCurrentNetworkWarpGateways(); len(got) != maxRememberedGateways {
-		t.Fatalf("gateway history length = %d, want %d", len(got), maxRememberedGateways)
+
+	// Keep up to 24 successful gateways in private history, but hand only
+	// the newest 8 to Aether for its next startup.
+	memory := d.readNetworkWarpMemory()
+	if got := len(memory.Gateways[identity]); got != maxRememberedGateways {
+		t.Fatalf("stored gateway history length = %d, want %d", got, maxRememberedGateways)
+	}
+	if got := d.rememberedCurrentNetworkWarpGateways(); len(got) != 8 {
+		t.Fatalf("gateways handed to Aether = %d, want 8", len(got))
 	}
 }
 
