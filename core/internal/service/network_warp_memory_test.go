@@ -166,3 +166,36 @@ func TestNetworkWarpNeedExpiresAfterTwentyFourHours(t *testing.T) {
 		t.Fatal("an expired WARP fallback record must return to Direct-first")
 	}
 }
+
+func TestSuccessfulWarpPrewarmDoesNotMarkNetworkAsNeedingWarp(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}, networkIdentity: strings.Repeat("7", 64)}
+	d.rememberCurrentNetworkWarpSession("fragment", warp.Info{Gateway: "162.159.192.2:2408"}, true)
+	if d.networkNeedsWarp() {
+		t.Fatal("a successful WARP prewarm must not imply Direct failed")
+	}
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "fragment" {
+		t.Fatalf("prewarmed method history was not retained: %q", got)
+	}
+	if got := len(d.rememberedCurrentNetworkWarpGateways()); got != 1 {
+		t.Fatalf("prewarmed gateway history was not retained: %d", got)
+	}
+}
+
+func TestDirectRecoveryClearsOnlyWARPNeedPreference(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}, networkIdentity: strings.Repeat("8", 64)}
+	d.rememberCurrentNetworkNeedsWarp()
+	d.rememberCurrentNetworkWarpSession("plain", warp.Info{Gateway: "162.159.192.3:2408"}, true)
+	if !d.networkNeedsWarp() {
+		t.Fatal("expected WARP need to be recorded")
+	}
+	d.forgetCurrentNetworkNeedsWarp()
+	if d.networkNeedsWarp() {
+		t.Fatal("Direct recovery did not clear the WARP need preference")
+	}
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "plain" {
+		t.Fatalf("Direct recovery erased the useful method history: %q", got)
+	}
+	if got := len(d.rememberedCurrentNetworkWarpGateways()); got != 1 {
+		t.Fatalf("Direct recovery erased gateway history: %d", got)
+	}
+}
