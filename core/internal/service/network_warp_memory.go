@@ -3,16 +3,22 @@ package service
 import (
 	"encoding/hex"
 	"encoding/json"
+	"net"
+	"strconv"
+	"strings"
 	"os"
 	"path/filepath"
 	"sort"
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/securefile"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 const networkWarpMemoryFile = "network-warp.json"
 const maxRememberedNetworks = 32
+const maxRememberedGateways = 24
+const rememberedGatewayAge = 30 * 24 * time.Hour
 
 type networkWarpMethod struct {
 	Way       string    `json:"way"`
@@ -53,6 +59,7 @@ func (d *Daemon) readNetworkWarpMemory() networkWarpMemory {
 		Version: 1,
 		Networks: make(map[string]time.Time),
 		Methods: make(map[string]networkWarpMethod),
+		Gateways: make(map[string][]networkWarpGateway),
 	}
 	data, err := os.ReadFile(filepath.Join(d.paths.Dir, networkWarpMemoryFile))
 	if err != nil {
@@ -67,6 +74,9 @@ func (d *Daemon) readNetworkWarpMemory() networkWarpMemory {
 	}
 	if saved.Methods != nil {
 		memory.Methods = saved.Methods
+	}
+	if saved.Gateways != nil {
+		memory.Gateways = saved.Gateways
 	}
 	return memory
 }
@@ -179,4 +189,84 @@ func (d *Daemon) pruneNetworkWarpMemory(memory *networkWarpMemory) {
 			delete(memory.Methods, old.key)
 		}
 	}
+}
+
+
+// validRememberedGateway accepts only literal IP:port endpoints from Aether.
+func validRememberedGateway(address string) bool {
+	host, port, err := net.SplitHostPort(strings.TrimSpace(address))
+	if err != nil || net.ParseIP(host) == nil {
+		return false
+	}
+	n, err := strconv.Atoi(port)
+	return err == nil && n > 0 && n <= 65535
+}
+
+// rememberedCurrentNetworkWarpGateways returns recent, validated gateways
+// for this network only, newest first. The list is bounded before Aether uses it.
+func (d *Daemon) rememberedCurrentNetworkWarpGateways() []string {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) {
+		return nil
+	}
+	memory := d.readNetworkWarpMemory()
+	entries := memory.Gateways[identity]
+	now := time.Now().UTC()
+	out := make([]string, 0, min(len(entries), 8))
+	for _, entry := range entries {
+		if !validRememberedGateway(entry.Address) || entry.WorkedAt.IsZero() || now.Sub(entry.WorkedAt) > rememberedGatewayAge {
+			continue
+		}
+		out = append(out, entry.Address)
+		if len(out) == 8 {
+			break
+		}
+	}
+	return out
+}
+
+// rememberCurrentNetworkWarpSession records a confirmed Aether gateway for
+// the current network. Only automatic method choices are remembered; explicit
+// user-selected ways are never overwritten.
+func (d *Daemon) rememberCurrentNetworkWarpSession(way string, info warp.Info, rememberWay bool) {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) {
+		return
+	}
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+
+	memory := d.readNetworkWarpMemory()
+	now := time.Now().UTC()
+	if validRememberedGateway(info.Gateway) {
+		if memory.Gateways == nil {
+			memory.Gateways = make(map[string][]networkWarpGateway)
+		}
+		entries := memory.Gateways[identity]
+		updated := false
+		for i := range entries {
+			if entries[i].Address == info.Gateway {
+				entries[i].WorkedAt = now
+				updated = true
+				break
+			}
+		}
+		if !updated {
+			entries = append(entries, networkWarpGateway{Address: info.Gateway, WorkedAt: now})
+		}
+		sort.Slice(entries, func(i, j int) bool { return entries[i].WorkedAt.After(entries[j].WorkedAt) })
+		if len(entries) > maxRememberedGateways {
+			entries = entries[:maxRememberedGateways]
+		}
+		memory.Gateways[identity] = entries
+	}
+	if rememberWay && validRememberedWarpWay(way) {
+		if memory.Methods == nil {
+			memory.Methods = make(map[string]networkWarpMethod)
+		}
+		memory.Methods[identity] = networkWarpMethod{Way: way, UpdatedAt: now}
+	}
+	memory.Networks[identity] = now
+	d.pruneNetworkWarpMemory(&memory)
+	d.writeNetworkWarpMemory(memory)
 }
