@@ -216,16 +216,22 @@ func (d *Daemon) pruneNetworkWarpMemory(memory *networkWarpMemory) {
 
 
 
+func validRememberedOperatorSNI(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 253 || !strings.Contains(name, ".") || strings.ContainsAny(name, " ,/:\\\\\\t\\r\\n\\x00") { return false }
+	return true
+}
+
 func (d *Daemon) rememberedOperatorSNI(operatorKey string) string {
 	if !validNetworkIdentity(operatorKey) { return "" }
 	entry, ok := d.readNetworkWarpMemory().OperatorSNIs[operatorKey]
-	if !ok || !validAutomaticSNI(entry.Name) || entry.UpdatedAt.IsZero() { return "" }
+	if !ok || !validRememberedOperatorSNI(entry.Name) || entry.UpdatedAt.IsZero() { return "" }
 	age := time.Since(entry.UpdatedAt)
 	if age < 0 || age > rememberedOperatorSNIAge { return "" }
 	return entry.Name
 }
 func (d *Daemon) rememberOperatorSNI(operatorKey, name string) {
-	if !validNetworkIdentity(operatorKey) || !validAutomaticSNI(name) { return }
+	if !validNetworkIdentity(operatorKey) || !validRememberedOperatorSNI(name) { return }
 	d.networkMemoryMu.Lock()
 	defer d.networkMemoryMu.Unlock()
 	memory := d.readNetworkWarpMemory()
