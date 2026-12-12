@@ -4,11 +4,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"net"
-	"strconv"
-	"strings"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/securefile"
@@ -26,9 +26,10 @@ type networkWarpMethod struct {
 }
 
 type networkWarpMemory struct {
-	Version  int                            `json:"version"`
-	Networks map[string]time.Time           `json:"networks"`
-	Methods  map[string]networkWarpMethod   `json:"methods,omitempty"`
+	Version  int                             `json:"version"`
+	Networks map[string]time.Time            `json:"networks"`
+	Methods  map[string]networkWarpMethod    `json:"methods,omitempty"`
+	Gateways map[string][]networkWarpGateway `json:"gateways,omitempty"`
 }
 
 func validNetworkIdentity(identity string) bool {
