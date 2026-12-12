@@ -105,30 +105,12 @@ func (d *Daemon) pingNetworkKey() string {
 	return fmt.Sprintf("generation:%d", d.networkChanges.Load())
 }
 
-// currentPingNetworkKey includes the route used for location probes. This
-// prevents Fastest from reusing a fresh measurement made over a different
-// direct/WARP path.
+// Location latency probes always use the phone's direct network route.
+// WARP is a fallback for the VPN's upstream connection, not the default
+// transport for measuring Mozilla locations. Keeping the key network-only
+// also prevents cached measurements from being split by transient WARP state.
 func (d *Daemon) currentPingNetworkKey() string {
-	key := d.pingNetworkKey()
-	engine := d.currentEngine()
-	if engine == nil {
-		return key
-	}
-	useWarp := engine.cfg.Warp.Mode == config.WarpModeAlways ||
-		(engine.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp())
-	if controller := engine.currentController(); controller != nil && controller.UsesScopedUpstream() {
-		useWarp = true
-	}
-	if !useWarp {
-		return key
-	}
-	engine.warpMu.Lock()
-	manager := engine.warpManager
-	engine.warpMu.Unlock()
-	if manager != nil && manager.Running() {
-		return key + " via WARP"
-	}
-	return key
+	return d.pingNetworkKey()
 }
 
 // pingSkipActive reports whether an automatic run should keep a prior result.
@@ -152,39 +134,8 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 	targets := proxy.FilterTargets(proxy.PingTargets(countries), codes)
 
 
-	var scopedDialer func(context.Context, string, string) (net.Conn, error)
-	if engine := d.currentEngine(); engine != nil {
-		useWarp := engine.cfg.Warp.Mode == config.WarpModeAlways ||
-			(engine.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp())
-		if controller := engine.currentController(); controller != nil && controller.UsesScopedUpstream() {
-			useWarp = true
-		}
-		if useWarp {
-			engine.warpMu.Lock()
-			manager, ready := engine.warpManager, engine.warpStartDone
-			engine.warpMu.Unlock()
-			if (manager == nil || !manager.Running()) && ready != nil {
-				select {
-				case <-ready:
-				case <-ctx.Done():
-				}
-				engine.warpMu.Lock()
-				manager = engine.warpManager
-				engine.warpMu.Unlock()
-			}
-			if manager != nil && manager.Running() {
-				scopedDialer = manager.DialContext
-				logx.Info("measuring location latency through WARP for this network")
-			} else {
-				logx.Warn("WARP is preferred for location latency, but is not ready; using the direct measurement route")
-			}
-		}
-	}
 
 	networkKey := d.pingNetworkKey()
-	if scopedDialer != nil {
-		networkKey += " via WARP"
-	}
 	if networkKey != d.pingSkipNetwork {
 		d.pingSkip = nil
 		d.pingSkipNetwork = networkKey
@@ -229,9 +180,9 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 		}
 		progress.Start(order)
 	}
-	logx.Info("testing the real delay through the tunnel locations=%d skipped_slow=%d target=%s", len(measure), len(targets)-len(measure), proxy.PingTarget)
+	logx.Info("testing the real delay directly locations=%d skipped_slow=%d target=%s", len(measure), len(targets)-len(measure), proxy.PingTarget)
 	measured := proxy.PingLocationsWithRun(ctx, measure, proxy.PingRun{
-		Meter:    proxy.TunnelMeter(token, scopedDialer),
+		Meter:    proxy.TunnelMeter(token),
 		OnUpdate: progress.Update,
 	})
 	now = time.Now()
