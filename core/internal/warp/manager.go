@@ -55,6 +55,8 @@ type Options struct {
 	// PreferredWay is the last automatically selected method for this network.
 	// An explicit Way always takes precedence.
 	PreferredWay   string
+	PreferredSNI    string
+	OperatorKey     string
 	PreferredGateways []string
 	// OnReady reports a confirmed tunnel and its Aether diagnostics.
 	OnReady        func(string, Info)
@@ -136,6 +138,7 @@ func (w *aetherOutputWriter) logLine(line string) {
 // Manager owns at most one Aether child process.
 type Info struct {
 	Gateway string
+	SNI     string
 	Exit    string
 	Colo    string
 	Latency string
@@ -312,6 +315,9 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 			}
 			attemptEnv = withoutEnv(attemptEnv, "AETHER_MASQUE_SNI")
 			attemptEnv = append(attemptEnv, "AETHER_MASQUE_SNI="+selectedSNI)
+			m.infoMu.Lock()
+			m.info.SNI = selectedSNI
+			m.infoMu.Unlock()
 			logx.Info("Aether: selected SNI %s after direct TLS probes", selectedSNI)
 		}
 		noGateway := make(chan struct{}, 1)
