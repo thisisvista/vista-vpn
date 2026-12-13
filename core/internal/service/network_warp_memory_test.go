@@ -275,7 +275,7 @@ func TestOperatorWarpMemoryIsSharedAcrossNetworks(t *testing.T) {
 	first := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: strings.Repeat("b", 64)}
 	second := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: strings.Repeat("c", 64)}
 	info := warp.Info{Gateway: "162.159.192.22:2408"}
-	first.rememberOperatorWarpSession(operator, "fragment", info)
+	first.rememberOperatorWarpSession(operator, "fragment", info, true)
 	if got := second.rememberedOperatorWarpWay(operator); got != "fragment" {
 		t.Fatalf("same-operator network did not inherit method: %q", got)
 	}
@@ -292,8 +292,8 @@ func TestOperatorGatewayMissesRequireConfirmedAlternative(t *testing.T) {
 	operator := strings.Repeat("e", 64)
 	gateway := "162.159.192.31:2408"
 	other := "162.159.192.32:2408"
-	d.rememberOperatorWarpSession(operator, "sni", warp.Info{Gateway: gateway})
-	d.rememberOperatorWarpSession(operator, "sni", warp.Info{Gateway: other})
+	d.rememberOperatorWarpSession(operator, "sni", warp.Info{Gateway: gateway}, true)
+	d.rememberOperatorWarpSession(operator, "sni", warp.Info{Gateway: other}, true)
 	d.recordOperatorWarpGatewayCheck(operator, nil, []string{gateway, other})
 	if got := len(d.rememberedOperatorWarpGateways(operator)); got != 2 {
 		t.Fatalf("inconclusive check changed operator gateways: %d", got)
@@ -304,5 +304,18 @@ func TestOperatorGatewayMissesRequireConfirmedAlternative(t *testing.T) {
 	got := d.rememberedOperatorWarpGateways(operator)
 	if len(got) != 1 || got[0] != other {
 		t.Fatalf("three confirmed misses did not prune operator gateway: %#v", got)
+	}
+}
+
+func TestOperatorExplicitWayDoesNotReplaceAutomaticMethod(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}}
+	operator := strings.Repeat("f", 64)
+	d.rememberOperatorWarpSession(operator, "fragment", warp.Info{Gateway: "162.159.192.41:2408"}, true)
+	d.rememberOperatorWarpSession(operator, "plain", warp.Info{Gateway: "162.159.192.42:2408"}, false)
+	if got := d.rememberedOperatorWarpWay(operator); got != "fragment" {
+		t.Fatalf("explicit way overwrote automatic operator method: %q", got)
+	}
+	if got := len(d.rememberedOperatorWarpGateways(operator)); got != 2 {
+		t.Fatalf("explicit way gateway was not remembered: %d", got)
 	}
 }
