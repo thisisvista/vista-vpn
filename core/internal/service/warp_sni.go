@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/egress"
 	"github.com/thisisvista/vista-vpn/core/internal/update"
 	"github.com/thisisvista/vista-vpn/core/internal/warp"
