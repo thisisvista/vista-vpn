@@ -267,3 +267,42 @@ func TestRememberedGatewaySuccessResetsMissCount(t *testing.T) {
 		t.Fatalf("successful gateway handshake did not reset misses: %#v", got)
 	}
 }
+
+
+func TestOperatorWarpMemoryIsSharedAcrossNetworks(t *testing.T) {
+	dir := t.TempDir()
+	operator := strings.Repeat("a", 64)
+	first := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: strings.Repeat("b", 64)}
+	second := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: strings.Repeat("c", 64)}
+	info := warp.Info{Gateway: "162.159.192.22:2408"}
+	first.rememberOperatorWarpSession(operator, "fragment", info)
+	if got := second.rememberedOperatorWarpWay(operator); got != "fragment" {
+		t.Fatalf("same-operator network did not inherit method: %q", got)
+	}
+	if got := second.rememberedOperatorWarpGateways(operator); len(got) != 1 || got[0] != info.Gateway {
+		t.Fatalf("same-operator network did not inherit gateway: %#v", got)
+	}
+	if got := second.rememberedOperatorWarpWay(strings.Repeat("d", 64)); got != "" {
+		t.Fatalf("different operator inherited method: %q", got)
+	}
+}
+
+func TestOperatorGatewayMissesRequireConfirmedAlternative(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}}
+	operator := strings.Repeat("e", 64)
+	gateway := "162.159.192.31:2408"
+	other := "162.159.192.32:2408"
+	d.rememberOperatorWarpSession(operator, "sni", warp.Info{Gateway: gateway})
+	d.rememberOperatorWarpSession(operator, "sni", warp.Info{Gateway: other})
+	d.recordOperatorWarpGatewayCheck(operator, nil, []string{gateway, other})
+	if got := len(d.rememberedOperatorWarpGateways(operator)); got != 2 {
+		t.Fatalf("inconclusive check changed operator gateways: %d", got)
+	}
+	for i := 0; i < rememberedGatewayMissLimit; i++ {
+		d.recordOperatorWarpGatewayCheck(operator, []string{other}, []string{gateway})
+	}
+	got := d.rememberedOperatorWarpGateways(operator)
+	if len(got) != 1 || got[0] != other {
+		t.Fatalf("three confirmed misses did not prune operator gateway: %#v", got)
+	}
+}
