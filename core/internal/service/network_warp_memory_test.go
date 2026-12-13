@@ -319,3 +319,38 @@ func TestOperatorExplicitWayDoesNotReplaceAutomaticMethod(t *testing.T) {
 		t.Fatalf("explicit way gateway was not remembered: %d", got)
 	}
 }
+
+
+func TestRememberedGatewayProfileIsScopedToNetwork(t *testing.T) {
+	dir := t.TempDir()
+	firstID, secondID := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	first := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: firstID}
+	second := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: secondID}
+	first.rememberCurrentNetworkWarpSession("sni", warp.Info{
+		Gateway: "162.159.192.55:2408", Profile: "profile-a", Carrier: "carrier-a",
+	}, true)
+	profile, carrier := first.rememberedCurrentNetworkWarpGatewayProfile()
+	if profile != "profile-a" || carrier != "carrier-a" {
+		t.Fatalf("current network metadata profile=%q carrier=%q", profile, carrier)
+	}
+	if profile, carrier = second.rememberedCurrentNetworkWarpGatewayProfile(); profile != "" || carrier != "" {
+		t.Fatalf("gateway metadata leaked to another network: profile=%q carrier=%q", profile, carrier)
+	}
+}
+
+func TestRememberedGatewayProfileIsSharedByOperator(t *testing.T) {
+	dir := t.TempDir()
+	operator := strings.Repeat("3", 64)
+	first := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: strings.Repeat("4", 64)}
+	second := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: strings.Repeat("5", 64)}
+	first.rememberOperatorWarpSession(operator, "fragment", warp.Info{
+		Gateway: "162.159.192.56:2408", Profile: "profile-b", Carrier: "carrier-b",
+	}, true)
+	profile, carrier := second.rememberedOperatorWarpGatewayProfile(operator)
+	if profile != "profile-b" || carrier != "carrier-b" {
+		t.Fatalf("operator metadata profile=%q carrier=%q", profile, carrier)
+	}
+	if profile, carrier = second.rememberedOperatorWarpGatewayProfile(strings.Repeat("6", 64)); profile != "" || carrier != "" {
+		t.Fatalf("gateway metadata leaked to another operator: profile=%q carrier=%q", profile, carrier)
+	}
+}
