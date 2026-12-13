@@ -29,11 +29,15 @@ const (
 	spareScanWorkers = 16
 	EdgeScanTimeout = 3 * time.Second
 	edgeDataTimeout = 4 * time.Second
+	ownEdgeAvoid = 5 * time.Minute
+	stalledEdgeAvoid = 10 * time.Minute
 )
 
 var (
 	discoveredSpares atomic.Pointer[[]netip.Addr]
 	workingSpareEdges sync.Map
+	ownFailedSpareEdges sync.Map
+	stalledSpareEdges sync.Map
 	spareNeededCallback atomic.Pointer[func(exhausted bool)]
 )
 
@@ -99,7 +103,53 @@ func recommendedEdgeHostsSnapshot() map[string]bool {
 	return out
 }
 
-func ForgetEdgeFailures() { workingSpareEdges.Clear() }
+// sessionEdge is the spare address used by the session that is current now;
+// invalid means the session connected to the server's own address.
+func sessionEdge(proxyHost string) netip.Addr {
+	host, _, err := net.SplitHostPort(proxyHost)
+	if err != nil { return netip.Addr{} }
+	if v, ok := workingSpareEdges.Load(strings.ToLower(host)); ok {
+		return v.(netip.Addr)
+	}
+	return netip.Addr{}
+}
+
+// stallEdge records a path that completed TLS but failed before opening a
+// tunnel. The next session tries another address before returning to it.
+func stallEdge(proxyHost string, edge netip.Addr) {
+	host, _, err := net.SplitHostPort(proxyHost)
+	if err != nil || !strings.HasSuffix(strings.ToLower(host), spareHostSuffix) ||
+		resolver.UpstreamProxy() != "" || customEdge.Load() != nil {
+		return
+	}
+	key := strings.ToLower(host)
+	if !edge.IsValid() {
+		ownFailedSpareEdges.Store(key, time.Now())
+		logx.Info("Mozilla's own edge accepted TLS but did not carry a tunnel; trying spares first proxy=%s", proxyHost)
+		return
+	}
+	stalledSpareEdges.Store(key+"|"+edge.String(), time.Now())
+	if working, ok := workingSpareEdges.Load(key); ok && working.(netip.Addr) == edge {
+		workingSpareEdges.Delete(key)
+	}
+	logx.Info("a spare edge accepted TLS but did not carry a tunnel; deprioritizing it proxy=%s edge=%s", proxyHost, edge)
+}
+
+func edgeStalled(host string, address netip.Addr) bool {
+	v, ok := stalledSpareEdges.Load(strings.ToLower(host)+"|"+address.String())
+	return ok && time.Since(v.(time.Time)) < stalledEdgeAvoid
+}
+
+func ownEdgeFailedRecently(host string) bool {
+	v, ok := ownFailedSpareEdges.Load(strings.ToLower(host))
+	return ok && time.Since(v.(time.Time)) < ownEdgeAvoid
+}
+
+func ForgetEdgeFailures() {
+	workingSpareEdges.Clear()
+	ownFailedSpareEdges.Clear()
+	stalledSpareEdges.Clear()
+}
 
 func spareAddressesFor(host string) []netip.Addr {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
@@ -129,17 +179,21 @@ func spareAddressesFor(host string) []netip.Addr {
 		return nil
 	}
 	out := make([]netip.Addr, 0, len(candidates)+1)
-	if v, ok := workingSpareEdges.Load(host); ok {
+	if v, ok := workingSpareEdges.Load(host); ok && !edgeStalled(host, v.(netip.Addr)) {
 		out = append(out, v.(netip.Addr))
 	}
+	var stalled []netip.Addr
 	for _, a := range candidates {
-		if len(out) == 0 || out[0] != a {
-			found := false
-			for _, prior := range out { if prior == a { found = true; break } }
-			if !found { out = append(out, a) }
+		found := false
+		for _, prior := range out { if prior == a { found = true; break } }
+		if found { continue }
+		if edgeStalled(host, a) {
+			stalled = append(stalled, a)
+		} else {
+			out = append(out, a)
 		}
 	}
-	return out
+	return append(out, stalled...)
 }
 
 type handshakeOutcome struct {
@@ -166,7 +220,18 @@ func upstreamHandshakeWithSpares(ctx context.Context, proxyHost, name string, sh
 	}
 	ownAddress := customEdgeAddress(proxyHost)
 	order := make([]string, 0, len(spares)+1)
-	if v, ok := workingSpareEdges.Load(strings.ToLower(host)); ok {
+	if ownEdgeFailedRecently(host) {
+		// A recently stalled own address goes after the three primary spares,
+		// but before the last-resort addresses.
+		primary := min(3, len(spares))
+		for _, a := range spares[:primary] {
+			order = append(order, net.JoinHostPort(a.String(), port))
+		}
+		order = append(order, ownAddress)
+		for _, a := range spares[primary:] {
+			order = append(order, net.JoinHostPort(a.String(), port))
+		}
+	} else if v, ok := workingSpareEdges.Load(strings.ToLower(host)); ok {
 		order = append(order, net.JoinHostPort(v.(netip.Addr).String(), port))
 		order = append(order, ownAddress)
 	} else {
