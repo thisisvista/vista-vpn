@@ -1230,8 +1230,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget _routingWarp(AppLocalizations l) {
     final fa = l.localeName.startsWith('fa');
     const serviceIds = ['telegram', 'instagram', 'whatsapp', 'youtube'];
-    final saved = _list(['routing', 'warp_services']);
-    final services = saved.isEmpty ? serviceIds : saved;
+    final services = _list(['routing', 'warp_services']);
     String serviceName(String id) => switch (id) {
       'telegram' => 'Telegram',
       'instagram' => 'Instagram',
