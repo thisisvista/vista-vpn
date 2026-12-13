@@ -41,3 +41,42 @@ func TestEdgeSampleIsBoundedAndUsesOnlyCandidates(t *testing.T) {
 		seen[a] = true
 	}
 }
+
+func TestStalledSpareEdgeIsDeprioritizedAndClearedOnNetworkChange(t *testing.T) {
+	host := "stalled-edge-test.fastly-masque.net"
+	first := netip.MustParseAddr("23.235.42.141")
+	recommendedEdgeHosts.Store(host, true)
+	t.Cleanup(func() {
+		recommendedEdgeHosts.Delete(host)
+		workingSpareEdges.Delete(host)
+		ownFailedSpareEdges.Delete(host)
+		stalledSpareEdges.Delete(host + "|" + first.String())
+		ForgetEdgeFailures()
+		SetSpareEdges(nil)
+	})
+	workingSpareEdges.Store(host, first)
+	stallEdge(host+":2499", first)
+	if _, ok := workingSpareEdges.Load(host); ok {
+		t.Fatal("stalled working edge was not removed")
+	}
+	if !edgeStalled(host, first) {
+		t.Fatal("stalled edge was not remembered")
+	}
+	ForgetEdgeFailures()
+	if edgeStalled(host, first) || ownEdgeFailedRecently(host) {
+		t.Fatal("edge failure memory survived a network change")
+	}
+}
+
+func TestOwnEdgeFailureIsRemembered(t *testing.T) {
+	host := "own-edge-test.fastly-masque.net"
+	recommendedEdgeHosts.Store(host, true)
+	t.Cleanup(func() {
+		recommendedEdgeHosts.Delete(host)
+		ownFailedSpareEdges.Delete(host)
+	})
+	stallEdge(host+":2499", netip.Addr{})
+	if !ownEdgeFailedRecently(host) {
+		t.Fatal("failed own edge was not remembered")
+	}
+}
