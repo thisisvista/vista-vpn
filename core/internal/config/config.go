@@ -882,7 +882,7 @@ func (c Config) Validate() error {
 	switch c.Warp.Mode {
 	case "", WarpModeOff, WarpModeFallback, WarpModeAlways, WarpModeOnly:
 	default:
-		return fmt.Errorf("warp.mode %q is not supported; it must be %q, %q, or %q", c.Warp.Mode, WarpModeOff, WarpModeFallback, WarpModeAlways)
+		return fmt.Errorf("warp.mode %q is not supported; it must be %q, %q, %q, or %q", c.Warp.Mode, WarpModeOff, WarpModeFallback, WarpModeAlways, WarpModeOnly)
 	}
 	if err := ValidateWarpOptions(c.Warp); err != nil {
 		return fmt.Errorf("warp: %w", err)
