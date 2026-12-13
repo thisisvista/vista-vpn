@@ -200,6 +200,9 @@ func (u *udpUpstream) close() {
 // current server, with the current pass; a pass the proxy refuses is
 // replaced as for a TCP tunnel.
 func (c *Controller) OpenUDP(authority, _ string) (UDPTunnel, error) {
+	if c.warpOnly {
+		return nil, errors.New("UDP is not carried in WARP-only mode")
+	}
 	host, port, err := net.SplitHostPort(authority)
 	if err != nil {
 		return nil, err
