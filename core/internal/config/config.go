@@ -26,7 +26,7 @@ import (
 )
 
 // CurrentVersion is the config schema version written by this build.
-const CurrentVersion = 2
+const CurrentVersion = 3
 
 // FileName is the config file name inside the data directory.
 const FileName = "config.json"
@@ -607,7 +607,13 @@ func Load(path string) (cfg Config, created bool, err error) {
 	// WARP fallback is automatic by default. Older releases persisted
 	// "off" as their default, so migrate that legacy value instead of
 	// leaving existing Android installs in manual-off mode.
-	if cfg.Warp.Mode == "" || cfg.Warp.Mode == WarpModeOff {
+	if cfg.Warp.Mode == "" {
+		cfg.Warp.Mode = WarpModeFallback
+		rewrite = true
+	}
+	// Before schema v3, "off" was written as the default. Migrate only
+	// those old files; schema v3 uses "off" as an intentional user choice.
+	if cfg.Version < 3 && cfg.Warp.Mode == WarpModeOff {
 		cfg.Warp.Mode = WarpModeFallback
 		rewrite = true
 	}
