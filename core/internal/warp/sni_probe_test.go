@@ -83,3 +83,16 @@ func TestAutomaticSNIGatewaySelection(t *testing.T) {
 		})
 	}
 }
+
+func TestValidAutomaticSNIAllowsBuiltInHostnames(t *testing.T) {
+	for _, name := range automaticSNINames {
+		if !validAutomaticSNI(name) {
+			t.Errorf("validAutomaticSNI(%q) = false", name)
+		}
+	}
+	for _, name := range []string{"", "not a host", "https://example.com", "example.com:443"} {
+		if validAutomaticSNI(name) {
+			t.Errorf("validAutomaticSNI(%q) = true, want false", name)
+		}
+	}
+}
