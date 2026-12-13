@@ -348,6 +348,7 @@ const (
 	WarpModeOff      = "off"
 	WarpModeFallback = "fallback"
 	WarpModeAlways   = "always"
+	WarpModeOnly     = "only"
 )
 
 // ValidateWarpOptions checks the Aether settings that can be safely
@@ -873,7 +874,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("network.upstream_proxy: %w", err)
 	}
 	switch c.Warp.Mode {
-	case "", WarpModeOff, WarpModeFallback, WarpModeAlways:
+	case "", WarpModeOff, WarpModeFallback, WarpModeAlways, WarpModeOnly:
 	default:
 		return fmt.Errorf("warp.mode %q is not supported; it must be %q, %q, or %q", c.Warp.Mode, WarpModeOff, WarpModeFallback, WarpModeAlways)
 	}
