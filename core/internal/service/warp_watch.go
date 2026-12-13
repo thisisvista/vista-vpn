@@ -200,7 +200,7 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 // startWarpOnlyPathWatch checks WARP's real data path without attempting
 // a Direct recovery: WARP-only mode intentionally does not use Mozilla.
 func (d *Daemon) startWarpOnlyPathWatch(e *proxyEngine) {
-	if e == nil || e.cfg.Warp.Mode != config.WarpModeOnly || !e.warpWatchStarted.CompareAndSwap(false, true) {
+	if e == nil || !e.warpOnly || !e.warpWatchStarted.CompareAndSwap(false, true) {
 		return
 	}
 	go d.watchWarpOnlyPath(e)
