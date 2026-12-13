@@ -23,7 +23,7 @@ func (d *Daemon) waitWhileOffWithWarp(manager *warp.Manager) (restart, keep bool
 		return d.waitWhileOff(), false
 	}
 	initial := d.config()
-	identity := netstate.RouteIdentity()
+	identity := d.currentNetworkIdentity()
 	deadline := time.Now().Add(warpIdleGrace)
 	ticker := time.NewTicker(warpIdleCheck)
 	defer ticker.Stop()
@@ -39,7 +39,7 @@ func (d *Daemon) waitWhileOffWithWarp(manager *warp.Manager) (restart, keep bool
 		return current.Warp.Mode != config.WarpModeOff &&
 			current.Network == initial.Network &&
 			current.Warp == initial.Warp &&
-			netstate.RouteIdentity() == identity &&
+			d.currentNetworkIdentity() == identity &&
 			netstate.Connected() &&
 			manager.Running() && manager.TunnelReady()
 	}
