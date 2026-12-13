@@ -18,6 +18,7 @@ import (
 const networkWarpMemoryFile = "network-warp.json"
 const maxRememberedNetworks = 32
 const maxRememberedGateways = 24
+const rememberedGatewayMissLimit = 3
 const rememberedGatewayAge = 30 * 24 * time.Hour
 const rememberedWarpNeedAge = 24 * time.Hour
 
@@ -29,6 +30,7 @@ type networkWarpMethod struct {
 type networkWarpGateway struct {
 	Address  string    `json:"address"`
 	WorkedAt time.Time `json:"worked_at"`
+	Missed   int       `json:"missed,omitempty"`
 }
 
 type networkWarpSNI struct { Name string `json:"name"`; UpdatedAt time.Time `json:"updated_at"` }
@@ -275,7 +277,7 @@ func (d *Daemon) rememberedCurrentNetworkWarpGateways() []string {
 	now := time.Now().UTC()
 	out := make([]string, 0, min(len(entries), 8))
 	for _, entry := range entries {
-		if !validRememberedGateway(entry.Address) || entry.WorkedAt.IsZero() || now.Sub(entry.WorkedAt) > rememberedGatewayAge {
+		if !validRememberedGateway(entry.Address) || entry.WorkedAt.IsZero() || now.Sub(entry.WorkedAt) > rememberedGatewayAge || entry.Missed >= rememberedGatewayMissLimit {
 			continue
 		}
 		out = append(out, entry.Address)
@@ -284,6 +286,50 @@ func (d *Daemon) rememberedCurrentNetworkWarpGateways() []string {
 		}
 	}
 	return out
+}
+
+// recordCurrentNetworkWarpGatewayCheck mirrors Arman's gateway strike policy:
+// only a check with at least one successful handshake counts misses. A
+// gateway is removed from the preferred history after three consecutive
+// misses; a later successful check resets its miss count.
+func (d *Daemon) recordCurrentNetworkWarpGatewayCheck(answered, silent []string) {
+	if len(answered) == 0 {
+		return
+	}
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) {
+		return
+	}
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+
+	memory := d.readNetworkWarpMemory()
+	entries := memory.Gateways[identity]
+	for i := range entries {
+		switch {
+		case containsString(answered, entries[i].Address):
+			entries[i].Missed = 0
+		case containsString(silent, entries[i].Address):
+			entries[i].Missed++
+		}
+	}
+	kept := entries[:0]
+	for _, entry := range entries {
+		if entry.Missed < rememberedGatewayMissLimit {
+			kept = append(kept, entry)
+		}
+	}
+	memory.Gateways[identity] = kept
+	d.writeNetworkWarpMemory(memory)
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 // rememberCurrentNetworkWarpSession records a confirmed Aether gateway for
