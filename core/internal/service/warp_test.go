@@ -2,14 +2,11 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 const warpTestTimeout = 25 * time.Second
@@ -137,4 +134,3 @@ func warpConnectDelay(ctx context.Context, dial func(context.Context, string, st
 	return best
 }
 
-var _ = fmt.Sprintf
