@@ -136,6 +136,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 				d.rememberOperatorSNI(options.OperatorKey, info.SNI)
 			}
 		}
+		d.stopWarpProvision()
 		if _, err := manager.Start(ctx, options); err != nil {
 			e.warpStartErr = err
 			return nil, fmt.Errorf("starting WARP-only engine: %w", err)
@@ -233,6 +234,7 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
 			if options.OperatorKey != "" && options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
 		}
+		d.stopWarpProvision()
 		if _, err := warpManager.Start(ctx, options); err != nil {
 			e.warpStartErr = err
 			return fmt.Errorf("starting WARP engine: %w", err)
@@ -306,6 +308,7 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 				d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
 				if options.OperatorKey != "" && options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
 			}
+			d.stopWarpProvision()
 			_, err = manager.Start(startCtx, options)
 		}
 		e.warpMu.Lock()
