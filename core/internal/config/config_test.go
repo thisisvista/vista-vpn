@@ -147,18 +147,32 @@ func TestLegacyWarpOffMigratesToAutomaticFallback(t *testing.T) {
 	}
 }
 
+func TestSchemaThreePreservesIntentionalWarpOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := os.WriteFile(path, []byte(`{"version":3,"warp":{"mode":"off"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Warp.Mode != WarpModeOff {
+		t.Fatalf("intentional WARP-off choice was not preserved: %q", cfg.Warp.Mode)
+	}
+}
+
 func TestWarpModes(t *testing.T) {
 	cfg := Default()
 	if cfg.Warp.Mode != WarpModeFallback {
 		t.Fatalf("WARP must default to automatic Direct-first fallback, got %q", cfg.Warp.Mode)
 	}
-	for _, mode := range []string{WarpModeOff, WarpModeFallback, WarpModeAlways} {
+	for _, mode := range []string{WarpModeOff, WarpModeFallback, WarpModeAlways, WarpModeOnly} {
 		cfg.Warp.Mode = mode
 		if err := cfg.Validate(); err != nil {
 			t.Errorf("mode %q: %v", mode, err)
 		}
 	}
-	for _, mode := range []string{"only", "automatic", "Always"} {
+	for _, mode := range []string{"automatic", "Always", "invalid"} {
 		cfg.Warp.Mode = mode
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "warp.mode") {
 			t.Errorf("unsupported mode %q was accepted: %v", mode, err)
