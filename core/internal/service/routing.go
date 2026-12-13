@@ -177,19 +177,20 @@ func tunnelDeadEnd(ip netip.Addr) bool {
 // internet (the local network, multicast) never is, nor one that leads nowhere.
 func (d *Daemon) TunnelAllowsUDP(host, port string) bool {
 	if engine := d.currentEngine(); engine != nil && engine.routed.WarpOnly() {
-		if port == proxy.DNSPort {
-			return false
-		}
 		if ip, err := netip.ParseAddr(host); err == nil {
 			ip = ip.Unmap()
 			if tunnelDeadEnd(ip) || !ip.IsGlobalUnicast() || ip.IsPrivate() {
 				return false
 			}
 		}
-		if r := d.currentRouter(); r != nil {
-			return r.Explain(context.Background(), host, nil).Action == routing.Direct
+		decision := d.currentRouter().Explain(context.Background(), host, nil)
+		if decision.Action == routing.Direct {
+			return true
 		}
-		return false
+		if decision.Action == routing.Block || (decision.Action == routing.Proxy && decision.Rule != "") {
+			return false
+		}
+		return engine.routed.WarpCarriesUDP()
 	}
 	if port == proxy.DNSPort {
 		return true
