@@ -56,6 +56,7 @@ type Options struct {
 	// An explicit Way always takes precedence.
 	PreferredWay   string
 	PreferredSNI    string
+	SNICandidates    []string
 	OperatorKey     string
 	PreferredGateways []string
 	// OnReady reports a confirmed tunnel and its Aether diagnostics.
@@ -297,20 +298,18 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	ways := startupWays(options)
 	var lastErr error
 	for _, way := range ways {
-		if err := writePreferredGateways(m.dataDir, options.PreferredGateways); err != nil {
-			logx.Warn("Aether: could not prepare remembered gateways: %s", logx.Err(err))
-		}
 		wayArgs, wayEnv, err := warpWay(way)
 		if err != nil {
 			return "", err
 		}
 		attemptArgs := append(append([]string(nil), args...), wayArgs...)
 		attemptEnv := append(append([]string(nil), env...), wayEnv...)
+		selectedSNI := strings.TrimSpace(options.SNI)
 		if way == "sni" {
-			selectedSNI, probeErr := chooseAutomaticSNI(startupCtx, options)
-			if probeErr != nil {
-				lastErr = fmt.Errorf("select WARP SNI: %w", probeErr)
-				logx.Warn("Aether: automatic SNI probe failed; trying the next connection method: %s", logx.Err(probeErr))
+			selectedSNI, err = chooseAutomaticSNI(startupCtx, options)
+			if err != nil {
+				lastErr = fmt.Errorf("select WARP SNI: %w", err)
+				logx.Warn("Aether: automatic SNI probe failed; trying the next connection method: %s", logx.Err(err))
 				continue
 			}
 			attemptEnv = withoutEnv(attemptEnv, "AETHER_MASQUE_SNI")
@@ -319,6 +318,23 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 			m.info.SNI = selectedSNI
 			m.infoMu.Unlock()
 			logx.Info("Aether: selected SNI %s after direct TLS probes", selectedSNI)
+		}
+		preferred := options.PreferredGateways
+		if len(preferred) > 0 && options.Endpoint == "" && transport != "h3" {
+			checkName := selectedSNI
+			if checkName == "" { checkName = "www.cloudflare.com" }
+			preferred = checkPreferredGateways(startupCtx, preferred, checkName)
+			if len(preferred) > 0 {
+				logx.Info("Aether: %d remembered WARP gateways passed the TLS preflight", len(preferred))
+			} else {
+				logx.Info("Aether: no remembered WARP gateway passed preflight; starting a fresh gateway scan")
+			}
+		}
+		if options.Endpoint != "" || transport == "h3" {
+			preferred = nil
+		}
+		if err := writePreferredGateways(m.dataDir, preferred); err != nil {
+			logx.Warn("Aether: could not prepare remembered gateways: %s", logx.Err(err))
 		}
 		noGateway := make(chan struct{}, 1)
 		m.eventMu.Lock()
