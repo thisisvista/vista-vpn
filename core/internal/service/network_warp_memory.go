@@ -31,6 +31,8 @@ type networkWarpGateway struct {
 	Address  string    `json:"address"`
 	WorkedAt time.Time `json:"worked_at"`
 	Missed   int       `json:"missed,omitempty"`
+	Profile  string    `json:"profile,omitempty"`
+	Carrier  string    `json:"carrier,omitempty"`
 }
 
 type networkWarpSNI struct { Name string `json:"name"`; UpdatedAt time.Time `json:"updated_at"` }
@@ -294,6 +296,22 @@ func (d *Daemon) rememberedCurrentNetworkWarpGateways() []string {
 	return out
 }
 
+func (d *Daemon) rememberedCurrentNetworkWarpGatewayProfile() (profile, carrier string) {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) {
+		return "", ""
+	}
+	now := time.Now().UTC()
+	for _, entry := range d.readNetworkWarpMemory().Gateways[identity] {
+		age := now.Sub(entry.WorkedAt)
+		if validRememberedGateway(entry.Address) && !entry.WorkedAt.IsZero() &&
+			age >= 0 && age <= rememberedGatewayAge && entry.Missed < rememberedGatewayMissLimit {
+			return entry.Profile, entry.Carrier
+		}
+	}
+	return "", ""
+}
+
 // recordCurrentNetworkWarpGatewayCheck mirrors Arman's gateway strike policy:
 // only a check with at least one successful handshake counts misses. A
 // gateway is removed from the preferred history after three consecutive
@@ -361,12 +379,16 @@ func (d *Daemon) rememberCurrentNetworkWarpSession(way string, info warp.Info, r
 			if entries[i].Address == info.Gateway {
 				entries[i].WorkedAt = now
 				entries[i].Missed = 0
+				if info.Profile != "" { entries[i].Profile = info.Profile }
+				if info.Carrier != "" { entries[i].Carrier = info.Carrier }
 				updated = true
 				break
 			}
 		}
 		if !updated {
-			entries = append(entries, networkWarpGateway{Address: info.Gateway, WorkedAt: now})
+			entries = append(entries, networkWarpGateway{
+				Address: info.Gateway, WorkedAt: now, Profile: info.Profile, Carrier: info.Carrier,
+			})
 		}
 		sort.Slice(entries, func(i, j int) bool { return entries[i].WorkedAt.After(entries[j].WorkedAt) })
 		if len(entries) > maxRememberedGateways {
@@ -432,6 +454,19 @@ func (d *Daemon) rememberedOperatorWarpGateways(operatorKey string) []string {
 	return out
 }
 
+func (d *Daemon) rememberedOperatorWarpGatewayProfile(operatorKey string) (profile, carrier string) {
+	if !validNetworkIdentity(operatorKey) { return "", "" }
+	now := time.Now().UTC()
+	for _, entry := range d.readNetworkWarpMemory().OperatorGateways[operatorKey] {
+		age := now.Sub(entry.WorkedAt)
+		if validRememberedGateway(entry.Address) && !entry.WorkedAt.IsZero() &&
+			age >= 0 && age <= rememberedGatewayAge && entry.Missed < rememberedGatewayMissLimit {
+			return entry.Profile, entry.Carrier
+		}
+	}
+	return "", ""
+}
+
 // rememberOperatorWarpSession stores successful method and gateway history
 // under the one-way operator key, never the raw ASN, ISP, or public IP.
 func (d *Daemon) rememberOperatorWarpSession(operatorKey, way string, info warp.Info, rememberWay bool) {
@@ -451,10 +486,16 @@ func (d *Daemon) rememberOperatorWarpSession(operatorKey, way string, info warp.
 		for i := range entries {
 			if entries[i].Address == info.Gateway {
 				entries[i].WorkedAt, entries[i].Missed, found = now, 0, true
+				if info.Profile != "" { entries[i].Profile = info.Profile }
+				if info.Carrier != "" { entries[i].Carrier = info.Carrier }
 				break
 			}
 		}
-		if !found { entries = append(entries, networkWarpGateway{Address: info.Gateway, WorkedAt: now}) }
+		if !found {
+			entries = append(entries, networkWarpGateway{
+				Address: info.Gateway, WorkedAt: now, Profile: info.Profile, Carrier: info.Carrier,
+			})
+		}
 		sort.Slice(entries, func(i,j int) bool { return entries[i].WorkedAt.After(entries[j].WorkedAt) })
 		if len(entries) > maxRememberedGateways { entries = entries[:maxRememberedGateways] }
 		memory.OperatorGateways[operatorKey] = entries
