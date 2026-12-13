@@ -41,6 +41,7 @@ type proxyEngine struct {
 	warpStartCancel context.CancelFunc
 	warpStartDone   chan struct{}
 	warpStartErr    error
+	warpSNICandidates []string
 	// cfg is the configuration the engine was started with.
 	cfg config.Config
 	// upstream is what a controller is built from when the proxy wakes.
