@@ -61,7 +61,7 @@ func (d *Daemon) blameServer(err error) bool {
 		engine.warpMu.Lock(); manager := engine.warpManager; engine.warpMu.Unlock()
 		viaWarp = manager != nil && manager.Running() && manager.TunnelReady()
 	}
-	if !viaWarp && mode != config.WarpModeFallback { return true }
+	if !viaWarp && (mode != config.WarpModeFallback || d.aetherBinaryPath == "") { return true }
 	now := time.Now()
 	w := &d.pathWatch
 	w.mu.Lock()
