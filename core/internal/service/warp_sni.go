@@ -115,6 +115,12 @@ func (d *Daemon) enrichAutomaticWarpOptions(ctx context.Context, options *warp.O
 			if result.err == nil {
 				options.OperatorKey = result.key
 				options.PreferredSNI = d.rememberedOperatorSNI(result.key)
+				if options.PreferredWay == "" {
+					options.PreferredWay = d.rememberedOperatorWarpWay(result.key)
+				}
+				if len(options.PreferredGateways) == 0 {
+					options.PreferredGateways = d.rememberedOperatorWarpGateways(result.key)
+				}
 			}
 		case names := <-sniCh:
 			sniDone = true
