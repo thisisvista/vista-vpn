@@ -131,7 +131,7 @@ func TestPersonalAndSharedRelayCanFormFallbackChain(t *testing.T) {
 
 func TestLegacyWarpOffMigratesToAutomaticFallback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
-	if err := os.WriteFile(path, []byte(`{"warp":{"mode":"off"}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"version":2,"warp":{"mode":"off"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, _, err := Load(path)
