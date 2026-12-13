@@ -448,6 +448,24 @@ class WarpState {
   final List<String> sniNames;
 }
 
+/// Result of a live Cloudflare trace through the active WARP tunnel.
+class WarpTest {
+  WarpTest.fromJson(Map<String, Object?> j)
+    : ok = _bool(j['ok']),
+      ms = _int(j['ms']),
+      ip = _str(j['ip']),
+      colo = _str(j['colo']),
+      country = _str(j['country']),
+      error = _str(j['error']);
+
+  final bool ok;
+  final int ms;
+  final String ip;
+  final String colo;
+  final String country;
+  final String error;
+}
+
 /// `GET /api/status`.
 class CoreStatus {
   CoreStatus.fromJson(Map<String, Object?> j)
