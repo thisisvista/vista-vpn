@@ -5,9 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"path/filepath"
+	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
+	"github.com/thisisvista/vista-vpn/core/internal/guardian"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
@@ -87,6 +90,77 @@ func (d *Daemon) warpStatus(mode string, engine *proxyEngine) *WarpStatus {
 		status.Colo, status.Latency = info.Colo, info.Latency
 	}
 	return status
+}
+
+// connectWarpOnly starts Aether and creates a controller whose TCP sessions
+// dial destinations through WARP directly. It does not request or renew a
+// Mozilla pass. UDP is intentionally unavailable, matching Arman's mode.
+func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
+	if d.aetherBinaryPath == "" {
+		return nil, errors.New("WARP-only mode requires the packaged Aether engine")
+	}
+	upstreamURL, err := aetherUpstreamURL(e.cfg.Network)
+	if err != nil {
+		return nil, fmt.Errorf("WARP cannot use the configured upstream proxy: %w", err)
+	}
+
+	e.warpMu.Lock()
+	defer e.warpMu.Unlock()
+	e.idle.mu.Lock()
+	stopped := e.idle.stopped
+	e.idle.mu.Unlock()
+	if stopped {
+		return nil, errors.New("cannot start WARP-only mode after the proxy engine stopped")
+	}
+	if e.warpManager == nil {
+		e.warpManager = warp.New(d.aetherBinaryPath, filepath.Join(d.paths.Dir, "warp"))
+	}
+	manager := e.warpManager
+	manager.SetNetworkAvailable(netstate.Connected())
+	if !manager.Running() {
+		options := warpOptions(e.cfg.Warp, upstreamURL)
+		if options.Way == "" {
+			options.PreferredWay = d.rememberedCurrentNetworkWarpWay()
+			options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
+			d.enrichAutomaticWarpOptions(ctx, &options)
+		}
+		options.OnReady = func(way string, info warp.Info) {
+			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
+			if options.OperatorKey != "" && options.SNI == "" {
+				d.rememberOperatorSNI(options.OperatorKey, info.SNI)
+			}
+		}
+		if _, err := manager.Start(ctx, options); err != nil {
+			e.warpStartErr = err
+			return nil, fmt.Errorf("starting WARP-only engine: %w", err)
+		}
+	}
+	e.warpStartErr = nil
+
+	target, _ := url.Parse("https://warp.invalid:443")
+	server := proxy.Candidate{Addr: "warp", CountryName: "WARP"}
+	pass := &guardian.ProxyPassInfo{
+		RawToken: "warp-only",
+		Claims: guardian.ProxyPassClaims{Exp: time.Now().AddDate(10, 0, 0).Unix()},
+		ReceivedAt: time.Now(),
+	}
+	cfg := e.upstream
+	cfg.Guardian = ""
+	cfg.ProxyURL, cfg.Server = target, server
+	cfg.Pass, cfg.DialUpstream = pass, manager.DialContext
+	cfg.UseH3, cfg.UseH1, cfg.WarpOnly = false, false, true
+	cfg.Location, cfg.Failover, cfg.Fallback, cfg.Accounts = nil, nil, nil, nil
+	cfg.Sessions = 1
+	controller, err := proxy.NewController(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("creating WARP-only controller: %w", err)
+	}
+	e.upstream, e.connected, e.transport = cfg, true, "warp"
+	e.idle.mu.Lock()
+	e.selected, e.selectionSource = server, "warp_only"
+	e.idle.mu.Unlock()
+	logx.Info("connected through WARP alone; Mozilla is not used and UDP is unavailable")
+	return controller, nil
 }
 
 // prepareWarp configures the Aether sidecar for WARP Always and scopes
