@@ -223,6 +223,9 @@ func (d *Daemon) stopUnusedWarpPrewarm(e *proxyEngine) {
 // builds the controller with its first H2/H3 session. idle.wakeMu is held.
 func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
 	cfg := e.cfg
+	if cfg.Warp.Mode == config.WarpModeOnly {
+		return d.connectWarpOnly(ctx, e)
+	}
 	knownWarp := cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
 	var warpReady <-chan struct{}
 	if knownWarp {
@@ -497,6 +500,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 // and session for the same server (or the one the failover moved to),
 // without selecting or measuring again. idle.wakeMu is held.
 func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
+	if e.cfg.Warp.Mode == config.WarpModeOnly {
+		return d.connectWarpOnly(ctx, e)
+	}
 	var warpReady <-chan struct{}
 	knownWarp := e.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
 	if knownWarp {
