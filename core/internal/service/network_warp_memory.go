@@ -305,7 +305,8 @@ func (d *Daemon) rememberedCurrentNetworkWarpGatewayProfile() (profile, carrier 
 	for _, entry := range d.readNetworkWarpMemory().Gateways[identity] {
 		age := now.Sub(entry.WorkedAt)
 		if validRememberedGateway(entry.Address) && !entry.WorkedAt.IsZero() &&
-			age >= 0 && age <= rememberedGatewayAge && entry.Missed < rememberedGatewayMissLimit {
+			age >= 0 && age <= rememberedGatewayAge && entry.Missed < rememberedGatewayMissLimit &&
+			(entry.Profile != "" || entry.Carrier != "") {
 			return entry.Profile, entry.Carrier
 		}
 	}
@@ -460,7 +461,8 @@ func (d *Daemon) rememberedOperatorWarpGatewayProfile(operatorKey string) (profi
 	for _, entry := range d.readNetworkWarpMemory().OperatorGateways[operatorKey] {
 		age := now.Sub(entry.WorkedAt)
 		if validRememberedGateway(entry.Address) && !entry.WorkedAt.IsZero() &&
-			age >= 0 && age <= rememberedGatewayAge && entry.Missed < rememberedGatewayMissLimit {
+			age >= 0 && age <= rememberedGatewayAge && entry.Missed < rememberedGatewayMissLimit &&
+			(entry.Profile != "" || entry.Carrier != "") {
 			return entry.Profile, entry.Carrier
 		}
 	}
