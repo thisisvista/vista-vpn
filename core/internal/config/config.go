@@ -312,6 +312,8 @@ type Network struct {
 	// "off" (or empty: whole), "first-byte", "sni" (cut inside the name), or
 	// "record" (two TLS records, cut inside the name).
 	HelloSplit string `json:"hello_split"`
+	// Edge replaces the recommended Mozilla server address with an IP or CIDR; TLS still verifies the original hostname.
+	Edge string `json:"edge,omitempty"`
 	// UpstreamProxy, when set, is the host:port of the user's own SOCKS5 proxy,
 	// such as a v2ray client on this device: every connection to Mozilla and to
 	// the control plane goes through it, with the names resolved there, for a
