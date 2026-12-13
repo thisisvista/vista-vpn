@@ -675,3 +675,31 @@ func TestValidateWarpOptions(t *testing.T) {
 	}
 }
 
+
+
+func TestWarpServiceRoutingPresets(t *testing.T) {
+	cfg := Default()
+	if !slices.Equal(cfg.Routing.WarpServices, DefaultWarpServices) {
+		t.Fatalf("default WARP services %v", cfg.Routing.WarpServices)
+	}
+	if !cfg.Routing.WarpOtherPorts {
+		t.Fatal("other ports should use WARP by default")
+	}
+	cfg.Routing.WarpServices = []string{"telegram", "instagram"}
+	cfg.Routing.Warp = []string{"domain:custom.example"}
+	want := []string{
+		"geosite:telegram", "geoip:telegram",
+		"geosite:instagram", "domain:fbcdn.net", "domain:fbsbx.com",
+		"domain:custom.example",
+	}
+	if got := cfg.Routing.WarpRules(); !slices.Equal(got, want) {
+		t.Fatalf("WARP rules %v, want %v", got, want)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Routing.WarpServices = []string{"unknown"}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("unknown WARP service should be rejected")
+	}
+}
