@@ -481,3 +481,28 @@ func (d *Daemon) pruneOperatorWarpMemory(memory *networkWarpMemory) {
 		delete(memory.OperatorGateways,old.key)
 	}
 }
+
+
+// recordOperatorWarpGatewayCheck applies Arman's confirmed-miss policy to
+// gateways shared by networks on the same operator.
+func (d *Daemon) recordOperatorWarpGatewayCheck(operatorKey string, answered, silent []string) {
+	if !validNetworkIdentity(operatorKey) || len(answered) == 0 { return }
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+	memory := d.readNetworkWarpMemory()
+	entries := memory.OperatorGateways[operatorKey]
+	for i := range entries {
+		switch {
+		case containsString(answered, entries[i].Address):
+			entries[i].Missed = 0
+		case containsString(silent, entries[i].Address):
+			entries[i].Missed++
+		}
+	}
+	kept := entries[:0]
+	for _, entry := range entries {
+		if entry.Missed < rememberedGatewayMissLimit { kept = append(kept, entry) }
+	}
+	memory.OperatorGateways[operatorKey] = kept
+	d.writeNetworkWarpMemory(memory)
+}
