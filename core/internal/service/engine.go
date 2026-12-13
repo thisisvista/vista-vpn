@@ -494,6 +494,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		selected.Addr, logx.Email(d.pool.ActiveName()), pass.ExpiresAt().Format(time.RFC3339), engineTransport(cfg), cfg.Proxy.UpstreamConnections)
 	logx.Info("upstream selected configured_country=%q configured_country_code=%s proxy=%s selection_source=%s upstream_session_establish_latency=%s",
 		selected.CountryNameOrUnknown(), selected.CountryCodeOrUnknown(), selected.Addr, selectionSource, time.Since(sessionStart).Round(time.Millisecond))
+	if e.cfg.Warp.Mode != "" && e.cfg.Warp.Mode != config.WarpModeOff {
+		go d.provisionWarp()
+	}
 	return controller, nil
 }
 
@@ -605,6 +608,9 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			e.serverSwitched(next)
 		}
 		return nil, err
+	}
+	if e.cfg.Warp.Mode != "" && e.cfg.Warp.Mode != config.WarpModeOff {
+		go d.provisionWarp()
 	}
 	return controller, nil
 }
