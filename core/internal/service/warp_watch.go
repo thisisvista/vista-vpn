@@ -39,6 +39,17 @@ type pathWatch struct {
 	changed time.Time
 }
 
+// noteDirectFailure records one direct-path strike and reports when the threshold is reached.
+func (w *pathWatch) noteDirectFailure(now time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	recent := w.fails[:0]
+	for _, at := range w.fails { if now.Sub(at) < pathWindow { recent = append(recent, at) } }
+	w.fails = append(recent, now)
+	if len(w.fails) < pathStrikes || now.Sub(w.changed) < pathActSpacing { return false }
+	w.fails, w.changed = nil, now
+	return true
+}
 // blameServer prevents server failover from penalizing Mozilla when the active network path failed.
 func (d *Daemon) blameServer(err error) bool {
 	engine := d.currentEngine()
@@ -63,12 +74,9 @@ func (d *Daemon) blameServer(err error) bool {
 		w.mu.Unlock()
 		return false
 	}
-	recent := w.fails[:0]
-	for _, at := range w.fails { if now.Sub(at) < pathWindow { recent = append(recent, at) } }
-	w.fails = append(recent, now)
-	if len(w.fails) < pathStrikes || now.Sub(w.changed) < pathActSpacing { w.mu.Unlock(); return true }
-	w.fails, w.changed = nil, now
 	w.mu.Unlock()
+	if !w.noteDirectFailure(now) { return true }
+	w.mu.Lock(); w.fails = nil; w.mu.Unlock()
 	logx.Warn("Mozilla direct path failed %d times within %s; rebuilding before blaming its server", pathStrikes, pathWindow)
 	go d.rebuildAfterDirectPathStrikes(engine)
 	return false
