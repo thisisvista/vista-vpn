@@ -137,7 +137,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
 			if options.OperatorKey != "" {
 				if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
-				d.rememberOperatorWarpSession(options.OperatorKey, way, info)
+				d.rememberOperatorWarpSession(options.OperatorKey, way, info, options.Way == "")
 			}
 		}
 		d.stopWarpProvision()
@@ -241,7 +241,7 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
 			if options.OperatorKey != "" {
 				if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
-				d.rememberOperatorWarpSession(options.OperatorKey, way, info)
+				d.rememberOperatorWarpSession(options.OperatorKey, way, info, options.Way == "")
 			}
 		}
 		d.stopWarpProvision()
@@ -321,7 +321,7 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 				d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
 				if options.OperatorKey != "" {
 					if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
-					d.rememberOperatorWarpSession(options.OperatorKey, way, info)
+					d.rememberOperatorWarpSession(options.OperatorKey, way, info, options.Way == "")
 				}
 			}
 			d.stopWarpProvision()
