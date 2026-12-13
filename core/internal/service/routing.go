@@ -48,6 +48,10 @@ type routingView struct {
 	// region's presets, then the user's own.
 	Region string   `json:"region"`
 	Direct []string `json:"direct"`
+	Proxy []string `json:"proxy"`
+	Warp []string `json:"warp"`
+	WarpServices []string `json:"warp_services"`
+	WarpOtherPorts bool `json:"warp_other_ports"`
 	// RegionRules are the Direct rules the region adds by itself (before
 	// the user's own), so the app can show them.
 	RegionRules []string `json:"region_rules"`
@@ -67,8 +71,9 @@ type routingView struct {
 
 func routingChanged(a, b config.Routing) bool {
 	return a.Enabled != b.Enabled || a.Region != b.Region || a.ResolveDomains != b.ResolveDomains || a.GeoSiteURL != b.GeoSiteURL ||
-		a.GeoIPURL != b.GeoIPURL || a.UpdateInterval != b.UpdateInterval ||
-		!slices.Equal(a.Direct, b.Direct) || !slices.Equal(a.Block, b.Block)
+		a.GeoIPURL != b.GeoIPURL || a.UpdateInterval != b.UpdateInterval || a.WarpOtherPorts != b.WarpOtherPorts ||
+		!slices.Equal(a.Direct, b.Direct) || !slices.Equal(a.Block, b.Block) || !slices.Equal(a.Proxy, b.Proxy) ||
+		!slices.Equal(a.WarpServices, b.WarpServices) || !slices.Equal(a.Warp, b.Warp)
 }
 
 // applyRouting builds the router for cfg (the region's preset Direct rules
@@ -80,7 +85,7 @@ func (d *Daemon) applyRouting(cfg config.Routing) {
 	var router *routing.Router
 	var problem string
 	if cfg.Enabled {
-		built, err := routing.New(routing.Config{Dir: d.paths.RoutingDir, Direct: cfg.Direct, Block: cfg.Block, ResolveDomains: cfg.ResolveDomains})
+		built, err := routing.New(routing.Config{Dir: d.paths.RoutingDir, Direct: cfg.Direct, Block: cfg.Block, Warp: cfg.WarpRules(), Proxy: cfg.Proxy, ResolveDomains: cfg.ResolveDomains})
 		if err != nil {
 			problem = err.Error()
 			logx.Warn("routing is on but everything goes through the proxy until its lists load err=%s", problem)
@@ -94,6 +99,7 @@ func (d *Daemon) applyRouting(cfg config.Routing) {
 	d.routing.mu.Unlock()
 	if engine := d.currentEngine(); engine != nil {
 		engine.routed.SetRouter(router)
+		engine.routed.SetWarpOtherPorts(cfg.WarpOtherPorts)
 	}
 }
 
@@ -131,7 +137,19 @@ func (d *Daemon) TunnelAllows(host, port string) bool {
 		return true
 	}
 	r := d.currentRouter()
-	return r != nil && r.Decide(context.Background(), host, nil) == routing.Direct
+	if r == nil {
+		return false
+	}
+	action := r.Decide(context.Background(), host, nil)
+	if action == routing.Direct {
+		return true
+	}
+	if action == routing.Warp {
+		if engine := d.currentEngine(); engine != nil && engine.routed.WarpCarriesTCP() {
+			return true
+		}
+	}
+	return false
 }
 
 // tunnelDeadEnd reports an address that leads nowhere through the VPN: the VPN
@@ -163,7 +181,19 @@ func (d *Daemon) TunnelAllowsUDP(host, port string) bool {
 		}
 	}
 	r := d.currentRouter()
-	return r != nil && r.Decide(context.Background(), host, nil) == routing.Direct
+	if r == nil {
+		return false
+	}
+	action := r.Decide(context.Background(), host, nil)
+	if action == routing.Direct {
+		return true
+	}
+	if action == routing.Warp {
+		if engine := d.currentEngine(); engine != nil && engine.routed.WarpCarriesUDP() {
+			return true
+		}
+	}
+	return false
 }
 
 // VPNUDPPorts are the UDP ports the VPN (the phone's, or the computer's TUN
@@ -374,7 +404,7 @@ func splitTarget(target string) (host, port string, err error) {
 // routingView reports the routing state.
 func (d *Daemon) routingView() routingView {
 	cfg := d.config().Routing
-	view := routingView{Enabled: cfg.Enabled, Region: cfg.Region, Direct: cfg.Direct, RegionRules: routing.RegionRules(cfg.Region), Files: routing.Files(d.paths.RoutingDir, routingFiles(cfg)), Sources: routing.Sources}
+	view := routingView{Enabled: cfg.Enabled, Region: cfg.Region, Direct: cfg.Direct, Proxy: cfg.Proxy, Warp: cfg.Warp, WarpServices: cfg.WarpServices, WarpOtherPorts: cfg.WarpOtherPorts, RegionRules: routing.RegionRules(cfg.Region), Files: routing.Files(d.paths.RoutingDir, routingFiles(cfg)), Sources: routing.Sources}
 	if src, ok := routing.SourceOf(cfg.GeoSiteURL, cfg.GeoIPURL); ok {
 		view.Source = src.ID
 	}
