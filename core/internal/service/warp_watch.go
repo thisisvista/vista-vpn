@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/egress"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
@@ -110,6 +111,52 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 				logx.Warn("WARP data path stayed unhealthy; requested supervised Aether restart")
 			}
 			warpFailures = 0
+		}
+	}
+}
+
+// startWarpOnlyPathWatch checks WARP's real data path without attempting
+// a Direct recovery: WARP-only mode intentionally does not use Mozilla.
+func (d *Daemon) startWarpOnlyPathWatch(e *proxyEngine) {
+	if e == nil || e.cfg.Warp.Mode != config.WarpModeOnly || !e.warpWatchStarted.CompareAndSwap(false, true) {
+		return
+	}
+	go d.watchWarpOnlyPath(e)
+}
+
+func (d *Daemon) watchWarpOnlyPath(e *proxyEngine) {
+	ticker := time.NewTicker(warpPathCheckEvery)
+	defer ticker.Stop()
+	failures := 0
+	for {
+		select {
+		case <-d.stop:
+			return
+		case <-ticker.C:
+		}
+		if d.currentEngine() != e {
+			return
+		}
+		e.warpMu.Lock()
+		manager := e.warpManager
+		e.warpMu.Unlock()
+		if manager == nil || !manager.Running() || !manager.TunnelReady() {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), warpPathCheckLimit)
+		err := checkCloudflareWarpPath(ctx, manager)
+		cancel()
+		if err == nil {
+			failures = 0
+			continue
+		}
+		failures++
+		logx.Warn("WARP-only data-path health check failed failures=%d/%d err=%s", failures, warpPathFailuresBeforeRestart, logx.Err(err))
+		if failures >= warpPathFailuresBeforeRestart {
+			if manager.RestartAfterHealthFailure() {
+				logx.Warn("WARP-only data path stayed unhealthy; requested supervised Aether restart")
+			}
+			failures = 0
 		}
 	}
 }
