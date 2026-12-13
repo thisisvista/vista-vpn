@@ -86,14 +86,14 @@ func TestRulesWithMissingTagsAreLeftOut(t *testing.T) {
 	dir := writeLists(t)
 	r, err := New(Config{
 		Dir:    dir,
-		Direct: []string{"geosite:ir", "geoip:private", "domain:direct.example"},
-		Block:  []string{"geoip:zz"},
+		Direct: []string{"geoip:private", "domain:direct.example"},
+		Block:  []string{"domain:blocked.example"},
 		Warp:   []string{"geosite:telegram", "geoip:telegram", "geosite:all", "domain:chat.example", "geosite:ir"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"geosite:ir", "geoip:zz", "geosite:telegram", "geoip:telegram"}; !slices.Equal(r.MissingTags, want) {
+	if want := []string{"geosite:telegram", "geoip:telegram", "geosite:ir"}; !slices.Equal(r.MissingTags, want) {
 		t.Fatalf("missing %v, want %v", r.MissingTags, want)
 	}
 	for host, want := range map[string]Action{"digikala.com": Warp, "chat.example": Warp, "10.1.2.3": Direct, "direct.example": Direct} {
