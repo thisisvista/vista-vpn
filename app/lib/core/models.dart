@@ -433,12 +433,19 @@ class WarpState {
     : mode = _str(j['mode']),
       state = _str(j['state']),
       ready = _bool(j['ready']),
-      active = _bool(j['active']);
+      active = _bool(j['active']),
+      sni = _str(j['sni']),
+      sniNames = [
+        for (final name in (j['sni_names'] as List<Object?>? ?? const []))
+          _str(name),
+      ];
 
   final String mode;
   final String state;
   final bool ready;
   final bool active;
+  final String sni;
+  final List<String> sniNames;
 }
 
 /// `GET /api/status`.
