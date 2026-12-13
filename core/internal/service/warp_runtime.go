@@ -313,7 +313,10 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 			e.warpMu.Lock()
 			e.warpSNICandidates = append([]string(nil), options.SNICandidates...)
 			e.warpMu.Unlock()
-			options.OnGatewayCheck = d.recordCurrentNetworkWarpGatewayCheck
+			options.OnGatewayCheck = func(answered, silent []string) {
+				d.recordCurrentNetworkWarpGatewayCheck(answered, silent)
+				d.recordOperatorWarpGatewayCheck(options.OperatorKey, answered, silent)
+			}
 		options.OnReady = func(way string, info warp.Info) {
 				d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
 				if options.OperatorKey != "" {
