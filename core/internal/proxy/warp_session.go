@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"time"
 )
 
 // warpSession opens TCP tunnels through the local Aether SOCKS5 endpoint.
@@ -29,4 +28,3 @@ func (s warpSession) OpenTunnel(authority string) (net.Conn, error) {
 func (warpSession) Close() error { return nil }
 
 var _ tunnelOpener = warpSession{}
-var _ = time.Second
