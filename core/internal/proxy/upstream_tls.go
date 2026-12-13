@@ -122,21 +122,7 @@ func upstreamHandshake(ctx context.Context, proxyHost, name string, shake func(c
 }
 
 func upstreamHandshakeWithDialer(ctx context.Context, proxyHost, name string, shake func(context.Context, net.Conn, string) (net.Conn, error), dialer UpstreamDialer) (net.Conn, *watchedConn, error) {
-	dialAddress := customEdgeAddress(proxyHost)
-	dialed, err := dialUpstreamWith(ctx, dialAddress, dialer)
-	if err != nil {
-		return nil, nil, err
-	}
-	raw := newWatchedConn(hellosplit.Wrap(dialed))
-	conn, err := shake(ctx, raw, name)
-	if err != nil {
-		_ = raw.Close()
-		if errors.Is(err, errProxyHTTP2Unavailable) || errors.Is(err, errProxyHTTP1Unavailable) {
-			return nil, nil, err
-		}
-		return nil, nil, &upstreamHandshakeError{err}
-	}
-	return conn, raw, nil
+	return upstreamHandshakeWithSpares(ctx, proxyHost, name, shake, dialer)
 }
 
 // dialUpstreamTLS connects to proxyHost and completes TLS with proxyURL's name,
