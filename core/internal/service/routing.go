@@ -140,11 +140,14 @@ func (d *Daemon) TunnelAllows(host, port string) bool {
 	if r == nil {
 		return false
 	}
-	action := r.Decide(context.Background(), host, nil)
-	if action == routing.Direct {
+	decision := r.Explain(context.Background(), host, nil)
+	if decision.Action == routing.Proxy && decision.Rule != "" {
+		return false
+	}
+	if decision.Action == routing.Direct {
 		return true
 	}
-	if action == routing.Warp {
+	if decision.Action == routing.Warp {
 		if engine := d.currentEngine(); engine != nil && engine.routed.WarpCarriesTCP() {
 			return true
 		}
@@ -187,11 +190,14 @@ func (d *Daemon) TunnelAllowsUDP(host, port string) bool {
 	if r == nil {
 		return false
 	}
-	action := r.Decide(context.Background(), host, nil)
-	if action == routing.Direct {
+	decision := r.Explain(context.Background(), host, nil)
+	if decision.Action == routing.Proxy && decision.Rule != "" {
+		return false
+	}
+	if decision.Action == routing.Direct {
 		return true
 	}
-	if action == routing.Warp {
+	if decision.Action == routing.Warp {
 		if engine := d.currentEngine(); engine != nil && engine.routed.WarpCarriesUDP() {
 			return true
 		}
