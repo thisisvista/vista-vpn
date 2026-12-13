@@ -360,9 +360,11 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 			}
 		}
 	}
-	if _, push := pushServer(authority); push && !pinned {
-		if conn, ok := o.openPush(authority, clientKey); ok {
-			return conn, nil
+	if !o.warpOnly.Load() {
+		if _, push := pushServer(authority); push && !pinned {
+			if conn, ok := o.openPush(authority, clientKey); ok {
+				return conn, nil
+			}
 		}
 	}
 	if !pinned {
@@ -380,7 +382,9 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 		go serveDNS(server, o.exchange)
 		return countRouted(client, &o.meter.up, &o.meter.down, RouteVPN), nil
 	}
-	authority = throughMozilla(authority)
+	if !o.warpOnly.Load() {
+		authority = throughMozilla(authority)
+	}
 	var conn net.Conn
 	var err error
 	if affinity, ok := o.upstream.(clientAffinityTunnelOpener); ok && clientKey != "" {
