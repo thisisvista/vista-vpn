@@ -162,6 +162,9 @@ func (o *RoutedOpener) SetWarpDial(dial func(context.Context, string, string) (n
 // SetWarpOnly marks the upstream controller as a WARP-only session.
 func (o *RoutedOpener) SetWarpOnly(enabled bool) { o.warpOnly.Store(enabled) }
 
+// WarpOnly reports whether default TCP tunnels bypass Mozilla and use WARP.
+func (o *RoutedOpener) WarpOnly() bool { return o.warpOnly.Load() }
+
 // SetWarpOtherPorts controls whether ports Mozilla does not carry use WARP.
 func (o *RoutedOpener) SetWarpOtherPorts(enabled bool) {
 	o.warpOtherPortsOff.Store(!enabled)
