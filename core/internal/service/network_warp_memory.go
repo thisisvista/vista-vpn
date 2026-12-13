@@ -434,13 +434,13 @@ func (d *Daemon) rememberedOperatorWarpGateways(operatorKey string) []string {
 
 // rememberOperatorWarpSession stores successful method and gateway history
 // under the one-way operator key, never the raw ASN, ISP, or public IP.
-func (d *Daemon) rememberOperatorWarpSession(operatorKey, way string, info warp.Info) {
+func (d *Daemon) rememberOperatorWarpSession(operatorKey, way string, info warp.Info, rememberWay bool) {
 	if !validNetworkIdentity(operatorKey) { return }
 	d.networkMemoryMu.Lock()
 	defer d.networkMemoryMu.Unlock()
 	memory := d.readNetworkWarpMemory()
 	now := time.Now().UTC()
-	if validRememberedWarpWay(way) {
+	if rememberWay && validRememberedWarpWay(way) {
 		if memory.OperatorMethods == nil { memory.OperatorMethods = make(map[string]networkWarpMethod) }
 		memory.OperatorMethods[operatorKey] = networkWarpMethod{Way: way, UpdatedAt: now}
 	}
