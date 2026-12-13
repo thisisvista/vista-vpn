@@ -291,7 +291,7 @@ class _ServersPageState extends State<ServersPage> {
             children: [
               _ChoiceRow(
                 leading: const Icon(Icons.public_rounded, size: 30),
-                title: l.warp,
+                title: 'WARP',
                 subtitle: l.localeName.startsWith('fa')
                     ? 'اتصال فقط از مسیر WARP، بدون موزیلا'
                     : 'WARP only, without Mozilla',
