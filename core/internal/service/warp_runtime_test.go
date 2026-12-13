@@ -74,3 +74,22 @@ func TestTemporaryWARPChoiceDoesNotChangeSavedLocation(t *testing.T) {
 		t.Fatalf("temporary WARP choice changed saved country to %q", got)
 	}
 }
+
+
+func TestTurningProxyOffEndsTemporaryWARPChoice(t *testing.T) {
+	d := &Daemon{}
+	d.warpChosen.Store(true)
+	d.setOn(false)
+	if d.warpChosen.Load() {
+		t.Fatal("turning the proxy off must clear the temporary WARP choice")
+	}
+}
+
+func TestRepeatedOffDoesNotClearNewTemporaryWARPChoice(t *testing.T) {
+	d := &Daemon{off: true}
+	d.warpChosen.Store(true)
+	d.setOn(false)
+	if !d.warpChosen.Load() {
+		t.Fatal("repeating Off while already off must not clear a newly chosen temporary WARP route")
+	}
+}
