@@ -192,6 +192,7 @@ type Daemon struct {
 	networkIdentityMu sync.RWMutex
 	networkIdentity   string
 	networkMemoryMu   sync.Mutex
+	pathWatch         pathWatch
 
 	mu  sync.Mutex
 	cfg config.Config
@@ -282,6 +283,7 @@ func NewDaemonWithAetherBinaryPath(paths DataPaths, forceVerbose bool, aetherBin
 		cfg:          cfg,
 		state:        engineState{Phase: PhaseStarting, Message: "Starting", Since: time.Now()},
 	}
+	d.failover.SetBlame(d.blameServer)
 	d.signins = newSignInRegistry(d)
 	d.loadSavedLocations()
 	return d, nil
