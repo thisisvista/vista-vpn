@@ -179,6 +179,16 @@ type Routing struct {
 	// Block wins. Direct holds the region's presets and the user's rules.
 	Direct []string `json:"direct"`
 	Block  []string `json:"block"`
+	// Proxy rules always stay on Mozilla's proxy and take precedence over
+	// Direct, Block, and WARP rules.
+	Proxy []string `json:"proxy,omitempty"`
+	// WarpServices selects built-in services routed through WARP alone.
+	WarpServices []string `json:"warp_services,omitempty"`
+	// Warp contains additional user-defined WARP-only rules.
+	Warp []string `json:"warp,omitempty"`
+	// WarpOtherPorts sends destinations on ports Mozilla does not carry
+	// through WARP while its route is active.
+	WarpOtherPorts bool `json:"warp_other_ports,omitempty"`
 	// ResolveDomains looks up names that no domain rule matched to apply
 	// the IP rules to them (a DNS query per new name, outside the proxy).
 	ResolveDomains bool `json:"resolve_domains"`
@@ -187,6 +197,18 @@ type Routing struct {
 	GeoSiteURL     string   `json:"geosite_url"`
 	GeoIPURL       string   `json:"geoip_url"`
 	UpdateInterval Duration `json:"update_interval"`
+}
+
+// DefaultWarpServices are the built-in services offered for WARP-only routing.
+var DefaultWarpServices = []string{"telegram", "instagram", "whatsapp", "youtube"}
+
+// WarpRules combines the selected service presets and user-defined WARP rules.
+func (r Routing) WarpRules() []string {
+	var rules []string
+	for _, name := range r.WarpServices {
+		rules = append(rules, routing.WarpServiceRules[name]...)
+	}
+	return append(rules, r.Warp...)
 }
 
 // Proxy configures the local SOCKS5 listener and the upstream location.
@@ -447,6 +469,10 @@ func Default() Config {
 			Region:         routing.RegionIran,
 			Direct:         routing.RegionRules(routing.RegionIran),
 			Block:          []string{},
+			Proxy:          []string{},
+			WarpServices:   append([]string(nil), DefaultWarpServices...),
+			Warp:           []string{},
+			WarpOtherPorts: true,
 			GeoSiteURL:     routing.DefaultGeoSiteURL,
 			GeoIPURL:       routing.DefaultGeoIPURL,
 			UpdateInterval: Duration(DefaultRoutingUpdateInterval),
@@ -855,6 +881,17 @@ func (c Config) Validate() error {
 	}
 	if err := routing.Validate(r.Block); err != nil {
 		return fmt.Errorf("routing.block: %w", err)
+	}
+	if err := routing.Validate(r.Proxy); err != nil {
+		return fmt.Errorf("routing.proxy: %w", err)
+	}
+	if err := routing.Validate(r.Warp); err != nil {
+		return fmt.Errorf("routing.warp: %w", err)
+	}
+	for _, name := range r.WarpServices {
+		if routing.WarpServiceRules[name] == nil {
+			return fmt.Errorf("routing.warp_services: unsupported service %q", name)
+		}
 	}
 	for field, u := range map[string]string{"routing.geosite_url": r.GeoSiteURL, "routing.geoip_url": r.GeoIPURL} {
 		if !strings.HasPrefix(strings.ToLower(u), "https://") {
