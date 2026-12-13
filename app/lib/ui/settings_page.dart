@@ -560,6 +560,28 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: _str(['warp', 'sni']),
                 onSave: (v) => _save({['warp', 'sni']: v.trim()}),
               ),
+              if (_core.status?.warp?.sniNames case final names? when names.isNotEmpty) ...[
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    l.localeName.startsWith('fa') ? 'SNIهای پیشنهادی' : 'Suggested SNI names',
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final name in names)
+                      FilterChip(
+                        label: Text(name),
+                        selected: _str(['warp', 'sni']) == name,
+                        onSelected: _saving ? null : (_) => _save({['warp', 'sni']: name}),
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 12),
               _TextSetting(
                 label: l.localeName.startsWith('fa') ? 'Endpoint (IP:Port)' : 'Endpoint (IP:Port)',
@@ -713,6 +735,17 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
+            if (warp.sni.isNotEmpty)
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 8),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    'SNI: ${warp.sni}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ),
           ],
         ],
       ),
