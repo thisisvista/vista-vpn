@@ -68,6 +68,8 @@ type ServerFailover struct {
 	// pending is set while a server has strikes, so Worked, called for
 	// every tunnel, takes no lock otherwise.
 	pending atomic.Bool
+	// blame checks whether the network path, rather than the selected server, failed.
+	blame atomic.Pointer[func(err error) bool]
 
 	mu sync.Mutex
 	// failing is the canonical address of the server with strikes.
@@ -84,6 +86,14 @@ type ServerFailover struct {
 // selectionFile.
 func NewServerFailover(selectionFile string) *ServerFailover {
 	return &ServerFailover{selectionFile: selectionFile, now: time.Now}
+}
+
+// SetBlame installs the path-health check used before counting a proxy failure.
+// A false result means the transport path needs recovery, not server rotation.
+func (f *ServerFailover) SetBlame(blame func(err error) bool) {
+	if f != nil {
+		f.blame.Store(&blame)
+	}
 }
 
 // Avoided reports whether the server at addr failed recently and is
@@ -138,6 +148,9 @@ func (f *ServerFailover) Worked(addr string) {
 // avoided: the caller then stays on server.
 func (f *ServerFailover) Failed(location, fallback []Candidate, server Candidate, err error) (next Candidate, ok bool) {
 	if f == nil || !serverFault(err) {
+		return Candidate{}, false
+	}
+	if blame := f.blame.Load(); blame != nil && *blame != nil && !(*blame)(err) {
 		return Candidate{}, false
 	}
 	key, keyErr := canonicalProxyAddr(server.Addr)
