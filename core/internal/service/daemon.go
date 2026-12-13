@@ -516,9 +516,6 @@ func (d *Daemon) SetOn(on bool) {
 }
 
 func (d *Daemon) setOn(on bool) {
-	if !on {
-		d.warpChosen.Store(false)
-	}
 	d.mu.Lock()
 	changed := d.off == on
 	d.off = !on
@@ -527,6 +524,9 @@ func (d *Daemon) setOn(on bool) {
 	}
 	d.mu.Unlock()
 	if changed {
+		if !on {
+			d.warpChosen.Store(false)
+		}
 		logx.Info("proxy turned on=%t", on)
 		d.RequestRestart()
 	}
