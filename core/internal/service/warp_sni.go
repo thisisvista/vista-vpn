@@ -7,12 +7,14 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"net"
 	"strings"
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/egress"
 	"github.com/thisisvista/vista-vpn/core/internal/update"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 const maxWarpSNICandidates = 10
@@ -82,7 +84,7 @@ func parseWarpSNICandidates(body []byte) ([]string, error) {
 	seen := make(map[string]bool)
 	for _, name := range manifest.Warp.SNI {
 		name = strings.ToLower(strings.TrimSpace(name))
-		if !config.HostName(name) || seen[name] { continue }
+		if !validWarpSNIHost(name) || seen[name] { continue }
 		seen[name] = true
 		names = append(names, name)
 		if len(names) == maxWarpSNICandidates { break }
@@ -120,4 +122,21 @@ func (d *Daemon) enrichAutomaticWarpOptions(ctx context.Context, options *warp.O
 			options.SNICandidates = names
 		}
 	}
+}
+
+func validWarpSNIHost(name string) bool {
+	if name == "" || len(name) > 253 || net.ParseIP(name) != nil {
+		return false
+	}
+	for _, label := range strings.Split(strings.TrimSuffix(name, "."), ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
