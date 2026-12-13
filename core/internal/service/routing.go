@@ -136,14 +136,17 @@ func (d *Daemon) TunnelAllows(host, port string) bool {
 	if proxy.Carried(host, port) || proxy.LocalAddress(host) {
 		return true
 	}
+	if engine := d.currentEngine(); engine != nil && engine.routed.WarpOnly() {
+		if r := d.currentRouter(); r != nil {
+			return r.Explain(context.Background(), host, nil).Action != routing.Block
+		}
+		return true
+	}
 	r := d.currentRouter()
 	if r == nil {
 		return false
 	}
 	decision := r.Explain(context.Background(), host, nil)
-	if engine := d.currentEngine(); engine != nil && engine.routed.WarpOnly() {
-		return decision.Action != routing.Block
-	}
 	if decision.Action == routing.Proxy && decision.Rule != "" {
 		return false
 	}
