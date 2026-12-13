@@ -421,8 +421,7 @@ func (d *Daemon) superviseEngine() {
 			current := d.config()
 			preserveWarp := !stopping &&
 				current.Warp.Mode != config.WarpModeOff &&
-				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp &&
-				engine.warpManager != nil && engine.warpManager.Running() && engine.warpManager.TunnelReady()
+				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
 			reusableWarp = engine.stop(preserveWarp)
 			if stopping {
 				return
