@@ -325,7 +325,7 @@ func ScanEdges(ctx context.Context, server string, candidates []netip.Addr, want
 	go func(){ wg.Wait(); close(done) }()
 	var answered []EdgeResult
 	for r:=range done {
-		if r.err==nil { answered=append(answered,r.item); if want>0 && len(answered)>=want { stop() } }
+		if r.err==nil && (want==0 || len(answered)<want) { answered=append(answered,r.item); if want>0 && len(answered)>=want { stop() } }
 	}
 	sort.Slice(answered,func(i,j int)bool{return answered[i].MS<answered[j].MS})
 	return answered
