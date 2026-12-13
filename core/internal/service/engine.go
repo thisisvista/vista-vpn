@@ -553,7 +553,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	cfg.Auth, cfg.Pass = auth, pass
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
-	if cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
+	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
 		headStartTimer = time.AfterFunc(5*time.Second, func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
@@ -567,6 +567,9 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		d.stopUnusedWarpPrewarm(e)
 	}
 	if err != nil && ctx.Err() == nil && e.cfg.Warp.Mode == config.WarpModeFallback {
+		if warpReady == nil {
+			warpReady = d.prewarmWarp(e)
+		}
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
 			e.warpMu.Lock()
 			manager := e.warpManager
