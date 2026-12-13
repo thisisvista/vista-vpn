@@ -121,6 +121,11 @@ func (d *Daemon) enrichAutomaticWarpOptions(ctx context.Context, options *warp.O
 				if len(options.PreferredGateways) == 0 {
 					options.PreferredGateways = d.rememberedOperatorWarpGateways(result.key)
 				}
+				if options.PreferredProfile == "" || options.PreferredCarrier == "" {
+					profile, carrier := d.rememberedOperatorWarpGatewayProfile(result.key)
+					if options.PreferredProfile == "" { options.PreferredProfile = profile }
+					if options.PreferredCarrier == "" { options.PreferredCarrier = carrier }
+				}
 			}
 		case names := <-sniCh:
 			sniDone = true
