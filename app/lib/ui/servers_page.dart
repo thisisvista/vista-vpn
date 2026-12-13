@@ -51,6 +51,9 @@ class _ServersPageState extends State<ServersPage> {
   /// answer only an account's pass), so the page says to add one instead.
   bool get _noAccounts => _core.status?.totalAccounts == 0;
 
+  /// The Aether engine is packaged in this build, even while WARP is Off.
+  bool get _warpAvailable => _core.status?.warpAvailable ?? false;
+
   @override
   void initState() {
     super.initState();
@@ -71,7 +74,10 @@ class _ServersPageState extends State<ServersPage> {
       setState(() {
         _locations = list.locations;
         _pingedAt = list.pingedAt;
-        if (config['proxy'] case {'country': final String country}) {
+        final liveSelection = _core.status?.selection ?? '';
+        if (liveSelection.isNotEmpty) {
+          _country = liveSelection;
+        } else if (config['proxy'] case {'country': final String country}) {
           _country = country;
         }
       });
@@ -279,6 +285,23 @@ class _ServersPageState extends State<ServersPage> {
             ),
           ],
         ),
+        if (_warpAvailable) ...[
+          const SizedBox(height: 14),
+          _ChoiceCard(
+            children: [
+              _ChoiceRow(
+                leading: const Icon(Icons.public_rounded, size: 30),
+                title: l.warp,
+                subtitle: l.localeName.startsWith('fa')
+                    ? 'اتصال فقط از مسیر WARP، بدون موزیلا'
+                    : 'WARP only, without Mozilla',
+                selected: chosen == 'warp',
+                busy: _busy == 'warp',
+                onTap: () => _choose('warp'),
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: 20),
         _SectionHeader(
           title: l.locationsSection,
