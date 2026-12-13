@@ -770,6 +770,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
           ],
+          if (_core.status?.warp != null) _WarpTest(core: _core),
         ],
       ),
     );
@@ -3459,6 +3460,108 @@ class _DnsResultRow extends StatelessWidget {
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// A one-tap live check that verifies traffic really exits through WARP.
+class _WarpTest extends StatefulWidget {
+  const _WarpTest({required this.core});
+
+  final CoreController core;
+
+  @override
+  State<_WarpTest> createState() => _WarpTestState();
+}
+
+class _WarpTestState extends State<_WarpTest> {
+  bool _testing = false;
+  WarpTest? _result;
+  String _error = '';
+
+  Future<void> _run() async {
+    setState(() {
+      _testing = true;
+      _result = null;
+      _error = '';
+    });
+    try {
+      final result = await widget.core.call((api) => api.warpTest());
+      if (!mounted) return;
+      setState(() {
+        _result = result.ok ? result : null;
+        _error = result.ok ? '' : result.error;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fa = AppLocalizations.of(context).localeName.startsWith('fa');
+    final result = _result;
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _testing ? null : _run,
+            icon: _testing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.speed_rounded),
+            label: Text(
+              _testing
+                  ? (fa ? 'در حال تست مسیر WARP…' : 'Testing WARP route…')
+                  : (fa ? 'تست واقعی اتصال WARP' : 'Test WARP connection'),
+            ),
+          ),
+          if (result != null || _error.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: result != null
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          fa ? 'اتصال WARP تأیید شد' : 'WARP connection verified',
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text([
+                          if (result.ms > 0) '${result.ms} ms',
+                          if (result.country.isNotEmpty) result.country,
+                          if (result.colo.isNotEmpty) 'Cloudflare ${result.colo}',
+                          if (result.ip.isNotEmpty) result.ip,
+                        ].join(' · ')),
+                      ],
+                    )
+                  : Text(
+                      _error.isEmpty
+                          ? (fa ? 'تست WARP ناموفق بود.' : 'WARP test failed.')
+                          : _error,
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+            ),
+          ],
         ],
       ),
     );
