@@ -193,6 +193,7 @@ type Daemon struct {
 	networkIdentity   string
 	networkMemoryMu   sync.Mutex
 	pathWatch         pathWatch
+	warpProvision     warpProvision
 
 	mu  sync.Mutex
 	cfg config.Config
