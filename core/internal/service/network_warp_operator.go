@@ -1,36 +1,145 @@
 package service
 
 import (
- "context"
- "crypto/sha256"
- "encoding/hex"
- "encoding/json"
- "fmt"
- "net/http"
- "strconv"
- "strings"
- "time"
- "github.com/thisisvista/vista-vpn/core/internal/egress"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/thisisvista/vista-vpn/core/internal/egress"
 )
 
-// detectNetworkOperatorKey reads ASN metadata over the direct physical route
-// and returns only a one-way digest; raw ASN and public IP are never persisted.
-func detectNetworkOperatorKey(parent context.Context) (string,error) {
- ctx,cancel:=context.WithTimeout(parent,2500*time.Millisecond); defer cancel()
- transport:=&http.Transport{DialContext:egress.ClientDialer(2*time.Second).DialContext,ForceAttemptHTTP2:true}; defer transport.CloseIdleConnections()
- client:=&http.Client{Transport:transport,Timeout:2500*time.Millisecond}
- req,err:=http.NewRequestWithContext(ctx,http.MethodGet,"https://speed.cloudflare.com/meta",nil); if err!=nil{return "",err}
- req.Header.Set("Accept","application/json"); req.Header.Set("Referer","https://speed.cloudflare.com/")
- resp,err:=client.Do(req); if err!=nil{return "",err}; defer resp.Body.Close()
- if resp.StatusCode!=http.StatusOK{return "",fmt.Errorf("operator metadata returned HTTP %d",resp.StatusCode)}
- var payload struct{ ASN json.RawMessage `json:"asn"` }
- if err:=json.NewDecoder(resp.Body).Decode(&payload);err!=nil{return "",err}
- asn:=strings.TrimSpace(strings.Trim(string(payload.ASN),`"`))
- if _,err:=strconv.ParseUint(asn,10,32);err!=nil||asn==""||asn=="0"{return "",fmt.Errorf("operator metadata did not contain a valid ASN")}
- return operatorKeyFromASN(asn), nil
+const operatorLookupTimeout = 2500 * time.Millisecond
+const operatorResponseLimit = 64 << 10
+
+// detectNetworkOperatorKey reads ASN metadata over the direct physical route.
+// Cloudflare's speed-test metadata is preferred; ipwho.is is a fallback when
+// Cloudflare's metadata endpoint is unavailable. Only a one-way digest is
+// returned, so raw ASN, ISP name, and public IP are never persisted.
+func detectNetworkOperatorKey(parent context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
+	defer cancel()
+
+	if asn, err := fetchCloudflareASN(ctx); err == nil {
+		return operatorKeyFromASN(asn), nil
+	}
+	asn, err := fetchIPWhoASN(ctx)
+	if err != nil {
+		return "", fmt.Errorf("operator metadata unavailable from Cloudflare and ipwho.is: %w", err)
+	}
+	return operatorKeyFromASN(asn), nil
+}
+
+func operatorHTTPClient() *http.Client {
+	transport := &http.Transport{
+		DialContext: egress.ClientDialer(2 * time.Second).DialContext,
+		ForceAttemptHTTP2: true,
+	}
+	return &http.Client{Transport: transport, Timeout: operatorLookupTimeout}
+}
+
+func fetchCloudflareASN(parent context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, operatorLookupTimeout)
+	defer cancel()
+	client := operatorHTTPClient()
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://speed.cloudflare.com/meta", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Referer", "https://speed.cloudflare.com/")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("Cloudflare metadata returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, operatorResponseLimit+1))
+	if err != nil {
+		return "", err
+	}
+	if len(body) > operatorResponseLimit {
+		return "", fmt.Errorf("Cloudflare metadata response is too large")
+	}
+	var payload struct {
+		ASN json.RawMessage `json:"asn"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	return parseOperatorASN(payload.ASN)
+}
+
+func fetchIPWhoASN(parent context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, operatorLookupTimeout)
+	defer cancel()
+	client := operatorHTTPClient()
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://ipwho.is/?fields=connection", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("ipwho.is returned HTTP %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, operatorResponseLimit+1))
+	if err != nil {
+		return "", err
+	}
+	if len(body) > operatorResponseLimit {
+		return "", fmt.Errorf("ipwho.is response is too large")
+	}
+	var payload struct {
+		Success    *bool `json:"success"`
+		Connection struct {
+			ASN json.RawMessage `json:"asn"`
+		} `json:"connection"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "", err
+	}
+	if payload.Success != nil && !*payload.Success {
+		return "", fmt.Errorf("ipwho.is did not identify the network")
+	}
+	return parseOperatorASN(payload.Connection.ASN)
+}
+
+func parseOperatorASN(raw json.RawMessage) (string, error) {
+	value := strings.TrimSpace(string(raw))
+	if value == "" || value == "null" {
+		return "", fmt.Errorf("operator metadata did not contain an ASN")
+	}
+	if strings.HasPrefix(value, """) {
+		var decoded string
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			return "", err
+		}
+		value = strings.TrimSpace(decoded)
+	}
+	value = strings.TrimPrefix(strings.ToUpper(value), "AS")
+	n, err := strconv.ParseUint(value, 10, 32)
+	if err != nil || n == 0 {
+		return "", fmt.Errorf("operator metadata contained an invalid ASN")
+	}
+	return strconv.FormatUint(n, 10), nil
 }
 
 func operatorKeyFromASN(asn string) string {
- sum := sha256.Sum256([]byte("vista-warp-operator-v1:" + asn))
- return hex.EncodeToString(sum[:])
+	sum := sha256.Sum256([]byte("vista-warp-operator-v1:" + asn))
+	return hex.EncodeToString(sum[:])
 }
