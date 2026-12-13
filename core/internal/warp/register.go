@@ -23,6 +23,24 @@ func HasIdentity(dir string) bool {
 	return err == nil && info.Mode().IsRegular() && info.Size() > 0
 }
 
+
+// RegisterWithFallback follows Arman's registration order: try Cloudflare
+// directly first, then retry through Vista's working local proxy when the
+// direct route is unavailable. Both attempts share the caller's deadline.
+func RegisterWithFallback(ctx context.Context, binary, dir, upstream string) (string, error) {
+	directErr := Register(ctx, binary, dir, "")
+	if directErr == nil {
+		return "directly", nil
+	}
+	if ctx.Err() != nil || strings.TrimSpace(upstream) == "" {
+		return "", directErr
+	}
+	if err := Register(ctx, binary, dir, upstream); err != nil {
+		return "", errors.Join(directErr, err)
+	}
+	return "through Vista proxy", nil
+}
+
 // Register creates the Aether MASQUE identity ahead of time. When upstream
 // is set, the registration request travels through Vista's local SOCKS proxy;
 // credentials stay in the environment and never appear in argv.
