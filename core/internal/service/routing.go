@@ -141,6 +141,9 @@ func (d *Daemon) TunnelAllows(host, port string) bool {
 		return false
 	}
 	decision := r.Explain(context.Background(), host, nil)
+	if engine := d.currentEngine(); engine != nil && engine.routed.WarpOnly() {
+		return decision.Action != routing.Block
+	}
 	if decision.Action == routing.Proxy && decision.Rule != "" {
 		return false
 	}
@@ -170,6 +173,21 @@ func tunnelDeadEnd(ip netip.Addr) bool {
 // (TunUDPPorts); or a destination the routing sends directly. An address that is not on the
 // internet (the local network, multicast) never is, nor one that leads nowhere.
 func (d *Daemon) TunnelAllowsUDP(host, port string) bool {
+	if engine := d.currentEngine(); engine != nil && engine.routed.WarpOnly() {
+		if port == proxy.DNSPort {
+			return false
+		}
+		if ip, err := netip.ParseAddr(host); err == nil {
+			ip = ip.Unmap()
+			if tunnelDeadEnd(ip) || !ip.IsGlobalUnicast() || ip.IsPrivate() {
+				return false
+			}
+		}
+		if r := d.currentRouter(); r != nil {
+			return r.Explain(context.Background(), host, nil).Action == routing.Direct
+		}
+		return false
+	}
 	if port == proxy.DNSPort {
 		return true
 	}
