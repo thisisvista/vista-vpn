@@ -192,6 +192,7 @@ type Daemon struct {
 	networkIdentityMu sync.RWMutex
 	networkIdentity   string
 	networkMemoryMu   sync.Mutex
+	warpChosen        atomic.Bool // WARP selected temporarily from the Servers page.
 	pathWatch         pathWatch
 	edgeScan          edgeScan
 	warpProvision     warpProvision
