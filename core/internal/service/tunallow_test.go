@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/routing"
+	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
 // The phone's VPN refuses at once what Mozilla would refuse, unless the
@@ -162,5 +164,35 @@ func TestTunnelAllowsUDP(t *testing.T) {
 	d.applyRouting(config.Routing{Enabled: true, Direct: []string{"domain:bank.test"}})
 	if !d.TunnelAllowsUDP("www.bank.test", "19302") {
 		t.Fatal("a direct destination may use any port")
+	}
+}
+
+func TestWarpOnlyAllowsUDPThroughAetherAndKeepsExplicitRules(t *testing.T) {
+	d := newTestDaemon(t)
+	routed := proxy.NewRoutedOpener(nil)
+	routed.SetWarpOnly(true)
+	routed.SetWarpUDP(func(context.Context, string) (proxy.UDPTunnel, error) {
+		return nil, nil
+	}, true)
+	d.mu.Lock()
+	d.engine = &proxyEngine{routed: routed}
+	d.mu.Unlock()
+	d.applyRouting(config.Routing{
+		Enabled: true,
+		Direct:  []string{"domain:direct.test"},
+		Block:   []string{"domain:blocked.test"},
+		Proxy:   []string{"domain:mozilla.test"},
+	})
+	if !d.TunnelAllowsUDP("example.test", "53") {
+		t.Fatal("WARP-only must allow DNS UDP through Aether")
+	}
+	if !d.TunnelAllowsUDP("direct.test", "3478") {
+		t.Fatal("explicit Direct UDP rule must remain direct")
+	}
+	if d.TunnelAllowsUDP("blocked.test", "3478") {
+		t.Fatal("explicit Block UDP rule must remain blocked")
+	}
+	if d.TunnelAllowsUDP("mozilla.test", "3478") {
+		t.Fatal("explicit Mozilla rule must fail closed in WARP-only mode")
 	}
 }
