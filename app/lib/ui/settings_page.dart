@@ -717,16 +717,36 @@ class _SettingsPageState extends State<SettingsPage> {
                       l.localeName.startsWith('fa')
                           ? switch (warp.state) {
                               'starting' => 'در حال آماده‌سازی WARP…',
-                              'ready' => 'WARP آماده است؛ اتصال مستقیم هنوز در اولویته.',
-                              'active' => 'اتصال از مسیر WARP فعاله.',
-                              'error' => 'آماده‌سازی WARP ناموفق بود؛ اتصال مستقیم همچنان امتحان می‌شه.',
+                              'ready' => warp.mode == 'only'
+                                  ? 'WARP آماده است؛ اتصال TCP مستقیماً از همین مسیر انجام می‌شود.'
+                                  : warp.mode == 'always'
+                                  ? 'WARP آماده است؛ اتصال موزیلا از مسیر WARP انجام می‌شود.'
+                                  : 'WARP آماده است؛ اتصال مستقیم هنوز در اولویته.',
+                              'active' => warp.mode == 'only'
+                                  ? 'اتصال فقط از مسیر WARP فعاله؛ UDP پشتیبانی نمی‌شود.'
+                                  : warp.mode == 'always'
+                                  ? 'اتصال موزیلا از مسیر WARP فعاله.'
+                                  : 'اتصال از مسیر WARP فعاله.',
+                              'error' => warp.mode == 'fallback'
+                                  ? 'آماده‌سازی WARP ناموفق بود؛ اتصال مستقیم همچنان امتحان می‌شه.'
+                                  : 'آماده‌سازی WARP ناموفق بود؛ اتصال برقرار نمی‌شود.',
                               _ => 'WARP هنوز شروع نشده است.',
                             }
                           : switch (warp.state) {
                               'starting' => 'Preparing WARP…',
-                              'ready' => 'WARP is ready; Direct remains preferred.',
-                              'active' => 'WARP route is active.',
-                              'error' => 'WARP could not start; Direct is still attempted.',
+                              'ready' => warp.mode == 'only'
+                                  ? 'WARP is ready; TCP connects directly through WARP.'
+                                  : warp.mode == 'always'
+                                  ? 'WARP is ready; Mozilla connections use WARP.'
+                                  : 'WARP is ready; Direct remains preferred.',
+                              'active' => warp.mode == 'only'
+                                  ? 'WARP-only is active; UDP is not supported.'
+                                  : warp.mode == 'always'
+                                  ? 'Mozilla connections are using WARP.'
+                                  : 'WARP route is active.',
+                              'error' => warp.mode == 'fallback'
+                                  ? 'WARP could not start; Direct is still attempted.'
+                                  : 'WARP could not start; the connection is unavailable.',
                               _ => 'WARP has not started yet.',
                             },
                       style: Theme.of(context).textTheme.bodySmall,
