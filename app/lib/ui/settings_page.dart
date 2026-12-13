@@ -501,10 +501,41 @@ class _SettingsPageState extends State<SettingsPage> {
               icon: Icons.route_rounded,
               title: l.localeName.startsWith('fa') ? 'حالت WARP' : 'WARP mode',
               value: _str(['warp', 'mode']).isEmpty ? 'fallback' : _str(['warp', 'mode']),
-              onChanged: _saving ? null : (v) => _save({['warp', 'mode']: v}),
+              onChanged: _saving
+                  ? null
+                  : (v) async {
+                      if (v == 'only') {
+                        final fa = l.localeName.startsWith('fa');
+                        final yes = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            icon: const Icon(Icons.warning_amber_rounded),
+                            title: Text(fa ? 'WARP فقط' : 'WARP only'),
+                            content: Text(
+                              fa
+                                  ? 'در این حالت ترافیک TCP مستقیماً از WARP عبور می‌کند و پراکسی موزیلا استفاده نمی‌شود. UDP در این حالت پشتیبانی نمی‌شود. فقط وقتی فعالش کن که سرویس موزیلا در دسترس نیست.'
+                                  : 'TCP traffic goes directly through WARP without Mozilla. UDP is not supported in this mode. Use it only when Mozilla is unreachable.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                child: Text(fa ? 'انصراف' : 'Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: Text(fa ? 'فعال کن' : 'Enable'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (yes != true || !mounted) return;
+                      }
+                      await _save({['warp', 'mode']: v});
+                    },
               options: [
                 ('fallback', l.localeName.startsWith('fa') ? 'خودکار (فقط هنگام نیاز)' : 'Automatic (only when needed)', null),
                 ('always', l.localeName.startsWith('fa') ? 'همیشه از طریق WARP' : 'Always through WARP', null),
+                ('only', l.localeName.startsWith('fa') ? 'فقط WARP (بدون موزیلا)' : 'WARP only (no Mozilla)', null),
                 ('off', l.localeName.startsWith('fa') ? 'خاموش' : 'Off', null),
               ],
             ),
