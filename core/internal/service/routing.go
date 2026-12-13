@@ -183,7 +183,11 @@ func (d *Daemon) TunnelAllowsUDP(host, port string) bool {
 				return false
 			}
 		}
-		decision := d.currentRouter().Explain(context.Background(), host, nil)
+		r := d.currentRouter()
+		if r == nil {
+			return engine.routed.WarpCarriesUDP()
+		}
+		decision := r.Explain(context.Background(), host, nil)
 		if decision.Action == routing.Direct {
 			return true
 		}
