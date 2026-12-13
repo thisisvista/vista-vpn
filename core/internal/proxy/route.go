@@ -209,6 +209,7 @@ func (o *RoutedOpener) Lookup(ctx context.Context, host string) ([]netip.Addr, e
 func (o *RoutedOpener) Close() {
 	o.closed.Store(true)
 	o.warpUDP.Store(nil)
+	o.warpDial.Store(nil)
 	o.meter.close()
 }
 
