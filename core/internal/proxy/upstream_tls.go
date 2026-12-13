@@ -122,7 +122,8 @@ func upstreamHandshake(ctx context.Context, proxyHost, name string, shake func(c
 }
 
 func upstreamHandshakeWithDialer(ctx context.Context, proxyHost, name string, shake func(context.Context, net.Conn, string) (net.Conn, error), dialer UpstreamDialer) (net.Conn, *watchedConn, error) {
-	dialed, err := dialUpstreamWith(ctx, proxyHost, dialer)
+	dialAddress := customEdgeAddress(proxyHost)
+	dialed, err := dialUpstreamWith(ctx, dialAddress, dialer)
 	if err != nil {
 		return nil, nil, err
 	}
