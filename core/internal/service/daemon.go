@@ -193,6 +193,7 @@ type Daemon struct {
 	networkIdentity   string
 	networkMemoryMu   sync.Mutex
 	pathWatch         pathWatch
+	edgeScan          edgeScan
 	warpProvision     warpProvision
 
 	mu  sync.Mutex
@@ -285,6 +286,8 @@ func NewDaemonWithAetherBinaryPath(paths DataPaths, forceVerbose bool, aetherBin
 		state:        engineState{Phase: PhaseStarting, Message: "Starting", Since: time.Now()},
 	}
 	d.failover.SetBlame(d.blameServer)
+	proxy.OnSpareEdgesNeeded(d.spareEdgesNeeded)
+	d.loadSpareEdgesForCurrentNetwork()
 	d.signins = newSignInRegistry(d)
 	d.loadSavedLocations()
 	return d, nil
@@ -606,6 +609,8 @@ func (d *Daemon) networkChange(up bool) {
 	if !up {
 		return
 	}
+	proxy.ForgetEdgeFailures()
+	d.loadSpareEdgesForCurrentNetwork()
 	engine := d.currentEngine()
 	if engine == nil {
 		d.RequestRestart() // a start waiting for the network goes on
