@@ -218,7 +218,7 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	view.ConnectFailure = d.connectFailure
 	view.Selection = cfg.Proxy.Country
 	view.WarpAvailable = d.aetherBinaryPath != ""
-	if d.warpChosen.Load() || (d.engine != nil && d.engine.warpOnly) {
+	if d.warpChosen.Load() || cfg.Warp.Mode == config.WarpModeOnly || (d.engine != nil && d.engine.warpOnly) {
 		view.Selection = WarpLocation
 	}
 	view.NetworkChangedAt = d.networkChangedAt
