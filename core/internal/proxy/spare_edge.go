@@ -17,6 +17,8 @@ import (
 
 	"golang.org/x/net/http2"
 
+	"github.com/thisisvista/vista-vpn/core/internal/hellosplit"
+
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/resolver"
 )
