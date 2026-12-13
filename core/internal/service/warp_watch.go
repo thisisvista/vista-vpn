@@ -76,7 +76,6 @@ func (d *Daemon) blameServer(err error) bool {
 	}
 	w.mu.Unlock()
 	if !w.noteDirectFailure(now) { return true }
-	w.mu.Lock(); w.fails = nil; w.mu.Unlock()
 	logx.Warn("Mozilla direct path failed %d times within %s; rebuilding before blaming its server", pathStrikes, pathWindow)
 	go d.rebuildAfterDirectPathStrikes(engine)
 	return false
