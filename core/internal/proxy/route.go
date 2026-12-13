@@ -72,6 +72,7 @@ type RoutedOpener struct {
 	warpUDP atomic.Pointer[warpUDPRoute]
 	warpDial atomic.Pointer[func(context.Context, string, string) (net.Conn, error)]
 	warpOtherPortsOff atomic.Bool
+	warpOnly atomic.Bool
 }
 
 // directDial opens the connections routed directly with the local
@@ -157,6 +158,9 @@ func (o *RoutedOpener) SetWarpDial(dial func(context.Context, string, string) (n
 	}
 	o.warpDial.Store(&dial)
 }
+
+// SetWarpOnly marks the upstream controller as a WARP-only session.
+func (o *RoutedOpener) SetWarpOnly(enabled bool) { o.warpOnly.Store(enabled) }
 
 // SetWarpOtherPorts controls whether ports Mozilla does not carry use WARP.
 func (o *RoutedOpener) SetWarpOtherPorts(enabled bool) {
@@ -367,7 +371,7 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 		}
 	}
 	o.proxied.Add(1)
-	if _, port, err := net.SplitHostPort(authority); err == nil && port == DNSPort && o.exchange != nil {
+	if _, port, err := net.SplitHostPort(authority); err == nil && port == DNSPort && o.exchange != nil && !o.warpOnly.Load() {
 		if o.dnsNoted.CompareAndSwap(false, true) {
 			logx.Info("DNS a client sends through the proxy (port 53, which Mozilla does not connect to) is answered here, with DNS over HTTPS through Mozilla")
 		}
@@ -387,7 +391,11 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 	if err != nil {
 		return nil, err
 	}
-	return countRouted(conn, &o.meter.up, &o.meter.down, RouteVPN), nil
+	route := RouteVPN
+	if o.warpOnly.Load() {
+		route = RouteWarp
+	}
+	return countRouted(conn, &o.meter.up, &o.meter.down, route), nil
 }
 
  
