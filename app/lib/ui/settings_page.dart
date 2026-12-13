@@ -490,9 +490,23 @@ class _SettingsPageState extends State<SettingsPage> {
             padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
             child: Text(
               l.localeName.startsWith('fa')
-                  ? 'حالت خودکار فعاله: Vista اول اتصال مستقیم رو امتحان می‌کنه و اگر برقرار نشه، خودش WARP رو فعال می‌کنه. نیازی به تنظیم دستی نیست.'
-                  : 'Automatic mode is on: Vista tries Direct first and starts WARP itself if the direct connection fails. No manual setup is needed.',
+                  ? 'حالت اتصال WARP را انتخاب کن. حالت خودکار اول اتصال مستقیم را امتحان می‌کند و در صورت نیاز سراغ WARP می‌رود.'
+                  : 'Choose how WARP is used. Automatic tries Direct first and switches to WARP when needed.',
               style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _Choice<String>(
+              icon: Icons.route_rounded,
+              title: l.localeName.startsWith('fa') ? 'حالت WARP' : 'WARP mode',
+              value: _str(['warp', 'mode']).isEmpty ? 'fallback' : _str(['warp', 'mode']),
+              onChanged: _saving ? null : (v) => _save({['warp', 'mode']: v}),
+              options: [
+                ('fallback', l.localeName.startsWith('fa') ? 'خودکار (فقط هنگام نیاز)' : 'Automatic (only when needed)', null),
+                ('always', l.localeName.startsWith('fa') ? 'همیشه از طریق WARP' : 'Always through WARP', null),
+                ('off', l.localeName.startsWith('fa') ? 'خاموش' : 'Off', null),
+              ],
             ),
           ),
           ExpansionTile(
