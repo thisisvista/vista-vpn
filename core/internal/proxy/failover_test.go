@@ -548,3 +548,14 @@ func TestRecommendedLocationFailsOverWithinItself(t *testing.T) {
 		t.Fatalf("next %q, want the other recommended server", next.Addr)
 	}
 }
+
+func TestServerFailoverDoesNotRotateWhenPathIsNotToBlame(t *testing.T) {
+	f := newFailoverFixture(t, map[string]error{serverA: errServerReset})
+	called := false
+	f.failover.SetBlame(func(error) bool { called = true; return false })
+	if _, ok := f.failover.Failed(f.location, nil, f.location[0], errServerReset); ok {
+		t.Fatal("server failover must not rotate when the path is not to blame")
+	}
+	if !called { t.Fatal("path blame callback was not called") }
+	if f.failover.Avoided(serverA) { t.Fatal("server was incorrectly marked avoided") }
+}
