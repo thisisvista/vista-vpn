@@ -770,7 +770,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
           ],
-          if (_core.status?.warp != null) _WarpTest(core: _core),
+          if (_core.status?.warp case final warp? when warp.ready || warp.active)
+            _WarpTest(core: _core),
         ],
       ),
     );
