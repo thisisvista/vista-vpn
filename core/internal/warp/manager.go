@@ -59,6 +59,10 @@ type Options struct {
 	SNICandidates    []string
 	OperatorKey     string
 	PreferredGateways []string
+	// PreferredProfile and PreferredCarrier restore the last working Aether
+	// gateway profile for this network/operator.
+	PreferredProfile string
+	PreferredCarrier string
 	// OnReady reports a confirmed tunnel and its Aether diagnostics.
 	OnReady        func(string, Info)
 	// OnGatewayCheck reports a completed remembered-gateway preflight.
@@ -145,6 +149,8 @@ type Info struct {
 	Exit    string
 	Colo    string
 	Latency string
+	Profile string
+	Carrier string
 }
 
 // Manager owns at most one Aether child process.
@@ -339,7 +345,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		if options.Endpoint != "" || transport == "h3" {
 			preferred = nil
 		}
-		if err := writePreferredGateways(m.dataDir, preferred); err != nil {
+		if err := writePreferredGateways(m.dataDir, preferred, options.PreferredProfile, options.PreferredCarrier); err != nil {
 			logx.Warn("Aether: could not prepare remembered gateways: %s", logx.Err(err))
 		}
 		noGateway := make(chan struct{}, 1)
@@ -371,8 +377,13 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		if err == nil {
 			m.processStartedAt = time.Now()
 			m.activeWay = way
+			info := m.Info()
+			info.Profile, info.Carrier = readAetherGatewayMetadata(m.dataDir)
+			m.infoMu.Lock()
+			m.info.Profile, m.info.Carrier = info.Profile, info.Carrier
+			m.infoMu.Unlock()
 			if options.OnReady != nil {
-				options.OnReady(way, m.Info())
+				options.OnReady(way, info)
 			}
 			m.startSupervisorLocked(options)
 			return endpoint, nil
@@ -969,7 +980,31 @@ func validateOptions(o Options) error {
 // writePreferredGateways seeds Aether's own last-connection file with a
 // bounded list of previously successful Cloudflare gateway IP endpoints.
 // Aether will try these before scanning for new gateways.
-func writePreferredGateways(dir string, gateways []string) error {
+func readAetherGatewayMetadata(dir string) (profile, carrier string) {
+	raw, err := os.ReadFile(filepath.Join(dir, "aether-masque-lastconn.toml"))
+	if err != nil {
+		return "", ""
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		decoded, err := strconv.Unquote(strings.TrimSpace(value))
+		if err != nil {
+			continue
+		}
+		switch strings.TrimSpace(key) {
+		case "profile":
+			profile = decoded
+		case "carrier":
+			carrier = decoded
+		}
+	}
+	return profile, carrier
+}
+
+func writePreferredGateways(dir string, gateways []string, profile, carrier string) error {
 	valid := make([]string, 0, min(len(gateways), 8))
 	seen := make(map[string]struct{})
 	for _, gateway := range gateways {
@@ -1000,6 +1035,12 @@ func writePreferredGateways(dir string, gateways []string) error {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "peer = %q\n", valid[0])
+	if profile != "" {
+		fmt.Fprintf(&b, "profile = %q\n", profile)
+	}
+	if carrier != "" {
+		fmt.Fprintf(&b, "carrier = %q\n", carrier)
+	}
 	b.WriteString("recent = [\n")
 	for _, gateway := range valid {
 		fmt.Fprintf(&b, "    %q,\n", gateway)
