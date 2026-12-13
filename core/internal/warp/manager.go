@@ -61,6 +61,8 @@ type Options struct {
 	PreferredGateways []string
 	// OnReady reports a confirmed tunnel and its Aether diagnostics.
 	OnReady        func(string, Info)
+	// OnGatewayCheck reports a completed remembered-gateway preflight.
+	OnGatewayCheck func(answered, silent []string)
 }
 
 type process interface {
@@ -323,7 +325,11 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		if len(preferred) > 0 && options.Endpoint == "" && transport != "h3" {
 			checkName := selectedSNI
 			if checkName == "" { checkName = "www.cloudflare.com" }
-			preferred = checkPreferredGateways(startupCtx, preferred, checkName)
+			var silent []string
+			preferred, silent = checkPreferredGateways(startupCtx, preferred, checkName)
+			if options.OnGatewayCheck != nil {
+				options.OnGatewayCheck(append([]string(nil), preferred...), append([]string(nil), silent...))
+			}
 			if len(preferred) > 0 {
 				logx.Info("Aether: %d remembered WARP gateways passed the TLS preflight", len(preferred))
 			} else {
