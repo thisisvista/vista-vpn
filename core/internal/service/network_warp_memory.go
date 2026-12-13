@@ -354,6 +354,7 @@ func (d *Daemon) rememberCurrentNetworkWarpSession(way string, info warp.Info, r
 		for i := range entries {
 			if entries[i].Address == info.Gateway {
 				entries[i].WorkedAt = now
+				entries[i].Missed = 0
 				updated = true
 				break
 			}
