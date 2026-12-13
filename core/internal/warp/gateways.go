@@ -16,9 +16,9 @@ const (
 // handing them to Aether. Successful handshakes are ordered by response time;
 // if none answer, Aether starts its own fresh scan instead of wasting time
 // retrying a stale list.
-func checkPreferredGateways(ctx context.Context, gateways []string, serverName string) []string {
+func checkPreferredGateways(ctx context.Context, gateways []string, serverName string) (answered, silent []string) {
 	if len(gateways) == 0 || strings.TrimSpace(serverName) == "" {
-		return nil
+		return nil, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, rememberedGatewayCheckWait)
 	defer cancel()
@@ -46,7 +46,6 @@ func checkPreferredGateways(ctx context.Context, gateways []string, serverName s
 		}(address)
 	}
 
-	var answered []string
 	var more <-chan time.Time
 	received := 0
 wait:
@@ -66,5 +65,19 @@ wait:
 			break wait
 		}
 	}
-	return answered
+	if len(answered) > 0 {
+		for _, address := range valid {
+			if !containsGateway(answered, address) {
+				silent = append(silent, address)
+			}
+		}
+	}
+	return answered, silent
+}
+
+func containsGateway(values []string, want string) bool {
+	for _, value := range values {
+		if value == want { return true }
+	}
+	return false
 }
