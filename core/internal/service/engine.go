@@ -197,6 +197,26 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 	}
 }
 
+
+// stopUnusedWarpPrewarm stops an Aether process that was started during the
+// Direct head-start but was not needed because the Mozilla route succeeded.
+func (d *Daemon) stopUnusedWarpPrewarm(e *proxyEngine) {
+	if e == nil {
+		return
+	}
+	e.warpMu.Lock()
+	if e.warpStartCancel != nil {
+		e.warpStartCancel()
+	}
+	manager := e.warpManager
+	e.warpMu.Unlock()
+	if manager != nil && manager.Running() {
+		if err := manager.Stop(); err != nil && !errors.Is(err, warp.ErrNotRunning) {
+			logx.Debug("stopping unused WARP prewarm: %s", logx.Err(err))
+		}
+	}
+}
+
 // connectEngine is the first wake: it fetches the server list and a pass
 // (together), resolves "fastest" with that pass, selects the upstream, and
 // builds the controller with its first H2/H3 session. idle.wakeMu is held.
@@ -362,7 +382,21 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		}
 	}
 	withPass.Auth, withPass.Pass = auth, pass
+	var prewarmStarted atomic.Bool
+	var headStartTimer *time.Timer
+	if cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
+		headStartTimer = time.AfterFunc(5*time.Second, func() {
+			prewarmStarted.Store(true)
+			d.prewarmWarp(e)
+		})
+	}
 	controller, err := proxy.NewController(withPass)
+	if headStartTimer != nil {
+		headStartTimer.Stop()
+	}
+	if err == nil && controller != nil && !controller.UsesScopedUpstream() && prewarmStarted.Load() {
+		d.stopUnusedWarpPrewarm(e)
+	}
 	if err != nil && knownWarp && ctx.Err() == nil {
 		// A saved preference is not a permanent lock: if WARP is unavailable
 		// today, give the ordinary Direct route a chance before failing.
@@ -463,7 +497,8 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 // without selecting or measuring again. idle.wakeMu is held.
 func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
 	var warpReady <-chan struct{}
-	if e.cfg.Warp.Mode == config.WarpModeFallback {
+	knownWarp := e.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
+	if knownWarp {
 		warpReady = d.prewarmWarp(e)
 	}
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
@@ -513,7 +548,21 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	}
 	d.configureWarpFallback(e, &cfg)
 	cfg.Auth, cfg.Pass = auth, pass
+	var prewarmStarted atomic.Bool
+	var headStartTimer *time.Timer
+	if cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
+		headStartTimer = time.AfterFunc(5*time.Second, func() {
+			prewarmStarted.Store(true)
+			d.prewarmWarp(e)
+		})
+	}
 	controller, err := proxy.NewController(cfg)
+	if headStartTimer != nil {
+		headStartTimer.Stop()
+	}
+	if err == nil && controller != nil && !controller.UsesScopedUpstream() && prewarmStarted.Load() {
+		d.stopUnusedWarpPrewarm(e)
+	}
 	if err != nil && ctx.Err() == nil && e.cfg.Warp.Mode == config.WarpModeFallback {
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
 			e.warpMu.Lock()
