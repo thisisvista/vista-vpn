@@ -26,6 +26,45 @@ func (o *countingOpener) OpenTunnel(string) (net.Conn, error) {
 	return a, nil
 }
 
+type recordingTunnelOpener struct {
+	opened []string
+}
+
+func (o *recordingTunnelOpener) OpenTunnel(authority string) (net.Conn, error) {
+	o.opened = append(o.opened, authority)
+	a, b := net.Pipe()
+	_ = b.Close()
+	return a, nil
+}
+
+func TestWarpOnlyUsesRawDestinationsWithoutMozillaOrDirectPush(t *testing.T) {
+	upstream := &recordingTunnelOpener{}
+	routed := NewRoutedOpener(upstream)
+	var directCalls atomic.Int32
+	routed.dial = func(context.Context, string, string) (net.Conn, error) {
+		directCalls.Add(1)
+		a, b := net.Pipe()
+		_ = b.Close()
+		return a, nil
+	}
+	routed.SetWarpOnly(true)
+
+	for _, target := range []string{"example.com:443", "1.1.1.1:53", "mtalk.google.com:5228"} {
+		conn, err := routed.OpenTunnel(target)
+		if err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		_ = conn.Close()
+	}
+	want := []string{"example.com:443", "1.1.1.1:53", "mtalk.google.com:5228"}
+	if !slices.Equal(upstream.opened, want) {
+		t.Fatalf("WARP-only destinations = %v, want raw targets %v", upstream.opened, want)
+	}
+	if directCalls.Load() != 0 {
+		t.Fatalf("WARP-only mode used the direct route %d times", directCalls.Load())
+	}
+}
+
 // With routing off, or its lists not loaded, the local network still goes
 // directly and the rest through Mozilla; a rule that blocks an address wins.
 func TestLocalAddressesGoDirectly(t *testing.T) {
