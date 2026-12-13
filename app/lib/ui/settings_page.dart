@@ -1279,7 +1279,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 hint: fa
                     ? 'هر دامنه یا IP در یک خط؛ نمونه: domain:example.com'
                     : 'One domain or IP rule per line; e.g. domain:example.com',
-                value: _list(['routing', 'warp']).join('\\n'),
+                value: _list(['routing', 'warp']).join('\n'),
                 multiline: true,
                 onSave: (v) => _save({['routing', 'warp']: _lines(v)}),
               ),
@@ -1309,7 +1309,7 @@ class _SettingsPageState extends State<SettingsPage> {
             hint: fa
                 ? 'این قوانین بر قوانین مستقیم و WARP اولویت دارند.'
                 : 'These rules take priority over Direct and WARP rules.',
-            value: _list(['routing', 'proxy']).join('\\n'),
+            value: _list(['routing', 'proxy']).join('\n'),
             multiline: true,
             onSave: (v) => _save({['routing', 'proxy']: _lines(v)}),
           ),
