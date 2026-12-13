@@ -68,10 +68,10 @@ func (d *Daemon) provisionWarp() {
 		cancel()
 	}()
 
-	err := warp.Register(ctx, d.aetherBinaryPath, dir, d.proxyURL())
+	route, err := warp.RegisterWithFallback(ctx, d.aetherBinaryPath, dir, d.proxyURL())
 	switch {
 	case err == nil:
-		logx.Info("WARP: MASQUE identity registered ahead of time")
+		logx.Info("WARP: MASQUE identity registered ahead of time route=%s", route)
 	case ctx.Err() == context.Canceled:
 		logx.Info("WARP: ahead-of-time registration stopped because the engine is starting")
 	default:
