@@ -137,6 +137,9 @@ type Controller struct {
 }
 
 func NewController(cfg ControllerConfig) (*Controller, error) {
+	if cfg.ProxyURL != nil {
+		noteRecommended(cfg.ProxyURL, cfg.Server.IsRecommended())
+	}
 	if cfg.UseH3 && cfg.DialUpstream != nil {
 		return nil, errors.New("HTTP/3 cannot use a TCP-only scoped upstream dialer")
 	}
@@ -632,6 +635,7 @@ func (c *Controller) failOver(from Candidate, err error) bool {
 	}
 	c.mu.Lock()
 	c.server, c.proxyURL = next, target
+	noteRecommended(target, next.IsRecommended())
 	c.mu.Unlock()
 	// The new server starts with the quick redial steps.
 	c.redialBackoff.reset()
@@ -662,6 +666,7 @@ func (c *Controller) returnToLocation() bool {
 	}
 	c.mu.Lock()
 	c.server, c.proxyURL = back, target
+	noteRecommended(target, back.IsRecommended())
 	c.mu.Unlock()
 	c.redialBackoff.reset()
 	logx.Info("returning to the location's own server, which failed earlier from=%s to=%s", from.Addr, back.Addr)
