@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +29,8 @@ type managedSession struct {
 	afterRefusal bool
 	// server is the address of the proxy server the session is on.
 	server string
+	edge netip.Addr
+	tried, opened atomic.Bool
 	// reported is set once a tunnel's failure on the session was logged.
 	reported bool
 }
@@ -93,6 +97,7 @@ type Controller struct {
 	upstreamRoute     *upstreamRoute
 	onUpstreamFailure func(error) (UpstreamDialer, error)
 	warpOnly          bool
+	edgeTracking      bool
 	// udp holds the connections that carry UDP (udp.go), opened when a client
 	// first sends some.
 	udp udpUpstream
@@ -207,6 +212,7 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 		upstreamRoute:     route,
 		onUpstreamFailure: cfg.OnUpstreamFailure,
 		warpOnly:          cfg.WarpOnly,
+		edgeTracking:      !cfg.UseH3 && cfg.DialUpstream == nil && !cfg.WarpOnly,
 		udp: udpUpstream{dial: func(target *url.URL, timeout time.Duration) (*udpH2Conn, error) {
 			return dialUDPH2WithDialer(target, timeout, routeDialer)
 		}},
@@ -223,6 +229,7 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 			expiresAt: cfg.Pass.ExpiresAt(),
 			accepting: true,
 			server:    server.Addr,
+			edge:      sessionEdge(server.Addr),
 		},
 	}
 	controller.sessionFactory = func(token string) (proxySession, error) {
@@ -368,6 +375,7 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 			c.markSessionUnusable(ms)
 			release()
 		} else {
+			ms.tried.Store(true)
 			var conn net.Conn
 			if affinitySession, ok := session.(clientAffinityTunnelOpener); ok {
 				conn, err = affinitySession.OpenTunnelForClient(authority, clientKey)
@@ -375,6 +383,7 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 				conn, err = session.OpenTunnel(authority)
 			}
 			if err == nil {
+				ms.opened.Store(true)
 				c.redialBackoff.opened()
 				c.passBackoff.opened()
 				c.failover.Worked(ms.server)
@@ -408,6 +417,9 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 
 		// Every tunnel open when a session dies fails at once: the first
 		// tells, the others would repeat it.
+		if c.edgeTracking && !c.UsesScopedUpstream() {
+			c.noteDeadPath(failedSession, cause)
+		}
 		if c.firstToReport(failedSession) {
 			logx.Warn("upstream tunnel open failed; rebuilding proxy session err=%s", logx.Err(lastErr))
 		} else {
@@ -418,6 +430,26 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 		}
 	}
 	return nil, lastErr
+}
+
+// noteDeadPath marks an address that accepted TLS but did not carry a
+// successful CONNECT tunnel. HTTP refusals are valid answers, not path stalls.
+func (c *Controller) noteDeadPath(ms *managedSession, cause error) {
+	if ms == nil || !ms.tried.Load() || ms.opened.Load() || c.warpOnly || cause == nil || c.UsesScopedUpstream() {
+		return
+	}
+	var answered *proxyConnectHTTPError
+	if errors.As(cause, &answered) || errors.Is(cause, ErrNoUsableSession) || closedByUs(cause) {
+		return
+	}
+	stallEdge(ms.server, ms.edge)
+}
+
+// closedByUs reports a session this process deliberately closed or already
+// marked unhealthy; that is not evidence against the network path.
+func closedByUs(err error) bool {
+	return errors.Is(err, errProxySessionUnhealthy) ||
+		err != nil && strings.Contains(err.Error(), "client connection force closed")
 }
 
 // firstToReport reports whether the caller is the first to report ms's
@@ -519,6 +551,7 @@ func (c *Controller) swapSession(newSession proxySession, rawToken string, expir
 		expiresAt: expiresAt,
 		accepting: true,
 		server:    c.server.Addr,
+		edge:      sessionEdge(c.server.Addr),
 	}
 	if old != nil {
 		old.accepting = false
