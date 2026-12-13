@@ -506,6 +506,9 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	cancel()
 	if err != nil && e.cfg.Warp.Mode == config.WarpModeFallback {
 		logx.Warn("Guardian pass renewal failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
+		if warpReady == nil {
+			warpReady = d.prewarmWarp(e)
+		}
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
 			e.warpMu.Lock()
 			manager := e.warpManager
