@@ -112,7 +112,12 @@ func spareAddressesFor(host string) []netip.Addr {
 			return nil
 		}
 		if p := discoveredSpares.Load(); p != nil {
-			candidates = append(candidates, (*p)...)
+			// Keep each live connection's race bounded: the scan retains
+			// eight fastest candidates, while a connection tries only three.
+			for i, a := range *p {
+				if i == 3 { break }
+				candidates = append(candidates, a)
+			}
 		} else {
 			candidates = append(candidates, defaultSpareEdges...)
 		}
