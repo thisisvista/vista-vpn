@@ -118,11 +118,12 @@ func sessionEdge(proxyHost string) netip.Addr {
 // tunnel. The next session tries another address before returning to it.
 func stallEdge(proxyHost string, edge netip.Addr) {
 	host, _, err := net.SplitHostPort(proxyHost)
-	if err != nil || !strings.HasSuffix(strings.ToLower(host), spareHostSuffix) ||
-		resolver.UpstreamProxy() != "" || customEdge.Load() != nil {
+	key := strings.ToLower(host)
+	_, recommended := recommendedEdgeHosts.Load(key)
+	if err != nil || !strings.HasSuffix(key, spareHostSuffix) ||
+		resolver.UpstreamProxy() != "" || customEdge.Load() != nil && recommended {
 		return
 	}
-	key := strings.ToLower(host)
 	if !edge.IsValid() {
 		ownFailedSpareEdges.Store(key, time.Now())
 		logx.Info("Mozilla's own edge accepted TLS but did not carry a tunnel; trying spares first proxy=%s", proxyHost)
@@ -179,7 +180,7 @@ func spareAddressesFor(host string) []netip.Addr {
 		return nil
 	}
 	out := make([]netip.Addr, 0, len(candidates)+1)
-	if v, ok := workingSpareEdges.Load(host); ok && !edgeStalled(host, v.(netip.Addr)) {
+	if v, ok := workingSpareEdges.Load(host); ok {
 		out = append(out, v.(netip.Addr))
 	}
 	var stalled []netip.Addr
@@ -290,6 +291,7 @@ func upstreamHandshakeWithSpares(ctx context.Context, proxyHost, name string, sh
 					}
 				} else {
 					workingSpareEdges.Delete(strings.ToLower(host))
+					ownFailedSpareEdges.Delete(strings.ToLower(host))
 				}
 				go func(left int) {
 					for i := 0; i < left; i++ {
