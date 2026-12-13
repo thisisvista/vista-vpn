@@ -61,6 +61,7 @@ type proxyEngine struct {
 	// fellBackToH2 is set when HTTP/3 was configured but did not connect,
 	// so the engine uses HTTP/2 (connectEngine).
 	fellBackToH2 atomic.Bool
+	warpWatchStarted atomic.Bool
 	startedAt    time.Time
 	// selected and selectionSource are guarded by idle.mu: before the
 	// first wake they show the expected choice (expectedSelection), which
@@ -666,6 +667,7 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 	engine.idle.wakeRetryAt, engine.idle.wakeFailures, engine.idle.wakeLasting = time.Time{}, 0, false
 	engine.idle.mu.Unlock()
 	d.updateWarpUDP(engine, controller)
+	d.startWarpPathWatch(engine)
 	go controller.RunRenewalLoop()
 	go controller.RunQuotaMonitorLoop()
 	// The startup routing update may have run while the engine was asleep,
