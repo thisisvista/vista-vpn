@@ -49,6 +49,8 @@ type proxyEngine struct {
 	// wake selects one. Both are guarded by idle.wakeMu.
 	upstream  proxy.ControllerConfig
 	connected bool
+	// warpOnly includes the persistent setting and the temporary Servers-page choice.
+	warpOnly bool
 	// statusFile is the status.json path (fixed for the engine's life).
 	statusFile string
 	idle       idleState
@@ -100,6 +102,7 @@ func (d *Daemon) startEngine(reuseWarp *warp.Manager) (*proxyEngine, error) {
 
 	engine := &proxyEngine{
 		cfg: cfg,
+		warpOnly: cfg.Warp.Mode == config.WarpModeOnly || d.warpChosen.Load(),
 		upstream: proxy.ControllerConfig{
 			Guardian:   cfg.Network.GuardianEndpoint,
 			Timeout:    connectTimeout,
@@ -224,9 +227,9 @@ func (d *Daemon) stopUnusedWarpPrewarm(e *proxyEngine) {
 // builds the controller with its first H2/H3 session. idle.wakeMu is held.
 func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
 	cfg := e.cfg
-	if cfg.Warp.Mode == config.WarpModeOnly {
+	if e.warpOnly {
 		return d.connectWarpOnly(ctx, e)
-	}
+}
 	knownWarp := cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
 	var warpReady <-chan struct{}
 	if knownWarp {
@@ -504,9 +507,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 // and session for the same server (or the one the failover moved to),
 // without selecting or measuring again. idle.wakeMu is held.
 func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
-	if e.cfg.Warp.Mode == config.WarpModeOnly {
+	if e.warpOnly {
 		return d.connectWarpOnly(ctx, e)
-	}
+}
 	var warpReady <-chan struct{}
 	knownWarp := e.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
 	if knownWarp {
@@ -690,7 +693,7 @@ func (d *Daemon) updateWarpUDP(engine *proxyEngine, controller *proxy.Controller
 	if engine == nil || engine.routed == nil {
 		return
 	}
-	warpOnly := engine.cfg.Warp.Mode == config.WarpModeOnly
+	warpOnly := engine.warpOnly
 	if controller != nil && (controller.UsesScopedUpstream() || warpOnly) {
 		engine.warpMu.Lock()
 		manager := engine.warpManager
