@@ -229,7 +229,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	cfg := e.cfg
 	if e.warpOnly {
 		return d.connectWarpOnly(ctx, e)
-}
+	}
 	knownWarp := cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
 	var warpReady <-chan struct{}
 	if knownWarp {
@@ -509,7 +509,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
 	if e.warpOnly {
 		return d.connectWarpOnly(ctx, e)
-}
+	}
 	var warpReady <-chan struct{}
 	knownWarp := e.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
 	if knownWarp {
