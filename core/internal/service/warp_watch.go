@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
@@ -17,12 +18,86 @@ import (
 )
 
 const (
+	pathStrikes = 3
+	pathWindow = 2 * time.Minute
+	pathActSpacing = 2 * time.Minute
+	warpCheckWait = 10 * time.Second
+	warpCheckFresh = time.Minute
+
 	warpPathCheckEvery = 30 * time.Second
 	warpPathCheckLimit = 8 * time.Second
 	warpPathFailuresBeforeRestart = 3
 	directPathCheckEvery = 30 * time.Minute
 	directPathCheckLimit = 8 * time.Second
 )
+
+type pathWatch struct {
+	mu sync.Mutex
+	fails []time.Time
+	checking bool
+	warpOK time.Time
+	changed time.Time
+}
+
+// blameServer prevents server failover from penalizing Mozilla when the active network path failed.
+func (d *Daemon) blameServer(err error) bool {
+	engine := d.currentEngine()
+	if engine == nil { return true }
+	mode := engine.cfg.Warp.Mode
+	controller := engine.currentController()
+	viaWarp := controller != nil && controller.UsesScopedUpstream()
+	if !viaWarp && mode == config.WarpModeAlways {
+		engine.warpMu.Lock(); manager := engine.warpManager; engine.warpMu.Unlock()
+		viaWarp = manager != nil && manager.Running() && manager.TunnelReady()
+	}
+	if !viaWarp && mode != config.WarpModeFallback { return true }
+	now := time.Now()
+	w := &d.pathWatch
+	w.mu.Lock()
+	if viaWarp {
+		if now.Sub(w.warpOK) < warpCheckFresh { w.mu.Unlock(); return true }
+		if !w.checking && now.Sub(w.changed) >= pathActSpacing {
+			w.checking = true
+			go d.checkWarpPathForFailover(engine)
+		}
+		w.mu.Unlock()
+		return false
+	}
+	recent := w.fails[:0]
+	for _, at := range w.fails { if now.Sub(at) < pathWindow { recent = append(recent, at) } }
+	w.fails = append(recent, now)
+	if len(w.fails) < pathStrikes || now.Sub(w.changed) < pathActSpacing { w.mu.Unlock(); return true }
+	w.fails, w.changed = nil, now
+	w.mu.Unlock()
+	logx.Warn("Mozilla direct path failed %d times within %s; rebuilding before blaming its server", pathStrikes, pathWindow)
+	go d.rebuildAfterDirectPathStrikes(engine)
+	return false
+}
+
+func (d *Daemon) rebuildAfterDirectPathStrikes(engine *proxyEngine) {
+	if engine == nil || d.currentEngine() != engine { return }
+	controller := engine.currentController()
+	if controller == nil || controller.UsesScopedUpstream() { return }
+	if err := controller.Reconnect(); err != nil { logx.Warn("rebuilding after direct-path strikes failed: %s", logx.Err(err)) }
+}
+
+func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
+	defer func() { d.pathWatch.mu.Lock(); d.pathWatch.checking = false; d.pathWatch.mu.Unlock() }()
+	if engine == nil || d.currentEngine() != engine { return }
+	engine.warpMu.Lock(); manager := engine.warpManager; engine.warpMu.Unlock()
+	if manager == nil || !manager.Running() || !manager.TunnelReady() { return }
+	ctx, cancel := context.WithTimeout(context.Background(), warpCheckWait)
+	err := checkCloudflareWarpPath(ctx, manager)
+	cancel()
+	if err == nil {
+		d.pathWatch.mu.Lock(); d.pathWatch.warpOK = time.Now(); d.pathWatch.mu.Unlock()
+		logx.Info("WARP path check succeeded; Mozilla server failure can be evaluated normally")
+		return
+	}
+	d.pathWatch.mu.Lock(); d.pathWatch.changed = time.Now(); d.pathWatch.mu.Unlock()
+	logx.Warn("WARP path check failed; restarting WARP before rotating Mozilla servers: %s", logx.Err(err))
+	manager.RestartAfterHealthFailure()
+}
 
 // startWarpPathWatch starts one watcher for a fallback-mode engine. It checks
 // the actual Cloudflare data path through WARP and periodically checks whether
