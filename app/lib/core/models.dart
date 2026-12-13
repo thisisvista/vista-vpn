@@ -505,6 +505,7 @@ class CoreStatus {
         final m? => WarpState.fromJson(m),
         null => null,
       },
+      warpAvailable = _bool(j['warp_available']),
       update = switch (_mapOrNull(j['update'])) {
         final m? => UpdateState.fromJson(m),
         null => null,
@@ -553,6 +554,7 @@ class CoreStatus {
   final bool tunSupported;
   final TunState? tun;
   final WarpState? warp;
+  final bool warpAvailable;
 
   bool get tunMode => systemProxy == 'tun';
 
