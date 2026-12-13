@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
@@ -247,7 +248,7 @@ func upstreamHandshakeDirect(ctx context.Context, address, name string, shake fu
 	conn, err := shake(ctx, raw, name)
 	if err != nil {
 		_ = raw.Close()
-		if errorsIsProtocolUnavailable(err) { return nil, nil, err }
+		if errors.Is(err, errProxyHTTP2Unavailable) || errors.Is(err, errProxyHTTP1Unavailable) { return nil, nil, err }
 		return nil, nil, &upstreamHandshakeError{err}
 	}
 	return conn, raw, nil
