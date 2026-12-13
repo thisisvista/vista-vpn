@@ -384,7 +384,7 @@ func (o *RoutedOpener) OpenUDP(authority, clientKey string) (UDPTunnel, error) {
 		logx.Debug("route blocked target=%s udp", logx.Target(authority))
 		return nil, ErrBlockedByRule
 	}
-	if port == DNSPort && o.exchange != nil {
+	if port == DNSPort && o.exchange != nil && !o.warpOnly.Load() {
 		o.proxied.Add(1)
 		return countedUDPTunnel{UDPTunnel: newDNSUDPTunnel(o.exchange), up: &o.meter.up, down: &o.meter.down, route: RouteVPN}, nil
 	}
