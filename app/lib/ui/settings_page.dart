@@ -1199,6 +1199,8 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         const SizedBox(height: 16),
+        _routingWarp(l),
+        const SizedBox(height: 16),
         Panel(
           title: l.routingLists,
           icon: Icons.public_rounded,
@@ -1217,6 +1219,100 @@ class _SettingsPageState extends State<SettingsPage> {
           title: l.testDestination,
           icon: Icons.science_outlined,
           child: _DestinationTest(core: _core),
+        ),
+      ],
+    );
+  }
+
+
+  /// Service and custom destination routing through WARP alone, and
+  /// destinations that must always stay on Mozilla's proxy.
+  Widget _routingWarp(AppLocalizations l) {
+    final fa = l.localeName.startsWith('fa');
+    const serviceIds = ['telegram', 'instagram', 'whatsapp', 'youtube'];
+    final saved = _list(['routing', 'warp_services']);
+    final services = saved.isEmpty ? serviceIds : saved;
+    String serviceName(String id) => switch (id) {
+      'telegram' => 'Telegram',
+      'instagram' => 'Instagram',
+      'whatsapp' => 'WhatsApp',
+      _ => 'YouTube',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Panel(
+          title: fa ? 'مسیردهی از طریق WARP' : 'Route through WARP',
+          icon: Icons.public_rounded,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                fa
+                    ? 'این سرویس‌ها هنگام فعال بودن تونل WARP مستقیماً از خروجی WARP عبور می‌کنند و از پراکسی موزیلا رد نمی‌شوند.'
+                    : 'When the WARP tunnel is active, selected services use WARP directly instead of Mozilla.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final id in serviceIds)
+                    FilterChip(
+                      label: Text(serviceName(id)),
+                      selected: services.contains(id),
+                      onSelected: _saving
+                          ? null
+                          : (on) => _save({
+                              ['routing', 'warp_services']: [
+                                for (final service in serviceIds)
+                                  if (service == id ? on : services.contains(service)) service,
+                              ],
+                            }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              _TextSetting(
+                label: fa ? 'قوانین سفارشی WARP' : 'Custom WARP rules',
+                hint: fa
+                    ? 'هر دامنه یا IP در یک خط؛ نمونه: domain:example.com'
+                    : 'One domain or IP rule per line; e.g. domain:example.com',
+                value: _list(['routing', 'warp']).join('\\n'),
+                multiline: true,
+                onSave: (v) => _save({['routing', 'warp']: _lines(v)}),
+              ),
+              const Divider(height: 24),
+              _Row(
+                icon: Icons.swap_horiz_rounded,
+                label: fa ? 'پورت‌های خارج از پوشش موزیلا' : 'Other ports through WARP',
+                value: fa
+                    ? 'تماس، بازی، ایمیل و پورت‌های دیگر'
+                    : 'Calls, games, email and other non-Mozilla ports',
+                child: Switch(
+                  value: _get(['routing', 'warp_other_ports']) != false,
+                  onChanged: _saving
+                      ? null
+                      : (v) => _save({['routing', 'warp_other_ports']: v}),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Panel(
+          title: fa ? 'همیشه از پراکسی موزیلا' : 'Always through Mozilla proxy',
+          icon: Icons.lock_outline_rounded,
+          child: _TextSetting(
+            label: fa ? 'قوانین پراکسی' : 'Always-proxy rules',
+            hint: fa
+                ? 'این قوانین بر قوانین مستقیم و WARP اولویت دارند.'
+                : 'These rules take priority over Direct and WARP rules.',
+            value: _list(['routing', 'proxy']).join('\\n'),
+            multiline: true,
+            onSave: (v) => _save({['routing', 'proxy']: _lines(v)}),
+          ),
         ),
       ],
     );
