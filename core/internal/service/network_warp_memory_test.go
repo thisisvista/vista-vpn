@@ -224,3 +224,46 @@ func TestOperatorKeyFromASNIsOpaqueAndStable(t *testing.T) {
 	if len(first) != 64 || first == "12345" || first != operatorKeyFromASN("12345") { t.Fatalf("unexpected operator digest %q", first) }
 	if first == operatorKeyFromASN("54321") { t.Fatal("different ASNs produced the same operator digest") }
 }
+
+
+func TestRememberedGatewayDroppedAfterThreeConfirmedMisses(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}, networkIdentity: strings.Repeat("a", 64)}
+	gateway := "162.159.192.2:2408"
+	other := "162.159.192.3:2408"
+	d.rememberCurrentNetworkWarpSession("sni", warp.Info{Gateway: gateway}, true)
+	d.rememberCurrentNetworkWarpSession("sni", warp.Info{Gateway: other}, true)
+
+	for i := 0; i < rememberedGatewayMissLimit-1; i++ {
+		d.recordCurrentNetworkWarpGatewayCheck([]string{other}, []string{gateway})
+		got := d.rememberedCurrentNetworkWarpGateways()
+		if len(got) != 2 {
+			t.Fatalf("gateway dropped before %d confirmed misses: %#v", rememberedGatewayMissLimit, got)
+		}
+	}
+	// A check where none answered is inconclusive and must not add a strike.
+	d.recordCurrentNetworkWarpGatewayCheck(nil, []string{gateway, other})
+	if got := len(d.rememberedCurrentNetworkWarpGateways()); got != 2 {
+		t.Fatalf("all-silent preflight changed history: %d", got)
+	}
+	d.recordCurrentNetworkWarpGatewayCheck([]string{other}, []string{gateway})
+	got := d.rememberedCurrentNetworkWarpGateways()
+	if len(got) != 1 || got[0] != other {
+		t.Fatalf("gateway with three confirmed misses was not dropped: %#v", got)
+	}
+}
+
+func TestRememberedGatewaySuccessResetsMissCount(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}, networkIdentity: strings.Repeat("b", 64)}
+	gateway := "162.159.192.4:2408"
+	other := "162.159.192.5:2408"
+	d.rememberCurrentNetworkWarpSession("sni", warp.Info{Gateway: gateway}, true)
+	d.rememberCurrentNetworkWarpSession("sni", warp.Info{Gateway: other}, true)
+	d.recordCurrentNetworkWarpGatewayCheck([]string{other}, []string{gateway})
+	d.recordCurrentNetworkWarpGatewayCheck([]string{other}, []string{gateway})
+	d.recordCurrentNetworkWarpGatewayCheck([]string{gateway, other}, nil)
+	d.recordCurrentNetworkWarpGatewayCheck([]string{other}, []string{gateway})
+	got := d.rememberedCurrentNetworkWarpGateways()
+	if len(got) != 2 {
+		t.Fatalf("successful gateway handshake did not reset misses: %#v", got)
+	}
+}
