@@ -149,12 +149,15 @@ type handshakeOutcome struct {
 // keeps the original hostname for SNI and certificate verification.
 func upstreamHandshakeWithSpares(ctx context.Context, proxyHost, name string, shake func(context.Context, net.Conn, string) (net.Conn, error), dialer UpstreamDialer) (net.Conn, *watchedConn, error) {
 	host, port, splitErr := net.SplitHostPort(proxyHost)
-	if splitErr != nil || dialer != nil || resolver.UpstreamProxy() != "" {
+	if splitErr != nil {
 		return upstreamHandshakeDirect(ctx, proxyHost, name, shake, dialer)
+	}
+	if dialer != nil || resolver.UpstreamProxy() != "" {
+		return upstreamHandshakeDirect(ctx, customEdgeAddress(proxyHost), name, shake, dialer)
 	}
 	spares := spareAddressesFor(host)
 	if len(spares) == 0 {
-		return upstreamHandshakeDirect(ctx, proxyHost, name, shake, dialer)
+		return upstreamHandshakeDirect(ctx, customEdgeAddress(proxyHost), name, shake, dialer)
 	}
 	ownAddress := customEdgeAddress(proxyHost)
 	order := make([]string, 0, len(spares)+1)
