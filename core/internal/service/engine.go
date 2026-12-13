@@ -123,6 +123,7 @@ func (d *Daemon) startEngine(reuseWarp *warp.Manager) (*proxyEngine, error) {
 	engine.idle.lastUsed, engine.idle.sleeping = engine.startedAt, engine.startedAt
 	routed := proxy.NewRoutedOpener(&engineUpstream{d: d, engine: engine})
 	routed.SetRouter(d.currentRouter())
+	routed.SetWarpOtherPorts(cfg.Routing.WarpOtherPorts)
 	engine.routed = routed
 	socks := proxy.NewSOCKSServer(routed, config.HandshakeTimeout, config.IdleTimeout, cfg.Proxy.MaxConnections)
 	socks.Auth = proxy.SOCKSCredentials(cfg.Proxy.Username, cfg.Proxy.Password)
@@ -690,10 +691,14 @@ func (d *Daemon) updateWarpUDP(engine *proxyEngine, controller *proxy.Controller
 				engine.warpMu.Unlock()
 				return current != nil && current.Running() && current.Endpoint() != ""
 			}
+			engine.routed.SetWarpDial(manager.DialContext)
+			engine.routed.SetWarpOtherPorts(d.config().Routing.WarpOtherPorts)
 			engine.routed.SetWarpUDP(d.warpUDPOpener(engine), false, active)
 			return
 		}
 	}
+	engine.routed.SetWarpDial(nil)
+	engine.routed.SetWarpOtherPorts(d.config().Routing.WarpOtherPorts)
 	engine.routed.SetWarpUDP(nil, false)
 }
 
