@@ -516,6 +516,9 @@ func (d *Daemon) SetOn(on bool) {
 }
 
 func (d *Daemon) setOn(on bool) {
+	if !on {
+		d.warpChosen.Store(false)
+	}
 	d.mu.Lock()
 	changed := d.off == on
 	d.off = !on
