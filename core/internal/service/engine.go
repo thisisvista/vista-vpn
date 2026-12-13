@@ -384,7 +384,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	withPass.Auth, withPass.Pass = auth, pass
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
-	if cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
+	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
 		headStartTimer = time.AfterFunc(5*time.Second, func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
