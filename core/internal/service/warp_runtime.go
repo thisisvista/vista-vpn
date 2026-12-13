@@ -156,6 +156,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 		return nil, fmt.Errorf("creating WARP-only controller: %w", err)
 	}
 	e.upstream, e.connected, e.transport = cfg, true, "warp"
+	e.routed.SetWarpOnly(true)
 	e.idle.mu.Lock()
 	e.selected, e.selectionSource = server, "warp_only"
 	e.idle.mu.Unlock()
