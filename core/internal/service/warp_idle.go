@@ -1,0 +1,70 @@
+package service
+
+import (
+	"time"
+
+	"github.com/thisisvista/vista-vpn/core/internal/config"
+	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
+)
+
+const (
+	warpIdleGrace = 5 * time.Minute
+	warpIdleCheck = 2 * time.Second
+)
+
+// waitWhileOffWithWarp keeps an already-ready WARP tunnel for a short grace
+// period after the proxy is switched off. It never searches for a gateway
+// while off, and drops the sidecar immediately on network/config changes,
+// tunnel loss, expiry, or service shutdown.
+func (d *Daemon) waitWhileOffWithWarp(manager *warp.Manager) (restart, keep bool) {
+	if manager == nil {
+		return d.waitWhileOff(), false
+	}
+	initial := d.config()
+	identity := netstate.RouteIdentity()
+	deadline := time.Now().Add(warpIdleGrace)
+	ticker := time.NewTicker(warpIdleCheck)
+	defer ticker.Stop()
+
+	stop := func(reason string) {
+		logx.Info("WARP idle hold ended: %s", reason)
+		if err := manager.Stop(); err != nil && err != warp.ErrNotRunning {
+			logx.Warn("stopping idle WARP engine failed: %s", logx.Err(err))
+		}
+	}
+	valid := func() bool {
+		current := d.config()
+		return current.Warp.Mode != config.WarpModeOff &&
+			current.Network == initial.Network &&
+			current.Warp == initial.Warp &&
+			netstate.RouteIdentity() == identity &&
+			netstate.Connected() &&
+			manager.Running() && manager.TunnelReady()
+	}
+
+	for {
+		select {
+		case <-d.restart:
+			if valid() {
+				logx.Info("WARP idle hold reused after proxy was turned on")
+				return true, true
+			}
+			stop("the proxy settings or network changed, or its tunnel is no longer ready")
+			return true, false
+		case <-d.stop:
+			stop("the service is shutting down")
+			return false, false
+		case <-ticker.C:
+			switch {
+			case time.Now().After(deadline):
+				stop("the five-minute grace period expired")
+				return d.waitWhileOff(), false
+			case !valid():
+				stop("the network, WARP settings, or tunnel changed while the proxy was off")
+				return d.waitWhileOff(), false
+			}
+		}
+	}
+}
