@@ -44,6 +44,8 @@ type networkWarpMemory struct {
 	Methods  map[string]networkWarpMethod    `json:"methods,omitempty"`
 	Gateways map[string][]networkWarpGateway `json:"gateways,omitempty"`
 	OperatorSNIs map[string]networkWarpSNI `json:"operator_snis,omitempty"`
+	OperatorMethods map[string]networkWarpMethod `json:"operator_methods,omitempty"`
+	OperatorGateways map[string][]networkWarpGateway `json:"operator_gateways,omitempty"`
 }
 
 func validNetworkIdentity(identity string) bool {
@@ -76,6 +78,8 @@ func (d *Daemon) readNetworkWarpMemory() networkWarpMemory {
 		Methods: make(map[string]networkWarpMethod),
 		Gateways: make(map[string][]networkWarpGateway),
 		OperatorSNIs: make(map[string]networkWarpSNI),
+		OperatorMethods: make(map[string]networkWarpMethod),
+		OperatorGateways: make(map[string][]networkWarpGateway),
 }
 	data, err := os.ReadFile(filepath.Join(d.paths.Dir, networkWarpMemoryFile))
 	if err != nil {
@@ -95,6 +99,8 @@ func (d *Daemon) readNetworkWarpMemory() networkWarpMemory {
 		memory.Gateways = saved.Gateways
 	}
 	if saved.OperatorSNIs != nil { memory.OperatorSNIs = saved.OperatorSNIs }
+	if saved.OperatorMethods != nil { memory.OperatorMethods = saved.OperatorMethods }
+	if saved.OperatorGateways != nil { memory.OperatorGateways = saved.OperatorGateways }
 	return memory
 }
 
@@ -394,4 +400,84 @@ func (d *Daemon) forgetCurrentNetworkNeedsWarp() {
 	}
 	delete(memory.Networks, identity)
 	d.writeNetworkWarpMemory(memory)
+}
+
+
+// rememberedOperatorWarpWay reuses the last confirmed automatic connection
+// method across networks belonging to the same operator.
+func (d *Daemon) rememberedOperatorWarpWay(operatorKey string) string {
+	if !validNetworkIdentity(operatorKey) { return "" }
+	entry, ok := d.readNetworkWarpMemory().OperatorMethods[operatorKey]
+	if !ok || !validRememberedWarpWay(entry.Way) || entry.UpdatedAt.IsZero() { return "" }
+	age := time.Since(entry.UpdatedAt)
+	if age < 0 || age > rememberedOperatorSNIAge { return "" }
+	return entry.Way
+}
+
+// rememberedOperatorWarpGateways returns recent verified gateways for this
+// operator, allowing a new Wi-Fi or mobile network on the same ASN to reuse them.
+func (d *Daemon) rememberedOperatorWarpGateways(operatorKey string) []string {
+	if !validNetworkIdentity(operatorKey) { return nil }
+	entries := d.readNetworkWarpMemory().OperatorGateways[operatorKey]
+	now := time.Now().UTC()
+	out := make([]string, 0, min(len(entries), 8))
+	for _, entry := range entries {
+		age := now.Sub(entry.WorkedAt)
+		if validRememberedGateway(entry.Address) && !entry.WorkedAt.IsZero() &&
+			age >= 0 && age <= rememberedGatewayAge && entry.Missed < rememberedGatewayMissLimit {
+			out = append(out, entry.Address)
+			if len(out) == 8 { break }
+		}
+	}
+	return out
+}
+
+// rememberOperatorWarpSession stores successful method and gateway history
+// under the one-way operator key, never the raw ASN, ISP, or public IP.
+func (d *Daemon) rememberOperatorWarpSession(operatorKey, way string, info warp.Info) {
+	if !validNetworkIdentity(operatorKey) { return }
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+	memory := d.readNetworkWarpMemory()
+	now := time.Now().UTC()
+	if validRememberedWarpWay(way) {
+		if memory.OperatorMethods == nil { memory.OperatorMethods = make(map[string]networkWarpMethod) }
+		memory.OperatorMethods[operatorKey] = networkWarpMethod{Way: way, UpdatedAt: now}
+	}
+	if validRememberedGateway(info.Gateway) {
+		if memory.OperatorGateways == nil { memory.OperatorGateways = make(map[string][]networkWarpGateway) }
+		entries := memory.OperatorGateways[operatorKey]
+		found := false
+		for i := range entries {
+			if entries[i].Address == info.Gateway {
+				entries[i].WorkedAt, entries[i].Missed, found = now, 0, true
+				break
+			}
+		}
+		if !found { entries = append(entries, networkWarpGateway{Address: info.Gateway, WorkedAt: now}) }
+		sort.Slice(entries, func(i,j int) bool { return entries[i].WorkedAt.After(entries[j].WorkedAt) })
+		if len(entries) > maxRememberedGateways { entries = entries[:maxRememberedGateways] }
+		memory.OperatorGateways[operatorKey] = entries
+	}
+	d.pruneOperatorWarpMemory(&memory)
+	d.writeNetworkWarpMemory(memory)
+}
+
+func (d *Daemon) pruneOperatorWarpMemory(memory *networkWarpMemory) {
+	type item struct { key string; at time.Time }
+	latest := make(map[string]time.Time)
+	for key, entry := range memory.OperatorSNIs { latest[key] = entry.UpdatedAt }
+	for key, entry := range memory.OperatorMethods { if entry.UpdatedAt.After(latest[key]) { latest[key] = entry.UpdatedAt } }
+	for key, entries := range memory.OperatorGateways {
+		for _, entry := range entries { if entry.WorkedAt.After(latest[key]) { latest[key] = entry.WorkedAt } }
+	}
+	if len(latest) <= maxRememberedOperators { return }
+	items := make([]item,0,len(latest))
+	for key, at := range latest { items=append(items,item{key,at}) }
+	sort.Slice(items,func(i,j int) bool { return items[i].at.Before(items[j].at) })
+	for _, old := range items[:len(items)-maxRememberedOperators] {
+		delete(memory.OperatorSNIs,old.key)
+		delete(memory.OperatorMethods,old.key)
+		delete(memory.OperatorGateways,old.key)
+	}
 }
