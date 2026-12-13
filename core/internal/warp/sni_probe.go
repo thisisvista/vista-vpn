@@ -134,5 +134,5 @@ func chooseAutomaticSNI(ctx context.Context, options Options) (string, error) {
 // not user-provided URLs, ports, or comma-separated lists.
 func validAutomaticSNI(name string) bool {
 	name = strings.TrimSpace(name)
-	return name != "" && !strings.ContainsAny(name, " ,/\\:\\t\\r\\n\\x00") && len(name) <= 253
+	return name != "" && !strings.ContainsAny(name, " ,/\\:\t\r\n\x00") && len(name) <= 253
 }
