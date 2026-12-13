@@ -60,7 +60,14 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 			if d.currentEngine() != e || e.currentController() != controller {
 				return
 			}
+			e.warpMu.Lock()
+			manager := e.warpManager
+			e.warpMu.Unlock()
+			if manager == nil || !manager.Running() {
+				continue
+			}
 			if err := controller.Reconnect(); err != nil {
+				controller.SetUpstreamDialer(manager.DialContext)
 				logx.Warn("direct Mozilla path recovered, but switching back from WARP failed: %s", logx.Err(err))
 				continue
 			}
