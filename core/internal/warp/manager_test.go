@@ -526,7 +526,7 @@ func TestWritePreferredGatewaysCreatesAetherLastConnectionFile(t *testing.T) {
 		"not-an-ip:2408",
 		"162.159.192.3:2408",
 		"162.159.192.2:2408",
-	})
+	}, "profile-7", "carrier-3")
 	if err != nil {
 		t.Fatalf("writePreferredGateways: %v", err)
 	}
@@ -537,6 +537,8 @@ func TestWritePreferredGatewaysCreatesAetherLastConnectionFile(t *testing.T) {
 	got := string(raw)
 	for _, want := range []string{
 		"peer = \"162.159.192.2:2408\"",
+		"profile = \"profile-7\"",
+		"carrier = \"carrier-3\"",
 		"\"162.159.192.3:2408\"",
 	} {
 		if !strings.Contains(got, want) {
@@ -555,10 +557,23 @@ func TestWriteEmptyPreferredGatewaysClearsPreviousNetwork(t *testing.T) {
 	if err := os.WriteFile(path, []byte("peer = \"162.159.192.2:2408\"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := writePreferredGateways(dir, nil); err != nil {
+	if err := writePreferredGateways(dir, nil, "", ""); err != nil {
 		t.Fatalf("writePreferredGateways with empty history: %v", err)
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("previous network gateway file remains, stat err=%v", err)
+	}
+}
+
+
+func TestReadAetherGatewayMetadata(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "aether-masque-lastconn.toml")
+	if err := os.WriteFile(path, []byte("peer = \"162.159.192.2:2408\"\nprofile = \"profile-7\"\ncarrier = \"carrier-3\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	profile, carrier := readAetherGatewayMetadata(dir)
+	if profile != "profile-7" || carrier != "carrier-3" {
+		t.Fatalf("metadata profile=%q carrier=%q", profile, carrier)
 	}
 }
