@@ -21,11 +21,13 @@ import (
 // WarpStatus is a sanitized view of the optional WARP sidecar. It never
 // includes endpoint credentials, identity paths, or raw engine logs.
 type WarpStatus struct {
-	Mode   string `json:"mode"`
-	State  string `json:"state"`
-	Ready  bool   `json:"ready"`
-	Active  bool   `json:"active"`
-	Gateway string `json:"gateway,omitempty"`
+	Mode     string   `json:"mode"`
+	State    string   `json:"state"`
+	Ready    bool     `json:"ready"`
+	Active   bool     `json:"active"`
+	SNI      string   `json:"sni,omitempty"`
+	SNINames []string `json:"sni_names,omitempty"`
+	Gateway  string   `json:"gateway,omitempty"`
 	Exit    string `json:"exit,omitempty"`
 	Colo    string `json:"colo,omitempty"`
 	Latency string `json:"latency,omitempty"`
@@ -58,6 +60,7 @@ func (d *Daemon) warpStatus(mode string, engine *proxyEngine) *WarpStatus {
 	manager := engine.warpManager
 	startErr := engine.warpStartErr
 	starting := false
+	sniNames := append([]string(nil), engine.warpSNICandidates...)
 	if engine.warpStartDone != nil {
 		select {
 		case <-engine.warpStartDone:
@@ -82,10 +85,11 @@ func (d *Daemon) warpStatus(mode string, engine *proxyEngine) *WarpStatus {
 	}
 	status := &WarpStatus{
 		Mode: mode, State: state,
-		Ready: ready, Active: active,
+		Ready: ready, Active: active, SNINames: sniNames,
 	}
 	if manager != nil {
 		info := manager.Info()
+		status.SNI = info.SNI
 		status.Gateway, status.Exit = info.Gateway, info.Exit
 		status.Colo, status.Latency = info.Colo, info.Latency
 	}
@@ -124,6 +128,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 			options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
 			d.enrichAutomaticWarpOptions(ctx, &options)
 		}
+		e.warpSNICandidates = append([]string(nil), options.SNICandidates...)
 		options.OnReady = func(way string, info warp.Info) {
 			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
 			if options.OperatorKey != "" && options.SNI == "" {
@@ -221,6 +226,7 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 			options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
 			d.enrichAutomaticWarpOptions(ctx, &options)
 		}
+		e.warpSNICandidates = append([]string(nil), options.SNICandidates...)
 		options.OnReady = func(way string, info warp.Info) {
 			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
 			if options.OperatorKey != "" && options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
@@ -290,6 +296,9 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 				options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
 				d.enrichAutomaticWarpOptions(startCtx, &options)
 			}
+			e.warpMu.Lock()
+			e.warpSNICandidates = append([]string(nil), options.SNICandidates...)
+			e.warpMu.Unlock()
 			options.OnReady = func(way string, info warp.Info) {
 				d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
 				if options.OperatorKey != "" && options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
