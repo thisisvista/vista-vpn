@@ -80,6 +80,7 @@ enum SettingsSection {
   connection,
   relay,
   upstreamProxy,
+  edge,
   fragment,
   dns,
   routing,
@@ -124,6 +125,7 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       (SettingsSection.relay, Icons.cloud_outlined, l.apiRelay),
       (SettingsSection.fragment, Icons.content_cut_rounded, l.tlsFragment),
       (SettingsSection.upstreamProxy, Icons.lan_outlined, l.upstreamProxy),
+      (SettingsSection.edge, Icons.alt_route_rounded, l.localeName.startsWith('fa') ? 'Edge سفارشی' : 'Custom Edge'),
     ],
   ),
   // The app's port and the web dashboard: computers only.
@@ -423,6 +425,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 SettingsSection.connection => _connection(l),
                 SettingsSection.relay => _bypass(l),
                 SettingsSection.upstreamProxy => _upstreamProxy(l),
+                SettingsSection.edge => _edge(l),
                 SettingsSection.fragment => _fragment(l),
                 SettingsSection.routing => _routing(l),
                 SettingsSection.tun => _tun(l),
@@ -1138,6 +1141,73 @@ class _SettingsPageState extends State<SettingsPage> {
       ['network', 'upstream_proxy_enabled']: false,
     }),
   );
+
+  /// Custom routing to a known edge, plus automatic per-network spare discovery.
+  Widget _edge(AppLocalizations l) {
+    final fa = l.localeName.startsWith('fa');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Panel(
+          title: fa ? 'Edge سفارشی' : 'Custom Edge',
+          icon: Icons.alt_route_rounded,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 12),
+                child: Text(
+                  fa
+                      ? 'اگر یک IP یا بازهٔ CIDR مشخص برای سرور پیشنهادی موزیلا داری، اینجا وارد کن. نام اصلی سرور برای SNI و بررسی گواهی TLS حفظ می‌شود.'
+                      : 'Enter a known IP address or CIDR range for Mozilla’s recommended server. The original hostname remains in use for TLS SNI and certificate verification.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 16),
+                child: _TextSetting(
+                  label: fa ? 'IP یا CIDR' : 'IP address or CIDR',
+                  hint: '23.235.42.141  •  23.235.42.0/24',
+                  value: _str(['network', 'edge']),
+                  validator: (raw) {
+                    final value = raw.trim();
+                    if (value.isEmpty) return null;
+                    final parts = value.split('/');
+                    if (parts.length > 2) return fa ? 'IP یا CIDR معتبر نیست' : 'Enter a valid IP or CIDR range';
+                    final address = InternetAddress.tryParse(parts.first);
+                    if (address == null) return fa ? 'IP معتبر نیست' : 'Enter a valid IP address';
+                    if (parts.length == 1) return null;
+                    final prefix = int.tryParse(parts.last);
+                    final maxBits = address.type == InternetAddressType.IPv4 ? 32 : 128;
+                    return prefix != null && prefix >= 0 && prefix <= maxBits
+                        ? null
+                        : (fa ? 'طول پیشوند CIDR معتبر نیست' : 'Invalid CIDR prefix length');
+                  },
+                  onSave: (value) => _save({
+                    ['network', 'edge']: value.trim(),
+                  }),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Panel(
+          title: fa ? 'Spare Edge خودکار' : 'Automatic Spare Edge',
+          icon: Icons.autorenew_rounded,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 16),
+            child: Text(
+              fa
+                  ? 'اگر آدرس اصلی سرور پاسخ ندهد، ویستا در پس‌زمینه چند آدرس جایگزین را بررسی می‌کند. فقط آدرس‌هایی ذخیره می‌شوند که هم TLS معتبر و هم تبادل واقعی HTTP/2 را با موفقیت بگذرانند. نتیجه‌ها جداگانه برای هر شبکه نگهداری می‌شوند.'
+                  : 'When the server’s own address fails, Vista checks a bounded set of spare addresses in the background. It saves only addresses that pass both verified TLS and a real HTTP/2 data round trip. Results are kept separately for each network.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   /// How the TLS connections to Mozilla and the relay start, for a network
   /// that filters by server name (network.hello_split).
