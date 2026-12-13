@@ -70,6 +70,8 @@ type RoutedOpener struct {
 	// so that they ask the next engine.
 	closed atomic.Bool
 	warpUDP atomic.Pointer[warpUDPRoute]
+	warpDial atomic.Pointer[func(context.Context, string, string) (net.Conn, error)]
+	warpOtherPortsOff atomic.Bool
 }
 
 // directDial opens the connections routed directly with the local
@@ -125,15 +127,15 @@ func LocalAddress(host string) bool {
 }
 
 // decide is where a connection to host goes.
-func (o *RoutedOpener) decide(host string) routing.Action {
-	action := routing.Proxy
+func (o *RoutedOpener) decide(host string) routing.Decision {
+	decision := routing.Decision{Action: routing.Proxy}
 	if r := o.router.Load(); r != nil {
-		action = r.Decide(context.Background(), host, o.lookup)
+		decision = r.Explain(context.Background(), host, o.lookup)
 	}
-	if action == routing.Proxy && LocalAddress(host) {
-		return routing.Direct
+	if decision.Action == routing.Proxy && decision.Rule == "" && LocalAddress(host) {
+		return routing.Decision{Action: routing.Direct}
 	}
-	return action
+	return decision
 }
 
 // remoteClient reports whether a client key (the client's IP, see
@@ -146,6 +148,36 @@ func remoteClient(clientKey string) bool {
 	ip, err := netip.ParseAddr(clientKey)
 	return err != nil || !ip.Unmap().IsLoopback()
 }
+
+// SetWarpDial installs or clears the TCP route through WARP for this engine.
+func (o *RoutedOpener) SetWarpDial(dial func(context.Context, string, string) (net.Conn, error)) {
+	if dial == nil {
+		o.warpDial.Store(nil)
+		return
+	}
+	o.warpDial.Store(&dial)
+}
+
+// SetWarpOtherPorts controls whether ports Mozilla does not carry use WARP.
+func (o *RoutedOpener) SetWarpOtherPorts(enabled bool) {
+	o.warpOtherPortsOff.Store(!enabled)
+}
+
+// WarpCarriesTCP reports whether this engine has an active TCP route through WARP.
+func (o *RoutedOpener) WarpCarriesTCP() bool { return o.warpDial.Load() != nil }
+
+// WarpCarriesOtherPorts reports whether non-Mozilla TCP ports use WARP.
+func (o *RoutedOpener) WarpCarriesOtherPorts() bool {
+	return o.WarpCarriesTCP() && !o.warpOtherPortsOff.Load()
+}
+
+const warpTunnelTimeout = 20 * time.Second
+
+// WarpError is a WARP tunnel that could not be opened.
+type WarpError struct{ Err error }
+
+func (e *WarpError) Error() string { return "WARP: " + e.Err.Error() }
+func (e *WarpError) Unwrap() error { return e.Err }
 
 // NewRoutedOpener routes the tunnels of upstream; Close stops its speed
 // sampling.
@@ -282,8 +314,11 @@ func (o *RoutedOpener) openPush(authority, clientKey string) (conn net.Conn, ok 
 
 // OpenTunnelForClient keeps the client affinity of the upstream pool.
 func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Conn, error) {
+	pinned := false
 	if host, _, err := net.SplitHostPort(authority); err == nil {
-		switch o.decide(host) {
+		decision := o.decide(host)
+		pinned = decision.Action == routing.Proxy && decision.Rule != ""
+		switch decision.Action {
 		case routing.Direct:
 			o.direct.Add(1)
 			logx.Debug("route direct target=%s", logx.Target(authority))
@@ -307,11 +342,27 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 			o.blocked.Add(1)
 			logx.Debug("route blocked target=%s", logx.Target(authority))
 			return nil, ErrBlockedByRule
+		case routing.Warp:
+			if dial := o.warpDial.Load(); dial != nil {
+				ctx, cancel := context.WithTimeout(context.Background(), warpTunnelTimeout)
+				conn, warpErr := (*dial)(ctx, "tcp", authority)
+				cancel()
+				if warpErr == nil {
+					logx.Debug("route WARP target=%s", logx.Target(authority))
+					return countRouted(conn, &o.meter.up, &o.meter.down, RouteWarp), nil
+				}
+				logx.Debug("route WARP failed; falling back to Mozilla target=%s err=%s", logx.Target(authority), logx.Err(warpErr))
+			}
 		}
 	}
-	if _, push := pushServer(authority); push {
+	if _, push := pushServer(authority); push && !pinned {
 		if conn, ok := o.openPush(authority, clientKey); ok {
 			return conn, nil
+		}
+	}
+	if !pinned {
+		if conn, ok, warpErr := o.openOtherPort(authority); ok {
+			return conn, warpErr
 		}
 	}
 	o.proxied.Add(1)
@@ -336,4 +387,27 @@ func (o *RoutedOpener) OpenTunnelForClient(authority, clientKey string) (net.Con
 		return nil, err
 	}
 	return countRouted(conn, &o.meter.up, &o.meter.down, RouteVPN), nil
+}
+
+ 
+// openOtherPort sends a TCP destination Mozilla cannot carry through WARP,
+// but only while WARP is active and the setting is enabled.
+func (o *RoutedOpener) openOtherPort(authority string) (net.Conn, bool, error) {
+	host, port, err := net.SplitHostPort(authority)
+	if err != nil || port == DNSPort || Carried(host, port) || o.warpOtherPortsOff.Load() {
+		return nil, false, nil
+	}
+	dial := o.warpDial.Load()
+	if dial == nil {
+		return nil, false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), warpTunnelTimeout)
+	defer cancel()
+	conn, err := (*dial)(ctx, "tcp", authority)
+	if err != nil {
+		logx.Debug("route WARP failed for a port Mozilla does not carry target=%s err=%s", logx.Target(authority), logx.Err(err))
+		return nil, true, &WarpError{Err: err}
+	}
+	logx.Debug("route WARP: a port Mozilla does not carry target=%s", logx.Target(authority))
+	return countRouted(conn, &o.meter.up, &o.meter.down, RouteWarp), true, nil
 }
