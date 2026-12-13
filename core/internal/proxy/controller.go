@@ -61,6 +61,9 @@ type ControllerConfig struct {
 	// DialUpstream routes only Mozilla TCP sessions through a scoped upstream.
 	// Nil preserves the existing process-wide resolver behavior.
 	DialUpstream UpstreamDialer
+	// WarpOnly opens each TCP tunnel through DialUpstream without contacting
+	// Mozilla. UDP is deliberately unavailable in this mode.
+	WarpOnly bool
 	// OnUpstreamFailure may return a scoped route after a direct session
 	// rebuild fails. It is called only while the controller is still on its
 	// initial route; the callback must not change process-wide networking.
@@ -89,6 +92,7 @@ type Controller struct {
 	accounts          *AccountPool
 	upstreamRoute     *upstreamRoute
 	onUpstreamFailure func(error) (UpstreamDialer, error)
+	warpOnly          bool
 	// udp holds the connections that carry UDP (udp.go), opened when a client
 	// first sends some.
 	udp udpUpstream
@@ -142,6 +146,12 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 	// selected. If WARP becomes the fallback later, new sessions switch to H2
 	// while already-open sessions drain normally.
 	baseFactory := func(target *url.URL, token string) (proxySession, error) {
+		if cfg.WarpOnly {
+			if cfg.DialUpstream == nil {
+				return nil, errors.New("WARP-only mode requires a WARP dialer")
+			}
+			return warpSession{dial: cfg.DialUpstream}, nil
+		}
 		if cfg.UseH3 && !route.UsingScoped() {
 			return newH3ProxySession(target, token, cfg.Timeout)
 		}
@@ -193,6 +203,7 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 		accounts:          cfg.Accounts,
 		upstreamRoute:     route,
 		onUpstreamFailure: cfg.OnUpstreamFailure,
+		warpOnly:          cfg.WarpOnly,
 		udp: udpUpstream{dial: func(target *url.URL, timeout time.Duration) (*udpH2Conn, error) {
 			return dialUDPH2WithDialer(target, timeout, routeDialer)
 		}},
@@ -370,7 +381,7 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 					traffic: c.noteTraffic,
 				}, nil
 			}
-			if !shouldRebuildProxySession(err) {
+			if !shouldRebuildProxySession(err) || c.warpOnly {
 				release()
 				return nil, err
 			}
