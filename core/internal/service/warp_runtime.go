@@ -159,6 +159,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	e.idle.mu.Lock()
 	e.selected, e.selectionSource = server, "warp_only"
 	e.idle.mu.Unlock()
+	d.startWarpOnlyPathWatch(e)
 	logx.Info("connected through WARP alone; Mozilla is not used and UDP is unavailable")
 	return controller, nil
 }
