@@ -12,7 +12,6 @@ import (
 	utls "github.com/refraction-networking/utls"
 
 	"github.com/thisisvista/vista-vpn/core/internal/firefoxtls"
-	"github.com/thisisvista/vista-vpn/core/internal/hellosplit"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 )
 
