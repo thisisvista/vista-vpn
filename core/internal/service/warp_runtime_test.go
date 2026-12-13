@@ -41,3 +41,36 @@ func TestWarpStatusOmitsOffModeAndReportsIdleBeforeEngineStarts(t *testing.T) {
 		t.Fatalf("WARP status before engine start = %+v", got)
 	}
 }
+
+
+func TestTemporaryWARPChoiceOverridesOffModeInStatus(t *testing.T) {
+	d := &Daemon{}
+	d.warpChosen.Store(true)
+	status := d.warpStatus(config.WarpModeOff, nil)
+	if status == nil || status.Mode != config.WarpModeOnly {
+		t.Fatalf("temporary WARP choice status = %+v", status)
+	}
+}
+
+func TestTemporaryWARPChoiceRequiresPackagedEngine(t *testing.T) {
+	d := &Daemon{}
+	if err := d.SetLocation(WarpLocation); err == nil {
+		t.Fatal("expected WARP selection to fail without the packaged engine")
+	}
+	if d.warpChosen.Load() {
+		t.Fatal("WARP choice must remain off when the engine is unavailable")
+	}
+}
+
+func TestTemporaryWARPChoiceDoesNotChangeSavedLocation(t *testing.T) {
+	d := &Daemon{aetherBinaryPath: "/app/lib/aether"}
+	if err := d.SetLocation(WarpLocation); err != nil {
+		t.Fatalf("SetLocation(WARP): %v", err)
+	}
+	if !d.warpChosen.Load() {
+		t.Fatal("temporary WARP choice was not enabled")
+	}
+	if got := d.config().Proxy.Country; got != "" {
+		t.Fatalf("temporary WARP choice changed saved country to %q", got)
+	}
+}
