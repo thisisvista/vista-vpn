@@ -145,6 +145,21 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 			}
 		}
 		d.stopWarpProvision()
+		// WARP Only has no Mozilla session or local Mozilla proxy to carry
+		// registration. Ensure Aether's MASQUE identity exists before starting
+		// the sidecar; otherwise a fresh install can fail before the tunnel
+		// gets a chance to establish itself.
+		warpDir := filepath.Join(d.paths.Dir, "warp")
+		if !warp.HasIdentity(warpDir) {
+			registerCtx, cancel := context.WithTimeout(ctx, warpProvisionTimeout)
+			_, registerErr := warp.RegisterWithFallback(registerCtx, d.aetherBinaryPath, warpDir, "")
+			cancel()
+			if registerErr != nil {
+				e.warpStartErr = fmt.Errorf("registering WARP identity for WARP-only mode: %w", registerErr)
+				return nil, e.warpStartErr
+			}
+			logx.Info("WARP: MASQUE identity registered directly for WARP-only startup")
+		}
 		if _, err := manager.Start(ctx, options); err != nil {
 			e.warpStartErr = err
 			return nil, fmt.Errorf("starting WARP-only engine: %w", err)
