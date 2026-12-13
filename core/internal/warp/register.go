@@ -35,6 +35,9 @@ func RegisterWithFallback(ctx context.Context, binary, dir, upstream string) (st
 	if ctx.Err() != nil || strings.TrimSpace(upstream) == "" {
 		return "", directErr
 	}
+	// A failed registration must not leave a partial identity that would
+	// make the retry mistake it for a completed registration.
+	_ = os.Remove(filepath.Join(dir, identityFile))
 	if err := Register(ctx, binary, dir, upstream); err != nil {
 		return "", errors.Join(directErr, err)
 	}
