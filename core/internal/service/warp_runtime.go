@@ -143,10 +143,7 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 		if options.Way == "" {
 			options.PreferredWay = d.rememberedCurrentNetworkWarpWay()
 			options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
-			if key, detectErr := detectNetworkOperatorKey(ctx); detectErr == nil {
-				options.OperatorKey = key
-				options.PreferredSNI = d.rememberedOperatorSNI(key)
-			} else { logx.Debug("WARP operator detection unavailable: %s", logx.Err(detectErr)) }
+			d.enrichAutomaticWarpOptions(ctx, &options)
 		}
 		options.OnReady = func(way string, info warp.Info) {
 			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
@@ -215,10 +212,7 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 			if options.Way == "" {
 				options.PreferredWay = d.rememberedCurrentNetworkWarpWay()
 				options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
-				if key, detectErr := detectNetworkOperatorKey(startCtx); detectErr == nil {
-					options.OperatorKey = key
-					options.PreferredSNI = d.rememberedOperatorSNI(key)
-				} else { logx.Debug("WARP operator detection unavailable: %s", logx.Err(detectErr)) }
+				d.enrichAutomaticWarpOptions(startCtx, &options)
 			}
 			options.OnReady = func(way string, info warp.Info) {
 				d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
