@@ -375,7 +375,15 @@ func (d *Daemon) superviseEngine() {
 		default:
 		}
 		if d.isOff() {
-			if !d.waitWhileOff() {
+			if reusableWarp != nil {
+				restart, keep := d.waitWhileOffWithWarp(reusableWarp)
+				if !keep {
+					reusableWarp = nil
+				}
+				if !restart {
+					return
+				}
+			} else if !d.waitWhileOff() {
 				return
 			}
 			continue
@@ -411,9 +419,10 @@ func (d *Daemon) superviseEngine() {
 			d.mu.Unlock()
 			close(engineStopped)
 			current := d.config()
-			preserveWarp := !stopping && !d.isOff() &&
-				(!engine.warpOnly || current.Warp.Mode != config.WarpModeOff) &&
-				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
+			preserveWarp := !stopping &&
+				current.Warp.Mode != config.WarpModeOff &&
+				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp &&
+				engine.warpManager != nil && engine.warpManager.Running() && engine.warpManager.TunnelReady()
 			reusableWarp = engine.stop(preserveWarp)
 			if stopping {
 				return
