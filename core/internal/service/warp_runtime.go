@@ -50,6 +50,9 @@ func warpStatusState(ready, starting, active bool, startErr error) string {
 
 // warpStatus snapshots the sidecar state without exposing private details.
 func (d *Daemon) warpStatus(mode string, engine *proxyEngine) *WarpStatus {
+	if d.warpChosen.Load() || (engine != nil && engine.warpOnly) {
+		mode = config.WarpModeOnly
+	}
 	if mode == "" || mode == config.WarpModeOff {
 		return nil
 	}
