@@ -81,11 +81,21 @@ func chooseAutomaticSNI(ctx context.Context, options Options) (string, error) {
 		}
 	}
 
-	candidates := make([]string, 0, len(automaticSNINames))
-	for _, name := range automaticSNINames {
-		if name != options.PreferredSNI {
+	candidates := make([]string, 0, len(options.SNICandidates)+len(automaticSNINames)+1)
+	seen := map[string]bool{}
+	appendCandidate := func(name string) {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if validAutomaticSNI(name) && !seen[name] {
+			seen[name] = true
 			candidates = append(candidates, name)
 		}
+	}
+	appendCandidate(options.PreferredSNI)
+	for _, name := range options.SNICandidates {
+		appendCandidate(name)
+	}
+	for _, name := range automaticSNINames {
+		appendCandidate(name)
 	}
 
 	type result struct {
