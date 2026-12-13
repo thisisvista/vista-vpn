@@ -129,11 +129,15 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 			d.enrichAutomaticWarpOptions(ctx, &options)
 		}
 		e.warpSNICandidates = append([]string(nil), options.SNICandidates...)
-		options.OnGatewayCheck = d.recordCurrentNetworkWarpGatewayCheck
+		options.OnGatewayCheck = func(answered, silent []string) {
+			d.recordCurrentNetworkWarpGatewayCheck(answered, silent)
+			d.recordOperatorWarpGatewayCheck(options.OperatorKey, answered, silent)
+		}
 		options.OnReady = func(way string, info warp.Info) {
 			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
-			if options.OperatorKey != "" && options.SNI == "" {
-				d.rememberOperatorSNI(options.OperatorKey, info.SNI)
+			if options.OperatorKey != "" {
+				if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
+				d.rememberOperatorWarpSession(options.OperatorKey, way, info)
 			}
 		}
 		d.stopWarpProvision()
@@ -229,10 +233,16 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 			d.enrichAutomaticWarpOptions(ctx, &options)
 		}
 		e.warpSNICandidates = append([]string(nil), options.SNICandidates...)
-		options.OnGatewayCheck = d.recordCurrentNetworkWarpGatewayCheck
+		options.OnGatewayCheck = func(answered, silent []string) {
+				d.recordCurrentNetworkWarpGatewayCheck(answered, silent)
+				d.recordOperatorWarpGatewayCheck(options.OperatorKey, answered, silent)
+			}
 		options.OnReady = func(way string, info warp.Info) {
 			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
-			if options.OperatorKey != "" && options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
+			if options.OperatorKey != "" {
+				if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
+				d.rememberOperatorWarpSession(options.OperatorKey, way, info)
+			}
 		}
 		d.stopWarpProvision()
 		if _, err := warpManager.Start(ctx, options); err != nil {
@@ -306,7 +316,10 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 			options.OnGatewayCheck = d.recordCurrentNetworkWarpGatewayCheck
 		options.OnReady = func(way string, info warp.Info) {
 				d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
-				if options.OperatorKey != "" && options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
+				if options.OperatorKey != "" {
+					if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
+					d.rememberOperatorWarpSession(options.OperatorKey, way, info)
+				}
 			}
 			d.stopWarpProvision()
 			_, err = manager.Start(startCtx, options)
