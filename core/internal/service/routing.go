@@ -149,6 +149,9 @@ func (d *Daemon) TunnelAllows(host, port string) bool {
 			return true
 		}
 	}
+	if engine := d.currentEngine(); engine != nil && engine.routed.WarpCarriesOtherPorts() {
+		return true
+	}
 	return false
 }
 
@@ -192,6 +195,9 @@ func (d *Daemon) TunnelAllowsUDP(host, port string) bool {
 		if engine := d.currentEngine(); engine != nil && engine.routed.WarpCarriesUDP() {
 			return true
 		}
+	}
+	if engine := d.currentEngine(); engine != nil && engine.routed.WarpCarriesUDP() && d.config().Routing.WarpOtherPorts {
+		return true
 	}
 	return false
 }
