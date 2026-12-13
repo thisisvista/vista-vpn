@@ -114,6 +114,8 @@ type AccountView struct {
 	DeviceRegistered bool `json:"device_registered"`
 }
 
+const WarpLocation = "warp"
+
 type StatusView struct {
 	State engineState `json:"state"`
 	Proxy *proxyView  `json:"proxy,omitempty"`
@@ -165,6 +167,7 @@ type StatusView struct {
 	TunSupported bool       `json:"tun_supported,omitempty"`
 	Tun          *TunStatus  `json:"tun,omitempty"`
 	Warp         *WarpStatus `json:"warp,omitempty"`
+	WarpAvailable bool       `json:"warp_available"`
 	// Update is the desktop app's update (update.go), when this copy
 	// updates itself.
 	Update *update.Status `json:"update,omitempty"`
@@ -214,6 +217,10 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	view.ConnectPending = d.connectAttempt != nil
 	view.ConnectFailure = d.connectFailure
 	view.Selection = cfg.Proxy.Country
+	view.WarpAvailable = d.aetherBinaryPath != ""
+	if d.warpChosen.Load() {
+		view.Selection = WarpLocation
+	}
 	view.NetworkChangedAt = d.networkChangedAt
 	view.NoNetwork = netstate.ReportedDown()
 	view.UpstreamProxy = cfg.Network.UpstreamProxyInUse()
@@ -928,20 +935,41 @@ func (s *dashboardServer) handleSetLocation(w http.ResponseWriter, r *http.Reque
 // A given-up connect's failure (connect_failure) was about the location
 // before, so another location clears it.
 func (d *Daemon) SetLocation(country string) error {
+	country = strings.TrimSpace(country)
+	if strings.EqualFold(country, WarpLocation) {
+		if d.aetherBinaryPath == "" {
+			return errors.New("the WARP engine is not part of this build")
+		}
+		if !d.warpChosen.Swap(true) {
+			d.mu.Lock()
+			d.connectFailure = ""
+			d.mu.Unlock()
+			d.RequestRestart()
+		}
+		return nil
+	}
+
+	wasWarpChosen := d.warpChosen.Swap(false)
 	prev := d.config()
 	cfg := prev
-	cfg.Proxy.Country = strings.TrimSpace(country)
+	cfg.Proxy.Country = country
 	if strings.EqualFold(cfg.Proxy.Country, serverlist.RecommendedCountryCode) {
 		cfg.Proxy.Country = ""
 	}
 	cfg.Proxy.Server = ""
 	if _, err := d.updateSettings(cfg, nil); err != nil {
+		if wasWarpChosen {
+			d.warpChosen.Store(true)
+		}
 		return err
 	}
-	if cfg.Proxy != prev.Proxy {
+	if cfg.Proxy != prev.Proxy || wasWarpChosen {
 		d.mu.Lock()
 		d.connectFailure = ""
 		d.mu.Unlock()
+		if wasWarpChosen && cfg.Proxy == prev.Proxy {
+			d.RequestRestart()
+		}
 	}
 	return nil
 }
