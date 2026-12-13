@@ -124,7 +124,7 @@ func parseOperatorASN(raw json.RawMessage) (string, error) {
 	if value == "" || value == "null" {
 		return "", fmt.Errorf("operator metadata did not contain an ASN")
 	}
-	if strings.HasPrefix(value, """) {
+	if value[0] == '"' {
 		var decoded string
 		if err := json.Unmarshal(raw, &decoded); err != nil {
 			return "", err
