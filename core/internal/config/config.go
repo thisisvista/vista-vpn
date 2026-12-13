@@ -199,6 +199,14 @@ type Routing struct {
 	UpdateInterval Duration `json:"update_interval"`
 }
 
+// WarpServiceRules are the routing rules for built-in services sent through WARP alone.
+var WarpServiceRules = map[string][]string{
+	"telegram":  {"geosite:telegram", "geoip:telegram"},
+	"instagram": {"geosite:instagram", "domain:fbcdn.net", "domain:fbsbx.com"},
+	"whatsapp":  {"geosite:whatsapp"},
+	"youtube":   {"geosite:youtube"},
+}
+
 // DefaultWarpServices are the built-in services offered for WARP-only routing.
 var DefaultWarpServices = []string{"telegram", "instagram", "whatsapp", "youtube"}
 
@@ -206,7 +214,7 @@ var DefaultWarpServices = []string{"telegram", "instagram", "whatsapp", "youtube
 func (r Routing) WarpRules() []string {
 	var rules []string
 	for _, name := range r.WarpServices {
-		rules = append(rules, routing.WarpServiceRules[name]...)
+		rules = append(rules, WarpServiceRules[name]...)
 	}
 	return append(rules, r.Warp...)
 }
@@ -889,7 +897,7 @@ func (c Config) Validate() error {
 		return fmt.Errorf("routing.warp: %w", err)
 	}
 	for _, name := range r.WarpServices {
-		if routing.WarpServiceRules[name] == nil {
+		if WarpServiceRules[name] == nil {
 			return fmt.Errorf("routing.warp_services: unsupported service %q", name)
 		}
 	}
