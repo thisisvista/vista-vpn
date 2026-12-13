@@ -684,23 +684,29 @@ func (d *Daemon) updateWarpUDP(engine *proxyEngine, controller *proxy.Controller
 	if engine == nil || engine.routed == nil {
 		return
 	}
-	if controller != nil && controller.UsesScopedUpstream() {
+	warpOnly := engine.cfg.Warp.Mode == config.WarpModeOnly
+	if controller != nil && (controller.UsesScopedUpstream() || warpOnly) {
 		engine.warpMu.Lock()
 		manager := engine.warpManager
 		engine.warpMu.Unlock()
 		if manager != nil && manager.Running() && manager.Endpoint() != "" {
 			active := func() bool {
-				if !controller.UsesScopedUpstream() {
+				if engine.currentController() != controller {
+					return false
+				}
+				if !warpOnly && !controller.UsesScopedUpstream() {
 					return false
 				}
 				engine.warpMu.Lock()
 				current := engine.warpManager
 				engine.warpMu.Unlock()
-				return current != nil && current.Running() && current.Endpoint() != ""
+				return current == manager && current.Running() && current.Endpoint() != ""
 			}
 			engine.routed.SetWarpDial(manager.DialContext)
 			engine.routed.SetWarpOtherPorts(d.config().Routing.WarpOtherPorts)
-			engine.routed.SetWarpUDP(d.warpUDPOpener(engine), false, active)
+			// WARP-only has no Mozilla UDP path: every non-Direct,
+			// non-Blocked UDP destination is carried by Aether.
+			engine.routed.SetWarpUDP(d.warpUDPOpener(engine), warpOnly, active)
 			return
 		}
 	}
@@ -708,7 +714,6 @@ func (d *Daemon) updateWarpUDP(engine *proxyEngine, controller *proxy.Controller
 	engine.routed.SetWarpOtherPorts(d.config().Routing.WarpOtherPorts)
 	engine.routed.SetWarpUDP(nil, false)
 }
-
 // runController makes controller the engine's upstream and starts its
 // renewal and quota loops. It returns false, closing controller, when the
 // engine has stopped meanwhile.
