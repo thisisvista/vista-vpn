@@ -14,11 +14,19 @@ const (
 	warpIdleCheck = 2 * time.Second
 )
 
+var warpIdleNetworkConnected = netstate.Connected
+
+type warpIdleManager interface {
+	Stop() error
+	Running() bool
+	TunnelReady() bool
+}
+
 // waitWhileOffWithWarp keeps an already-ready WARP tunnel for a short grace
 // period after the proxy is switched off. It never searches for a gateway
 // while off, and drops the sidecar immediately on network/config changes,
 // tunnel loss, expiry, or service shutdown.
-func (d *Daemon) waitWhileOffWithWarp(manager *warp.Manager) (restart, keep bool) {
+func (d *Daemon) waitWhileOffWithWarp(manager warpIdleManager) (restart, keep bool) {
 	if manager == nil {
 		return d.waitWhileOff(), false
 	}
@@ -40,7 +48,7 @@ func (d *Daemon) waitWhileOffWithWarp(manager *warp.Manager) (restart, keep bool
 			current.Network == initial.Network &&
 			current.Warp == initial.Warp &&
 			d.currentNetworkIdentity() == identity &&
-			netstate.Connected() &&
+			warpIdleNetworkConnected() &&
 			manager.Running() && manager.TunnelReady()
 	}
 
