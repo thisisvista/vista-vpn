@@ -203,7 +203,8 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 func warpOptions(w config.Warp, upstreamURL string) warp.Options {
 	scan := w.Scan
 	if scan == "" {
-		scan = "balanced"
+		// Match Arman's empty warp_scan default: Turbo, the first answering gateway.
+		scan = "turbo"
 	}
 	return warp.Options{
 		ScanMode: scan, UpstreamURL: upstreamURL, SNI: w.SNI, IP: w.IP,
