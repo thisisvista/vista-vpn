@@ -354,6 +354,10 @@ func (d *Daemon) Shutdown() {
 	case <-time.After(15 * time.Second):
 		logx.Warn("service shutdown timed out")
 	}
+	// A successful Mozilla connection may have launched asynchronous WARP
+	// identity provisioning. Stop and join it before callers remove the
+	// service data directory (notably temporary directories in tests).
+	d.stopWarpProvision()
 }
 
 // superviseEngine keeps the proxy engine running: it starts the engine,
