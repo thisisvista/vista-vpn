@@ -332,7 +332,7 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 				options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
 			options.PreferredProfile, options.PreferredCarrier = d.rememberedCurrentNetworkWarpGatewayProfile()
 				d.enrichAutomaticWarpOptions(startCtx, &options)
-				d.setEngineWarpOperatorKey(e, options.OperatorKey)
+				if options.OperatorKey != "" { d.setEngineWarpOperatorKey(e, options.OperatorKey) }
 			d.setEngineWarpOperatorKey(e, options.OperatorKey)
 			}
 			e.warpMu.Lock()
