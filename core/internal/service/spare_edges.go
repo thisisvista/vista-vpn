@@ -97,6 +97,10 @@ func (d *Daemon) spareEdgesNeeded(exhausted bool) {
 }
 
 func (d *Daemon) scanSpareEdges(ctx context.Context) error {
+	// Bind this scan to the network on which it began. A network switch
+	// during DNS resolution or probing must not cache old results for the
+	// newly connected network.
+	networkIdentity := d.currentNetworkIdentity()
 	d.mu.Lock()
 	countries := d.countries
 	d.mu.Unlock()
@@ -128,13 +132,33 @@ func (d *Daemon) scanSpareEdges(ctx context.Context) error {
 		return nil
 	}
 	entry := savedEdges{ScannedAt: time.Now(), Edges: answered}
-	if err := d.saveSpareEdges(entry); err != nil {
+	applied, err := d.applySpareEdgesForNetwork(networkIdentity, entry)
+	if err != nil {
 		logx.Warn("saving verified spare edges failed: %s", logx.Err(err))
+		return nil
 	}
-	proxy.SetSpareEdges(edgeIPs(answered))
+	if !applied {
+		logx.Info("discarded spare edge scan because the network changed before results could be applied")
+		return nil
+	}
 	logx.Info("spare edge discovery completed found=%d tried=%d fastest=%s latency=%dms elapsed=%s",
 		len(answered), len(sample), answered[0].IP, answered[0].MS, time.Since(started).Round(100*time.Millisecond))
 	return nil
+}
+
+func (d *Daemon) applySpareEdgesForNetwork(identity string, entry savedEdges) (bool, error) {
+	d.networkIdentityMu.Lock()
+	defer d.networkIdentityMu.Unlock()
+	if d.networkIdentity != identity {
+		return false, nil
+	}
+	if identity != "" {
+		if err := d.saveSpareEdgesForNetwork(entry, identity); err != nil {
+			return false, err
+		}
+	}
+	proxy.SetSpareEdges(edgeIPs(entry.Edges))
+	return true, nil
 }
 
 func (d *Daemon) saveSpareEdges(entry savedEdges) error {
@@ -142,6 +166,10 @@ func (d *Daemon) saveSpareEdges(entry savedEdges) error {
 	if key == "" {
 		return nil
 	}
+	return d.saveSpareEdgesForNetwork(entry, key)
+}
+
+func (d *Daemon) saveSpareEdgesForNetwork(entry savedEdges, key string) error {
 	saved := savedEdgeNetworks{Version: 1, Networks: make(map[string]savedEdges)}
 	if raw, err := os.ReadFile(d.paths.Edges); err == nil {
 		var old savedEdgeNetworks
