@@ -27,6 +27,11 @@ type networkWarpMethod struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+type networkWarpNeed struct {
+	Count     int       `json:"count"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 type networkWarpGateway struct {
 	Address  string    `json:"address"`
 	WorkedAt time.Time `json:"worked_at"`
@@ -48,6 +53,7 @@ type networkWarpMemory struct {
 	OperatorSNIs map[string]networkWarpSNI `json:"operator_snis,omitempty"`
 	OperatorMethods map[string]networkWarpMethod `json:"operator_methods,omitempty"`
 	OperatorGateways map[string][]networkWarpGateway `json:"operator_gateways,omitempty"`
+	OperatorNeeds    map[string]networkWarpNeed       `json:"operator_needs,omitempty"`
 }
 
 func validNetworkIdentity(identity string) bool {
@@ -82,6 +88,7 @@ func (d *Daemon) readNetworkWarpMemory() networkWarpMemory {
 		OperatorSNIs: make(map[string]networkWarpSNI),
 		OperatorMethods: make(map[string]networkWarpMethod),
 		OperatorGateways: make(map[string][]networkWarpGateway),
+		OperatorNeeds: make(map[string]networkWarpNeed),
 }
 	data, err := os.ReadFile(filepath.Join(d.paths.Dir, networkWarpMemoryFile))
 	if err != nil {
@@ -103,6 +110,7 @@ func (d *Daemon) readNetworkWarpMemory() networkWarpMemory {
 	if saved.OperatorSNIs != nil { memory.OperatorSNIs = saved.OperatorSNIs }
 	if saved.OperatorMethods != nil { memory.OperatorMethods = saved.OperatorMethods }
 	if saved.OperatorGateways != nil { memory.OperatorGateways = saved.OperatorGateways }
+	if saved.OperatorNeeds != nil { memory.OperatorNeeds = saved.OperatorNeeds }
 	return memory
 }
 
@@ -510,6 +518,7 @@ func (d *Daemon) pruneOperatorWarpMemory(memory *networkWarpMemory) {
 	type item struct { key string; at time.Time }
 	latest := make(map[string]time.Time)
 	for key, entry := range memory.OperatorSNIs { latest[key] = entry.UpdatedAt }
+	for key, entry := range memory.OperatorNeeds { if entry.UpdatedAt.After(latest[key]) { latest[key] = entry.UpdatedAt } }
 	for key, entry := range memory.OperatorMethods { if entry.UpdatedAt.After(latest[key]) { latest[key] = entry.UpdatedAt } }
 	for key, entries := range memory.OperatorGateways {
 		for _, entry := range entries { if entry.WorkedAt.After(latest[key]) { latest[key] = entry.WorkedAt } }
@@ -522,6 +531,7 @@ func (d *Daemon) pruneOperatorWarpMemory(memory *networkWarpMemory) {
 		delete(memory.OperatorSNIs,old.key)
 		delete(memory.OperatorMethods,old.key)
 		delete(memory.OperatorGateways,old.key)
+		delete(memory.OperatorNeeds,old.key)
 	}
 }
 
@@ -547,5 +557,42 @@ func (d *Daemon) recordOperatorWarpGatewayCheck(operatorKey string, answered, si
 		if entry.Missed < rememberedGatewayMissLimit { kept = append(kept, entry) }
 	}
 	memory.OperatorGateways[operatorKey] = kept
+	d.writeNetworkWarpMemory(memory)
+}
+
+
+// operatorNeedsWarp mirrors Arman's 24-hour operator-level direct-failure
+// memory. A successful WARP fallback is counted only after the fallback
+// route itself connects; a later successful Direct connection clears it.
+func (d *Daemon) operatorNeedsWarp(operatorKey string) bool {
+	if !validNetworkIdentity(operatorKey) { return false }
+	entry, ok := d.readNetworkWarpMemory().OperatorNeeds[operatorKey]
+	if !ok || entry.Count <= 0 || entry.UpdatedAt.IsZero() { return false }
+	age := time.Since(entry.UpdatedAt)
+	return age >= 0 && age <= rememberedWarpNeedAge
+}
+
+func (d *Daemon) rememberOperatorNeedsWarp(operatorKey string) {
+	if !validNetworkIdentity(operatorKey) { return }
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+	memory := d.readNetworkWarpMemory()
+	if memory.OperatorNeeds == nil { memory.OperatorNeeds = make(map[string]networkWarpNeed) }
+	entry := memory.OperatorNeeds[operatorKey]
+	if time.Since(entry.UpdatedAt) < 0 || time.Since(entry.UpdatedAt) > rememberedWarpNeedAge { entry.Count = 0 }
+	entry.Count = min(entry.Count+1, 9)
+	entry.UpdatedAt = time.Now().UTC()
+	memory.OperatorNeeds[operatorKey] = entry
+	d.pruneOperatorWarpMemory(&memory)
+	d.writeNetworkWarpMemory(memory)
+}
+
+func (d *Daemon) forgetOperatorNeedsWarp(operatorKey string) {
+	if !validNetworkIdentity(operatorKey) { return }
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+	memory := d.readNetworkWarpMemory()
+	if _, ok := memory.OperatorNeeds[operatorKey]; !ok { return }
+	delete(memory.OperatorNeeds, operatorKey)
 	d.writeNetworkWarpMemory(memory)
 }
