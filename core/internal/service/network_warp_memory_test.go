@@ -394,3 +394,29 @@ func TestOperatorWarpNeedRequiresValidOpaqueKey(t *testing.T) {
 		t.Fatal("raw ASN was accepted as a persisted operator key")
 	}
 }
+
+
+func TestEngineWarpNeedIsRememberedForNetworkAndOperator(t *testing.T) {
+	d := &Daemon{
+		paths: DataPaths{Dir: t.TempDir()},
+		networkIdentity: strings.Repeat("1", 64),
+	}
+	operator := operatorKeyFromASN("12345")
+	e := &proxyEngine{warpOperatorKey: operator}
+
+	d.rememberEngineNeedsWarp(e)
+	if !d.networkNeedsWarp() {
+		t.Fatal("engine fallback did not remember the current network")
+	}
+	if !d.operatorNeedsWarp(operator) {
+		t.Fatal("engine fallback did not remember the operator across networks")
+	}
+
+	d.forgetEngineNeedsWarp(e)
+	if d.networkNeedsWarp() {
+		t.Fatal("Direct recovery did not clear the current network preference")
+	}
+	if d.operatorNeedsWarp(operator) {
+		t.Fatal("Direct recovery did not clear the operator preference")
+	}
+}
