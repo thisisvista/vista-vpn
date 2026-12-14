@@ -32,7 +32,8 @@ var (
 )
 
 const (
-	defaultStartupTimeout      = 90 * time.Second
+	// Match Arman's bounded WARP readiness window across automatic fallback ways.
+	defaultStartupTimeout      = 130 * time.Second
 	defaultAetherStartupSecs = "75"
 	readinessInterval         = 200 * time.Millisecond
 )
