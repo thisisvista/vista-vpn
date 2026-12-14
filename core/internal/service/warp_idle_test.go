@@ -2,7 +2,6 @@ package service
 
 import (
 	"testing"
-	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 )
@@ -39,19 +38,17 @@ func withWarpIdleNetwork(t *testing.T, connected bool) {
 
 func startWarpIdleWait(d *Daemon, manager *fakeWarpIdleManager) <-chan [2]bool {
 	result := make(chan [2]bool, 1)
+	snapshotReady := make(chan struct{})
 	go func() {
-		restart, keep := d.waitWhileOffWithWarp(manager)
+		restart, keep := d.waitWhileOffWithWarpSnapshot(manager, snapshotReady)
 		result <- [2]bool{restart, keep}
 	}()
-	// Let waitWhileOffWithWarp capture its initial config and network identity
-	// before the test changes either value.
-	time.Sleep(10 * time.Millisecond)
+	<-snapshotReady
 	return result
 }
 
 func TestWarpIdleHoldReusesReadyTunnelAfterRestart(t *testing.T) {
 	withWarpIdleNetwork(t, true)
-
 	d := newWarpIdleTestDaemon()
 	manager := &fakeWarpIdleManager{running: true, ready: true}
 	d.restart <- struct{}{}
@@ -67,7 +64,6 @@ func TestWarpIdleHoldReusesReadyTunnelAfterRestart(t *testing.T) {
 
 func TestWarpIdleHoldStopsTunnelWhenSettingsChange(t *testing.T) {
 	withWarpIdleNetwork(t, true)
-
 	d := newWarpIdleTestDaemon()
 	manager := &fakeWarpIdleManager{running: true, ready: true}
 	result := startWarpIdleWait(d, manager)
@@ -87,7 +83,6 @@ func TestWarpIdleHoldStopsTunnelWhenSettingsChange(t *testing.T) {
 
 func TestWarpIdleHoldStopsTunnelWhenNetworkIdentityChanges(t *testing.T) {
 	withWarpIdleNetwork(t, true)
-
 	d := newWarpIdleTestDaemon()
 	manager := &fakeWarpIdleManager{running: true, ready: true}
 	result := startWarpIdleWait(d, manager)
@@ -107,7 +102,6 @@ func TestWarpIdleHoldStopsTunnelWhenNetworkIdentityChanges(t *testing.T) {
 
 func TestWarpIdleHoldStopsTunnelWhenTunnelIsNotReady(t *testing.T) {
 	withWarpIdleNetwork(t, true)
-
 	d := newWarpIdleTestDaemon()
 	manager := &fakeWarpIdleManager{running: true, ready: false}
 	d.restart <- struct{}{}
@@ -123,7 +117,6 @@ func TestWarpIdleHoldStopsTunnelWhenTunnelIsNotReady(t *testing.T) {
 
 func TestWarpIdleHoldStopsTunnelWhenNetworkIsDisconnected(t *testing.T) {
 	withWarpIdleNetwork(t, false)
-
 	d := newWarpIdleTestDaemon()
 	manager := &fakeWarpIdleManager{running: true, ready: true}
 	d.restart <- struct{}{}
