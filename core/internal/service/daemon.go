@@ -375,6 +375,15 @@ func (d *Daemon) superviseEngine() {
 	for {
 		select {
 		case <-d.stop:
+			// The proxy may already be off while its five-minute WARP
+			// grace-period hold is still running. Do not leave that sidecar
+			// alive when the service is stopped during this outer select.
+			if reusableWarp != nil {
+				if err := reusableWarp.Stop(); err != nil && !errors.Is(err, warp.ErrNotRunning) {
+					logx.Warn("stopping reusable WARP engine during shutdown failed: %s", logx.Err(err))
+				}
+				reusableWarp = nil
+			}
 			return
 		default:
 		}
