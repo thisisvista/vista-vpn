@@ -61,6 +61,19 @@ func testManager(t *testing.T, probe func(context.Context, string) error) (*Mana
 	return manager, child, func() []string { return args }, func() []string { return env }
 }
 
+func TestStartUsesArmanTurboScanByDefault(t *testing.T) {
+	manager, _, args, _ := testManager(t, func(context.Context, string) error { return nil })
+	if _, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second}); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if got := strings.Join(args(), " "); !strings.Contains(got, "--scan turbo") {
+		t.Fatalf("default WARP scan = %q, want --scan turbo", got)
+	}
+	if err := manager.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
 func TestStartWaitsForSOCKSReadinessAndStopReapsChild(t *testing.T) {
 	manager, child, _, _ := testManager(t, func(context.Context, string) error { return nil })
 	endpoint, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second})
