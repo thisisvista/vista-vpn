@@ -704,7 +704,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         ? Icons.check_circle_rounded
                         : warp.state == 'error'
                         ? Icons.error_outline_rounded
-                        : warp.state == 'starting'
+                        : (warp.state == 'starting' || warp.state == 'connecting')
                         ? Icons.sync_rounded
                         : Icons.info_outline_rounded,
                     size: 18,
@@ -720,6 +720,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       l.localeName.startsWith('fa')
                           ? switch (warp.state) {
                               'starting' => 'در حال آماده‌سازی WARP…',
+                              'connecting' => 'تونل WARP در حال برقراری اتصاله…',
                               'ready' => warp.mode == 'only'
                                   ? 'WARP آماده است؛ اتصال TCP مستقیماً از همین مسیر انجام می‌شود.'
                                   : warp.mode == 'always'
@@ -737,6 +738,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             }
                           : switch (warp.state) {
                               'starting' => 'Preparing WARP…',
+                              'connecting' => 'WARP tunnel is connecting…',
                               'ready' => warp.mode == 'only'
                                   ? 'WARP is ready; TCP connects directly through WARP.'
                                   : warp.mode == 'always'
