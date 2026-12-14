@@ -27,11 +27,20 @@ type warpIdleManager interface {
 // while off, and drops the sidecar immediately on network/config changes,
 // tunnel loss, expiry, or service shutdown.
 func (d *Daemon) waitWhileOffWithWarp(manager warpIdleManager) (restart, keep bool) {
+	return d.waitWhileOffWithWarpSnapshot(manager, nil)
+}
+
+// waitWhileOffWithWarpSnapshot exposes the snapshot boundary to deterministic
+// tests; production callers pass nil and do not observe the signal.
+func (d *Daemon) waitWhileOffWithWarpSnapshot(manager warpIdleManager, snapshotReady chan<- struct{}) (restart, keep bool) {
 	if manager == nil {
 		return d.waitWhileOff(), false
 	}
 	initial := d.config()
 	identity := d.currentNetworkIdentity()
+	if snapshotReady != nil {
+		close(snapshotReady)
+	}
 	deadline := time.Now().Add(warpIdleGrace)
 	ticker := time.NewTicker(warpIdleCheck)
 	defer ticker.Stop()
