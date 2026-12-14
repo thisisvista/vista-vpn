@@ -71,7 +71,7 @@ func TestWarpIdleHoldStopsTunnelWhenSettingsChange(t *testing.T) {
 func TestWarpIdleHoldStopsTunnelOnShutdown(t *testing.T) {
 	d := newWarpIdleTestDaemon()
 	manager := &fakeWarpIdleManager{running: true, ready: true}
-	d.stop <- struct{}{}
+	close(d.stop)
 
 	restart, keep := d.waitWhileOffWithWarp(manager)
 	if restart || keep {
