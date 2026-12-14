@@ -354,3 +354,43 @@ func TestRememberedGatewayProfileIsSharedByOperator(t *testing.T) {
 		t.Fatalf("gateway metadata leaked to another operator: profile=%q carrier=%q", profile, carrier)
 	}
 }
+
+
+func TestOperatorWarpNeedIsSharedAcrossNetworksAndExpires(t *testing.T) {
+	dir := t.TempDir()
+	operator := operatorKeyFromASN("12345")
+	first := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: strings.Repeat("a", 64)}
+	second := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: strings.Repeat("b", 64)}
+	otherOperator := operatorKeyFromASN("54321")
+
+	first.rememberOperatorNeedsWarp(operator)
+	if !second.operatorNeedsWarp(operator) {
+		t.Fatal("same operator on a different network did not inherit WARP preference")
+	}
+	if second.operatorNeedsWarp(otherOperator) {
+		t.Fatal("different operator inherited WARP preference")
+	}
+
+	memory := second.readNetworkWarpMemory()
+	entry := memory.OperatorNeeds[operator]
+	entry.UpdatedAt = time.Now().UTC().Add(-rememberedWarpNeedAge - time.Minute)
+	memory.OperatorNeeds[operator] = entry
+	second.writeNetworkWarpMemory(memory)
+	if second.operatorNeedsWarp(operator) {
+		t.Fatal("operator WARP preference did not expire after 24 hours")
+	}
+
+	first.rememberOperatorNeedsWarp(operator)
+	second.forgetOperatorNeedsWarp(operator)
+	if first.operatorNeedsWarp(operator) {
+		t.Fatal("successful Direct recovery did not clear operator WARP preference")
+	}
+}
+
+func TestOperatorWarpNeedRequiresValidOpaqueKey(t *testing.T) {
+	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}}
+	d.rememberOperatorNeedsWarp("AS12345")
+	if d.operatorNeedsWarp("AS12345") {
+		t.Fatal("raw ASN was accepted as a persisted operator key")
+	}
+}
