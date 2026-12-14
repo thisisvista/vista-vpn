@@ -229,7 +229,8 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	}
 	scan := options.ScanMode
 	if scan == "" {
-		scan = "balanced"
+		// Arman's automatic gateway scan is Turbo: take the first gateway that answers.
+		scan = "turbo"
 	}
 	switch scan {
 	case "turbo", "balanced", "thorough", "verified", "ironclad":
