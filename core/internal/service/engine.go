@@ -43,6 +43,7 @@ type proxyEngine struct {
 	warpStartErr    error
 	warpSNICandidates []string
 	warpOperatorKey string // opaque ASN digest; guarded by warpMu
+	warpOperatorNetwork string // network fingerprint associated with the operator key
 	// cfg is the configuration the engine was started with.
 	cfg config.Config
 	// upstream is what a controller is built from when the proxy wakes.
@@ -81,10 +82,32 @@ func (e *proxyEngine) selection() (proxy.Candidate, string) {
 	return e.selected, e.selectionSource
 }
 
-func (e *proxyEngine) setWarpOperatorKey(key string) {
+func (d *Daemon) setEngineWarpOperatorKey(e *proxyEngine, key string) {
+	if e == nil { return }
 	e.warpMu.Lock()
 	e.warpOperatorKey = key
+	e.warpOperatorNetwork = d.currentNetworkIdentity()
 	e.warpMu.Unlock()
+}
+
+// engineWarpOperatorKey reuses the ASN lookup for the same physical network,
+// and refreshes it after Android reports a different network fingerprint.
+func (d *Daemon) engineWarpOperatorKey(ctx context.Context, e *proxyEngine) string {
+	if e == nil { return "" }
+	identity := d.currentNetworkIdentity()
+	e.warpMu.Lock()
+	if validNetworkIdentity(identity) && e.warpOperatorNetwork == identity && validNetworkIdentity(e.warpOperatorKey) {
+		key := e.warpOperatorKey
+		e.warpMu.Unlock()
+		return key
+	}
+	e.warpOperatorKey = ""
+	e.warpOperatorNetwork = identity
+	e.warpMu.Unlock()
+	key, err := detectNetworkOperatorKey(ctx)
+	if err != nil { return "" }
+	d.setEngineWarpOperatorKey(e, key)
+	return key
 }
 
 func (e *proxyEngine) getWarpOperatorKey() string {
@@ -254,7 +277,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		return d.connectWarpOnly(ctx, e)
 	}
 	if cfg.Warp.Mode == config.WarpModeFallback {
-		if key, err := detectNetworkOperatorKey(ctx); err == nil { e.setWarpOperatorKey(key) }
+		d.engineWarpOperatorKey(ctx, e)
 	}
 	knownWarp := cfg.Warp.Mode == config.WarpModeFallback &&
 		(d.networkNeedsWarp() || d.operatorNeedsWarp(e.getWarpOperatorKey()))
