@@ -150,11 +150,21 @@ func (f *ServerFailover) Failed(location, fallback []Candidate, server Candidate
 	if f == nil || !serverFault(err) {
 		return Candidate{}, false
 	}
-	if blame := f.blame.Load(); blame != nil && *blame != nil && !(*blame)(err) {
-		return Candidate{}, false
-	}
 	key, keyErr := canonicalProxyAddr(server.Addr)
 	if keyErr != nil {
+		return Candidate{}, false
+	}
+	if blame := f.blame.Load(); blame != nil && *blame != nil && !(*blame)(err) {
+		// A path-health check can reclassify this failure, and earlier
+		// strikes, as a network-path problem. Clear the accumulated server
+		// history so it cannot trigger a premature rotation on the next drop.
+		f.mu.Lock()
+		if f.failing == key {
+			f.failing, f.strikes = "", 0
+			f.pending.Store(false)
+		}
+		delete(f.drops, key)
+		f.mu.Unlock()
 		return Candidate{}, false
 	}
 	now := f.now()
