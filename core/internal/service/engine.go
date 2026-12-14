@@ -307,7 +307,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		}
 	}
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-	auth, pass, warpPassUsed, err := d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
+	auth, pass, _, err := d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
 	cancel()
 	if err != nil && cfg.Warp.Mode == config.WarpModeFallback && !warpPassAttempted {
 		if warpReady == nil {
@@ -427,7 +427,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	}
 	d.configureWarpFallback(e, &upstream)
 	withPass := upstream
-	if knownWarp && warpPassUsed {
+	if knownWarp {
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
 			e.warpMu.Lock()
 			manager := e.warpManager
@@ -435,7 +435,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			if manager != nil {
 				withPass.DialUpstream = manager.DialContext
 				withPass.UseH3, withPass.UseH1 = false, false
-				logx.Info("reusing this network's saved WARP preference for the Mozilla upstream")
+				logx.Info("reusing the saved network/operator WARP preference for the Mozilla upstream")
 			}
 		}
 	}
@@ -618,6 +618,17 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		return nil, err
 	}
 	d.configureWarpFallback(e, &cfg)
+	if knownWarp {
+		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
+			e.warpMu.Lock()
+			manager := e.warpManager
+			e.warpMu.Unlock()
+			if manager != nil {
+				cfg.DialUpstream = manager.DialContext
+				cfg.UseH3, cfg.UseH1 = false, false
+			}
+		}
+	}
 	cfg.Auth, cfg.Pass = auth, pass
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
@@ -630,6 +641,14 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	controller, err := proxy.NewController(cfg)
 	if headStartTimer != nil {
 		headStartTimer.Stop()
+	}
+	if err != nil && knownWarp && ctx.Err() == nil {
+		directConfig := e.upstream
+		directConfig.Auth, directConfig.Pass = auth, pass
+		if directController, directErr := proxy.NewController(directConfig); directErr == nil {
+			controller, err, cfg = directController, nil, directConfig
+			logx.Warn("saved WARP route failed during reconnect; Direct recovered the connection")
+		}
 	}
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() && prewarmStarted.Load() {
 		d.stopUnusedWarpPrewarm(e)
