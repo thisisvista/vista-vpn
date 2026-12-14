@@ -563,7 +563,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	var warpReady <-chan struct{}
 	knownWarp := e.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
 	if e.cfg.Warp.Mode == config.WarpModeFallback {
-		if key, err := detectNetworkOperatorKey(ctx); err == nil { e.setWarpOperatorKey(key) }
+		if key, err := detectNetworkOperatorKey(ctx); err == nil { d.setEngineWarpOperatorKey(e, key) }
 		knownWarp = knownWarp || d.operatorNeedsWarp(e.getWarpOperatorKey())
 	}
 	if knownWarp {
