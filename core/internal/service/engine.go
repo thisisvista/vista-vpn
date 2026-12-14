@@ -283,7 +283,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		(d.networkNeedsWarp() || d.operatorNeedsWarp(e.getWarpOperatorKey()))
 	var warpReady <-chan struct{}
 	if knownWarp {
-		// Networks previously recorded as requiring WARP get it ready early;
+		// Networks or operators previously recorded as requiring WARP get it ready early;
 		// unknown networks remain Direct-first without a background sidecar.
 		warpReady = d.prewarmWarp(e)
 	}
