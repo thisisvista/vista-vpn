@@ -157,7 +157,7 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 			if d.currentEngine() != e || e.currentController() != controller {
 				return
 			}
-			d.forgetCurrentNetworkNeedsWarp()
+			d.forgetEngineNeedsWarp(e)
 			e.fellBackToH2.Store(false)
 			d.updateWarpUDP(e, controller)
 			warpFailures = 0
