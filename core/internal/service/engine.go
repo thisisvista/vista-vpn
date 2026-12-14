@@ -42,6 +42,7 @@ type proxyEngine struct {
 	warpStartDone   chan struct{}
 	warpStartErr    error
 	warpSNICandidates []string
+	warpOperatorKey string // opaque ASN digest; guarded by warpMu
 	// cfg is the configuration the engine was started with.
 	cfg config.Config
 	// upstream is what a controller is built from when the proxy wakes.
@@ -78,6 +79,28 @@ func (e *proxyEngine) selection() (proxy.Candidate, string) {
 	e.idle.mu.Lock()
 	defer e.idle.mu.Unlock()
 	return e.selected, e.selectionSource
+}
+
+func (e *proxyEngine) setWarpOperatorKey(key string) {
+	e.warpMu.Lock()
+	e.warpOperatorKey = key
+	e.warpMu.Unlock()
+}
+
+func (e *proxyEngine) getWarpOperatorKey() string {
+	e.warpMu.Lock()
+	defer e.warpMu.Unlock()
+	return e.warpOperatorKey
+}
+
+func (d *Daemon) rememberEngineNeedsWarp(e *proxyEngine) {
+	d.rememberCurrentNetworkNeedsWarp()
+	if e != nil { d.rememberOperatorNeedsWarp(e.getWarpOperatorKey()) }
+}
+
+func (d *Daemon) forgetEngineNeedsWarp(e *proxyEngine) {
+	d.forgetCurrentNetworkNeedsWarp()
+	if e != nil { d.forgetOperatorNeedsWarp(e.getWarpOperatorKey()) }
 }
 
 // startEngine opens the SOCKS5/HTTP listener and returns an engine that
@@ -197,7 +220,7 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 			return nil, errors.New("WARP engine is unavailable")
 		}
 		logx.Warn("direct upstream session failed; preparing TCP and UDP sessions to use WARP fallback err=%s", logx.Err(directErr))
-		d.rememberCurrentNetworkNeedsWarp()
+		d.rememberEngineNeedsWarp(e)
 		return manager.DialContext, nil
 	}
 }
@@ -230,7 +253,11 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	if e.warpOnly {
 		return d.connectWarpOnly(ctx, e)
 	}
-	knownWarp := cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
+	if cfg.Warp.Mode == config.WarpModeFallback {
+		if key, err := detectNetworkOperatorKey(ctx); err == nil { e.setWarpOperatorKey(key) }
+	}
+	knownWarp := cfg.Warp.Mode == config.WarpModeFallback &&
+		(d.networkNeedsWarp() || d.operatorNeedsWarp(e.getWarpOperatorKey()))
 	var warpReady <-chan struct{}
 	if knownWarp {
 		// Networks previously recorded as requiring WARP get it ready early;
@@ -277,7 +304,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 				auth, pass, err = d.pool.AcquirePassWithTransport(retryCtx, e.upstream.Guardian, transport)
 				retryCancel()
 				if err == nil {
-					d.rememberCurrentNetworkNeedsWarp()
+					d.rememberEngineNeedsWarp(e)
 				}
 			}
 			if err != nil {
@@ -458,7 +485,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
 				controller, err = alternate, nil
 				e.fellBackToH2.Store(true)
-				d.rememberCurrentNetworkNeedsWarp()
+				d.rememberEngineNeedsWarp(e)
 				logx.Info("direct upstream failed; connected through the prewarmed WARP route")
 			} else {
 				logx.Warn("direct and WARP fallback connections failed direct_err=%s warp_err=%s", logx.Err(err), logx.Err(warpConnectErr))
@@ -470,7 +497,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() {
 		// A successful Direct session proves this network no longer needs
 		// the remembered WARP-first preference.
-		d.forgetCurrentNetworkNeedsWarp()
+		d.forgetEngineNeedsWarp(e)
 	}
 	if err != nil {
 		// A server that keeps failing to connect gives way to another of
@@ -512,6 +539,10 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	}
 	var warpReady <-chan struct{}
 	knownWarp := e.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
+	if e.cfg.Warp.Mode == config.WarpModeFallback {
+		if key, err := detectNetworkOperatorKey(ctx); err == nil { e.setWarpOperatorKey(key) }
+		knownWarp = knownWarp || d.operatorNeedsWarp(e.getWarpOperatorKey())
+	}
 	if knownWarp {
 		warpReady = d.prewarmWarp(e)
 	}
@@ -536,7 +567,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 				auth, pass, err = d.pool.AcquirePassWithTransport(retryCtx, e.upstream.Guardian, transport)
 				retryCancel()
 				if err == nil {
-					d.rememberCurrentNetworkNeedsWarp()
+					d.rememberEngineNeedsWarp(e)
 				}
 			}
 			if err != nil {
@@ -593,7 +624,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			warpConfig.UseH3, warpConfig.UseH1 = false, false
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
 				controller, err = alternate, nil
-				d.rememberCurrentNetworkNeedsWarp()
+				d.rememberEngineNeedsWarp(e)
 				e.fellBackToH2.Store(true)
 				logx.Info("direct reconnect failed; reconnected through the prewarmed WARP route")
 			} else {
@@ -604,7 +635,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		}
 	}
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() {
-		d.forgetCurrentNetworkNeedsWarp()
+		d.forgetEngineNeedsWarp(e)
 	}
 	if err != nil {
 		if next, ok := cfg.Failover.Failed(cfg.Location, fallbackList(cfg.Fallback), cfg.Server, err); ok {
