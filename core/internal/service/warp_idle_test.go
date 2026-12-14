@@ -18,7 +18,7 @@ func (m *fakeWarpIdleManager) Stop() error {
 	m.ready = false
 	return nil
 }
-func (m *fakeWarpIdleManager) Running() bool    { return m.running }
+func (m *fakeWarpIdleManager) Running() bool     { return m.running }
 func (m *fakeWarpIdleManager) TunnelReady() bool { return m.ready }
 
 func newWarpIdleTestDaemon() *Daemon {
@@ -29,10 +29,15 @@ func newWarpIdleTestDaemon() *Daemon {
 	}
 }
 
-func TestWarpIdleHoldReusesReadyTunnelAfterRestart(t *testing.T) {
+func withWarpIdleNetwork(t *testing.T, connected bool) {
+	t.Helper()
 	oldConnected := warpIdleNetworkConnected
-	warpIdleNetworkConnected = func() bool { return true }
-	defer func() { warpIdleNetworkConnected = oldConnected }()
+	warpIdleNetworkConnected = func() bool { return connected }
+	t.Cleanup(func() { warpIdleNetworkConnected = oldConnected })
+}
+
+func TestWarpIdleHoldReusesReadyTunnelAfterRestart(t *testing.T) {
+	withWarpIdleNetwork(t, true)
 
 	d := newWarpIdleTestDaemon()
 	manager := &fakeWarpIdleManager{running: true, ready: true}
@@ -48,9 +53,7 @@ func TestWarpIdleHoldReusesReadyTunnelAfterRestart(t *testing.T) {
 }
 
 func TestWarpIdleHoldStopsTunnelWhenSettingsChange(t *testing.T) {
-	oldConnected := warpIdleNetworkConnected
-	warpIdleNetworkConnected = func() bool { return true }
-	defer func() { warpIdleNetworkConnected = oldConnected }()
+	withWarpIdleNetwork(t, true)
 
 	d := newWarpIdleTestDaemon()
 	manager := &fakeWarpIdleManager{running: true, ready: true}
@@ -65,6 +68,55 @@ func TestWarpIdleHoldStopsTunnelWhenSettingsChange(t *testing.T) {
 	}
 	if !manager.stopped {
 		t.Fatal("WARP manager was not stopped after its settings changed")
+	}
+}
+
+func TestWarpIdleHoldStopsTunnelWhenNetworkIdentityChanges(t *testing.T) {
+	withWarpIdleNetwork(t, true)
+
+	d := newWarpIdleTestDaemon()
+	manager := &fakeWarpIdleManager{running: true, ready: true}
+	d.networkIdentity = "wifi-b"
+	d.restart <- struct{}{}
+
+	restart, keep := d.waitWhileOffWithWarp(manager)
+	if !restart || keep {
+		t.Fatalf("waitWhileOffWithWarp() = (%t, %t), want (true, false)", restart, keep)
+	}
+	if !manager.stopped {
+		t.Fatal("WARP manager was not stopped after the network changed")
+	}
+}
+
+func TestWarpIdleHoldStopsTunnelWhenTunnelIsNotReady(t *testing.T) {
+	withWarpIdleNetwork(t, true)
+
+	d := newWarpIdleTestDaemon()
+	manager := &fakeWarpIdleManager{running: true, ready: false}
+	d.restart <- struct{}{}
+
+	restart, keep := d.waitWhileOffWithWarp(manager)
+	if !restart || keep {
+		t.Fatalf("waitWhileOffWithWarp() = (%t, %t), want (true, false)", restart, keep)
+	}
+	if !manager.stopped {
+		t.Fatal("unready WARP manager was not stopped")
+	}
+}
+
+func TestWarpIdleHoldStopsTunnelWhenNetworkIsDisconnected(t *testing.T) {
+	withWarpIdleNetwork(t, false)
+
+	d := newWarpIdleTestDaemon()
+	manager := &fakeWarpIdleManager{running: true, ready: true}
+	d.restart <- struct{}{}
+
+	restart, keep := d.waitWhileOffWithWarp(manager)
+	if !restart || keep {
+		t.Fatalf("waitWhileOffWithWarp() = (%t, %t), want (true, false)", restart, keep)
+	}
+	if !manager.stopped {
+		t.Fatal("WARP manager was not stopped while offline")
 	}
 }
 
