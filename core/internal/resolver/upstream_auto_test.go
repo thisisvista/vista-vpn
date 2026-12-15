@@ -78,14 +78,14 @@ func testHTTPProxy(t *testing.T, user, pass string) string {
 					}
 				}
 				if auth != want {
-					_, _ = io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\\r\\nContent-Length: 0\\r\\n\\r\\n")
+					_, _ = io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n")
 					return
 				}
 				if strings.HasPrefix(host, "refuse.invalid:") {
-					_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\\r\\nContent-Length: 0\\r\\n\\r\\n")
+					_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
 					return
 				}
-				_, _ = io.WriteString(c, "HTTP/1.1 200 Connection established\\r\\n\\r\\n"+host+"\n")
+				_, _ = io.WriteString(c, "HTTP/1.1 200 Connection established\r\n\r\n"+host+"\n")
 			}(c)
 		}
 	}()
