@@ -771,3 +771,32 @@ class BackupImported {
   final int added;
   final int updated;
 }
+
+
+/// Daily traffic history, separated into VPN and direct routing.
+class TrafficUsageBytes {
+  TrafficUsageBytes.fromJson(Map<String, Object?> j)
+    : up = _int(j['up']), down = _int(j['down']);
+  final int up;
+  final int down;
+  int get total => up + down;
+}
+
+class TrafficUsageDay {
+  TrafficUsageDay.fromJson(Map<String, Object?> j)
+    : date = _str(j['date']),
+      vpn = TrafficUsageBytes.fromJson(_map(j['vpn'])),
+      direct = TrafficUsageBytes.fromJson(_map(j['direct']));
+  final String date;
+  final TrafficUsageBytes vpn;
+  final TrafficUsageBytes direct;
+}
+
+class DataUsageHistory {
+  DataUsageHistory.fromJson(Map<String, Object?> j)
+    : days = [
+        for (final d in (j['days'] as List<Object?>? ?? const []))
+          if (d is Map<String, Object?>) TrafficUsageDay.fromJson(d),
+      ];
+  final List<TrafficUsageDay> days;
+}
