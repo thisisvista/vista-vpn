@@ -3641,16 +3641,18 @@ class _WarpTestState extends State<_WarpTest> {
             if (siteExit.city.isNotEmpty) siteExit.city,
             if (siteExit.network.isNotEmpty) siteExit.network,
           ].join(' · ');
+    final warpLatency = result != null && result.ms > 0
+        ? '${result.ms} ms'
+        : (warp?.latency ?? '');
     final warpExitDetails = result == null
         ? ''
         : [
             if (result.country.isNotEmpty) result.country,
             if (result.ip.isNotEmpty) result.ip,
-            if (result.ms > 0) '${result.ms} ms',
+            if (warpLatency.isNotEmpty) warpLatency,
           ].join(' · ');
-    final colo = result?.colo.isNotEmpty == true
-        ? result!.colo
-        : (warp?.colo ?? '');
+    final resultColo = result?.colo ?? '';
+    final colo = resultColo.isNotEmpty ? resultColo : (warp?.colo ?? '');
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 12),
       child: Column(
@@ -3697,10 +3699,10 @@ class _WarpTestState extends State<_WarpTest> {
                           style: Theme.of(context).textTheme.titleSmall,
                         ),
                         const SizedBox(height: 6),
-                        if (warp?.gateway.isNotEmpty == true)
+                        if (warp != null && warp.gateway.isNotEmpty)
                           _pathLine(
                             fa ? 'درگاه WARP' : 'WARP gateway',
-                            warp!.gateway,
+                            warp.gateway,
                           ),
                         if (colo.isNotEmpty)
                           _pathLine('Cloudflare colo', colo),
