@@ -24,21 +24,40 @@ type upstreamTrace struct {
 }
 
 func traceUpstream(ctx context.Context, dial func(context.Context, string, string) (net.Conn, error)) upstreamTrace {
-	client := &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{DialContext: dial, Proxy: nil}}
+	client := &http.Client{
+		Timeout: 20 * time.Second,
+		Transport: &http.Transport{DialContext: dial, Proxy: nil},
+	}
 	start := time.Now()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.cloudflare.com/cdn-cgi/trace", nil)
-	if err != nil { return upstreamTrace{Error: err.Error()} }
+	if err != nil {
+		return upstreamTrace{Error: err.Error()}
+	}
 	resp, err := client.Do(req)
-	if err != nil { return upstreamTrace{Error: err.Error()} }
+	if err != nil {
+		return upstreamTrace{Error: err.Error()}
+	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 16*1024))
-	out := upstreamTrace{OK: resp.StatusCode == http.StatusOK, MS: max(time.Since(start).Milliseconds(), 1)}
+	out := upstreamTrace{
+		OK: resp.StatusCode == http.StatusOK,
+		MS: max(time.Since(start).Milliseconds(), 1),
+	}
 	for _, line := range strings.Split(string(body), "\n") {
 		key, value, ok := strings.Cut(strings.TrimSpace(line), "=")
-		if !ok { continue }
-		switch key { case "ip": out.IP = value; case "loc": out.Country = value }
+		if !ok {
+			continue
+		}
+		switch key {
+		case "ip":
+			out.IP = value
+		case "loc":
+			out.Country = value
+		}
 	}
-	if !out.OK { out.Error = resp.Status }
+	if !out.OK {
+		out.Error = resp.Status
+	}
 	return out
 }
 
