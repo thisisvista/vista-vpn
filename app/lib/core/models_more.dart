@@ -256,3 +256,47 @@ class ProxyConnection {
 
   bool get open => end == null;
 }
+
+
+/// One direction of traffic in the persistent daily usage history.
+class TrafficUsageBytes {
+  TrafficUsageBytes.fromJson(Map<String, Object?> j)
+    : up = _int(j['up']),
+      down = _int(j['down']);
+
+  final int up;
+  final int down;
+}
+
+/// VPN-routed and direct-routed traffic for a day.
+class TrafficUsageCounts {
+  TrafficUsageCounts.fromJson(Map<String, Object?> j)
+    : vpn = TrafficUsageBytes.fromJson(_map(j['vpn'])),
+      direct = TrafficUsageBytes.fromJson(_map(j['direct']));
+
+  final TrafficUsageBytes vpn;
+  final TrafficUsageBytes direct;
+}
+
+/// A local-calendar day's traffic totals.
+class TrafficUsageDay {
+  TrafficUsageDay.fromJson(Map<String, Object?> j)
+    : date = _str(j['date']),
+      vpn = TrafficUsageBytes.fromJson(_map(j['vpn'])),
+      direct = TrafficUsageBytes.fromJson(_map(j['direct']));
+
+  final String date;
+  final TrafficUsageBytes vpn;
+  final TrafficUsageBytes direct;
+}
+
+/// Persistent usage history, newest day first.
+class DataUsageHistory {
+  DataUsageHistory.fromJson(Map<String, Object?> j)
+    : days = [
+        for (final d in (j['days'] as List<Object?>? ?? const []))
+          TrafficUsageDay.fromJson(_map(d)),
+      ];
+
+  final List<TrafficUsageDay> days;
+}
