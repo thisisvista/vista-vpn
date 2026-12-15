@@ -14,6 +14,7 @@ import '../desktop/desktop_bridge.dart';
 import '../l10n/app_localizations.dart';
 import '../platform.dart';
 import 'bypass_apps_page.dart';
+import 'data_usage.dart';
 import 'connection_mode.dart';
 import 'format.dart';
 import 'port_dialog.dart';
@@ -84,6 +85,7 @@ enum SettingsSection {
   fragment,
   dns,
   routing,
+  usage,
   tun,
   advanced,
 }
@@ -105,6 +107,7 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       (SettingsSection.general, Icons.tune_rounded, l.sectionGeneral),
       (SettingsSection.connection, Icons.computer_rounded, l.sectionConnection),
       (SettingsSection.routing, Icons.alt_route_rounded, l.sectionRouting),
+      (SettingsSection.usage, Icons.data_usage_rounded, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage'),
       (SettingsSection.dns, Icons.dns_rounded, l.sectionDns),
       if (tun) (SettingsSection.tun, Icons.vpn_lock_rounded, l.sectionTun),
     ],
@@ -428,6 +431,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 SettingsSection.edge => _edge(l),
                 SettingsSection.fragment => _fragment(l),
                 SettingsSection.routing => _routing(l),
+                SettingsSection.usage => DataUsageView(core: _core),
                 SettingsSection.tun => _tun(l),
                 SettingsSection.dns => _dns(l),
                 _ => _advanced(l),
