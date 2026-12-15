@@ -60,8 +60,10 @@ func detect(ctx context.Context, address, username, password string, firstSOCKS 
 	switch {
 	case socks5 || h.ok:
 		return socks5, h.ok, nil
-	case socksErr != nil && h.err != nil:
+	case socksErr != nil:
 		return false, false, socksErr
+	case h.err != nil:
+		return false, false, h.err
 	}
 	return false, false, ErrNotAProxy
 }
