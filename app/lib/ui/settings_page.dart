@@ -2799,11 +2799,11 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
       final kinds = result.kinds.isEmpty ? (fa ? 'تشخیص داده نشد' : 'Not detected') : result.kinds.join(' + ');
       final details = <String>[
         result.ok ? (fa ? 'پروکسی کار می‌کند' : 'Proxy works') : (fa ? 'اتصال ناموفق بود' : 'Connection failed'),
-        (fa ? 'پروتکل: ' : 'Protocol: ') + kinds,
-        if (result.ip.isNotEmpty) (fa ? 'IP خروجی: ' : 'Exit IP: ') + result.ip,
-        if (result.country.isNotEmpty) (fa ? 'کشور: ' : 'Country: ') + result.country,
-        if (result.ms > 0) (fa ? 'تأخیر: ' : 'Latency: ') + result.ms.toString() + ' ms',
-        if (result.error.isNotEmpty) (fa ? 'دلیل: ' : 'Reason: ') + result.error,
+        '${fa ? 'پروتکل: ' : 'Protocol: '}$kinds',
+        if (result.ip.isNotEmpty) '${fa ? 'IP خروجی: ' : 'Exit IP: '}${result.ip}',
+        if (result.country.isNotEmpty) '${fa ? 'کشور: ' : 'Country: '}${result.country}',
+        if (result.ms > 0) '${fa ? 'تأخیر: ' : 'Latency: '}${result.ms} ms',
+        if (result.error.isNotEmpty) '${fa ? 'دلیل: ' : 'Reason: '}${result.error}',
       ];
       await showDialog<void>(
         context: context,
@@ -2816,9 +2816,11 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
         ),
       );
     } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString())),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
     } finally {
       if (mounted) setState(() => _testing = false);
     }
