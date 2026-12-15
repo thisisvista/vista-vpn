@@ -66,7 +66,8 @@ type ControllerConfig struct {
 	// Nil preserves the existing process-wide resolver behavior.
 	DialUpstream UpstreamDialer
 	// WarpOnly opens each TCP tunnel through DialUpstream without contacting
-	// Mozilla. UDP is deliberately unavailable in this mode.
+	// Mozilla. UDP is handled separately by RoutedOpener through the WARP
+	// SOCKS5 UDP association; this controller itself does not carry UDP.
 	WarpOnly bool
 	// OnUpstreamFailure may return a scoped route after a direct session
 	// rebuild fails. It is called only while the controller is still on its
