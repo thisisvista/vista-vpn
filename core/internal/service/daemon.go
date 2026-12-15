@@ -119,6 +119,7 @@ type Daemon struct {
 	devicesOnce  sync.Once
 	forceVerbose bool
 	store        *accounts.Store
+	usage        *usageRecorder
 	mgr          *accounts.Manager
 	pool         *proxy.AccountPool
 	// failover moves the upstream to another server of the location when
@@ -277,6 +278,7 @@ func NewDaemonWithAetherBinaryPath(paths DataPaths, forceVerbose bool, aetherBin
 		routing:      routingState{wake: make(chan struct{}, 1)},
 		forceVerbose: forceVerbose,
 		store:        store,
+		usage:        newUsageRecorder(paths.Usage),
 		mgr:          mgr,
 		pool:         proxy.NewAccountPool(store, mgr),
 		failover:     proxy.NewServerFailover(paths.Selection),
@@ -335,6 +337,7 @@ func (d *Daemon) Run() error {
 	d.applyRouting(d.config().Routing)
 	go d.runRoutingUpdates()
 	go d.watchNetwork()
+	go d.recordUsage()
 	d.superviseEngine()
 	d.CloseTunListener()
 	d.signInProxy.close()
@@ -427,6 +430,7 @@ func (d *Daemon) superviseEngine() {
 			case <-d.stop:
 				stopping = true
 			}
+			d.noteEngineUsage(engine)
 			d.mu.Lock()
 			d.engine = nil
 			d.mu.Unlock()
