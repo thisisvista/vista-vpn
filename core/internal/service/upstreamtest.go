@@ -1,11 +1,9 @@
 package service
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"io"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -103,7 +101,3 @@ func upstreamTestReason(err string) string {
 	return err
 }
 
-// Keep bufio and net referenced for compatibility with the probe's raw TCP
-// behavior in tests and future protocol-specific diagnostics.
-var _ = bufio.ErrInvalidUnreadByte
-var _ net.Conn
