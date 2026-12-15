@@ -626,6 +626,10 @@ func Load(path string) (cfg Config, created bool, err error) {
 		cfg.Proxy.AllowLocked = false
 		rewrite = true
 	}
+	if kind := upstreamScheme(cfg.Network.UpstreamProxy); kind != "" && cfg.Network.UpstreamProxyType == "" {
+		cfg.Network.UpstreamProxyType = kind
+		rewrite = true
+	}
 	cfg.Network.UpstreamProxy = CleanUpstreamProxy(cfg.Network.UpstreamProxy)
 	if cfg.Accounts.Order == nil {
 		cfg.Accounts.Order = []AccountRef{}
