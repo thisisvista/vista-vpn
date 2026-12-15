@@ -81,7 +81,7 @@ class _DataUsageViewState extends State<DataUsageView> {
   }
 
   String _bytes(int n) {
-    if (n < 1024) return n.toString() + ' B';
+    if (n < 1024) return '$n B';
     const units = ['KB', 'MB', 'GB', 'TB'];
     var value = n.toDouble();
     var i = -1;
@@ -89,7 +89,7 @@ class _DataUsageViewState extends State<DataUsageView> {
       value /= 1024;
       i++;
     } while (value >= 1024 && i < units.length - 1);
-    return value.toStringAsFixed(value >= 100 ? 0 : 1) + ' ' + units[i];
+    return '${value.toStringAsFixed(value >= 100 ? 0 : 1)} ${units[i]}';
   }
 
   @override
@@ -185,8 +185,7 @@ class _DataUsageViewState extends State<DataUsageView> {
   Widget _dayLine(String label, TrafficUsageBytes bytes) => Row(
     children: [
       Expanded(child: Text(label)),
-      Text((_fa ? 'دریافت ' : 'Down ') + _bytes(bytes.down) +
-          '  ·  ' + (_fa ? 'ارسال ' : 'Up ') + _bytes(bytes.up)),
+      Text('${_fa ? 'دریافت ' : 'Down '}${_bytes(bytes.down)}  ·  ${_fa ? 'ارسال ' : 'Up '}${_bytes(bytes.up)}'),
     ],
   );
 }
