@@ -65,14 +65,14 @@ func testHTTPProxy(t *testing.T, user, pass string) string {
 				defer c.Close()
 				_ = c.SetDeadline(time.Now().Add(5*time.Second))
 				reader := bufio.NewReader(c)
-				line, err := reader.ReadString('\\n')
+				line, err := reader.ReadString('\n')
 				if err != nil || !strings.HasPrefix(line, "CONNECT ") { return }
 				host := strings.TrimSpace(strings.TrimPrefix(line, "CONNECT "))
 				auth := ""
 				for {
-					header, err := reader.ReadString('\\n')
+					header, err := reader.ReadString('\n')
 					if err != nil { return }
-					if header == "\\r\\n" || header == "\\n" { break }
+					if header == "\r\n" || header == "\n" { break }
 					if strings.HasPrefix(strings.ToLower(header), "proxy-authorization:") {
 						auth = strings.TrimSpace(strings.SplitN(header, ":", 2)[1])
 					}
@@ -85,7 +85,7 @@ func testHTTPProxy(t *testing.T, user, pass string) string {
 					_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\\r\\nContent-Length: 0\\r\\n\\r\\n")
 					return
 				}
-				_, _ = io.WriteString(c, "HTTP/1.1 200 Connection established\\r\\n\\r\\n"+host+"\\n")
+				_, _ = io.WriteString(c, "HTTP/1.1 200 Connection established\\r\\n\\r\\n"+host+"\n")
 			}(c)
 		}
 	}()
