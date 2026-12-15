@@ -695,9 +695,14 @@ func (proxyForward) DialContext(ctx context.Context, network, address string) (n
 
 // SetUpstreamProxy installs SOCKS5, HTTP CONNECT, or automatic protocol detection.
 func SetUpstreamProxy(kind, address, username, password string) error {
-	if address == "" { upstream.Store(nil); return nil }
+	if address == "" {
+		upstream.Store(nil)
+		return nil
+	}
 	dial, err := NewProxyDialer(kind, address, username, password)
-	if err != nil { return err }
+	if err != nil {
+		return err
+	}
 	upstream.Store(&upstreamProxy{address: address, dial: dial})
 	return nil
 }
@@ -719,11 +724,17 @@ func NewProxyDialer(kind, address, username, password string) (proxy.ContextDial
 
 func socks5Dialer(address, username, password string) (proxy.ContextDialer, error) {
 	var auth *proxy.Auth
-	if username != "" { auth = &proxy.Auth{User: username, Password: password} }
+	if username != "" {
+		auth = &proxy.Auth{User: username, Password: password}
+	}
 	d, err := proxy.SOCKS5("tcp", address, auth, proxyForward{})
-	if err != nil { return nil, err }
+	if err != nil {
+		return nil, err
+	}
 	dial, ok := d.(proxy.ContextDialer)
-	if !ok { return nil, errors.New("the SOCKS5 dialer cannot take a context") }
+	if !ok {
+		return nil, errors.New("the SOCKS5 dialer cannot take a context")
+	}
 	return dial, nil
 }
 
