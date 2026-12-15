@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"sync/atomic"
@@ -89,7 +90,7 @@ func probeSOCKS5(ctx context.Context, address, username string) (bool, error) {
 	// request line that never comes.
 	_ = conn.SetReadDeadline(time.Now().Add(socksAnswerWait))
 	answer := make([]byte, 2)
-	if _, err := conn.Read(answer); err != nil {
+	if _, err := io.ReadFull(conn, answer); err != nil {
 		return answeredNot(err)
 	}
 	return answer[0] == 5, nil
