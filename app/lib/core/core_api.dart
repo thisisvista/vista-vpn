@@ -246,6 +246,11 @@ class CoreApi {
     await _json('POST', '/api/test', const {}, _slow),
   );
 
+  /// Tests the active WARP tunnel with a real Cloudflare trace request.
+  Future<WarpTest> warpTest() async => WarpTest.fromJson(
+    await _json('POST', '/api/warp/test', const {}, _slow),
+  );
+
   /// Measures the delay again; [status] shows it.
   Future<void> delay() => _json('POST', '/api/delay', const {}, _slow);
 

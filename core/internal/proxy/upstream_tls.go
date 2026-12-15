@@ -12,7 +12,6 @@ import (
 	utls "github.com/refraction-networking/utls"
 
 	"github.com/thisisvista/vista-vpn/core/internal/firefoxtls"
-	"github.com/thisisvista/vista-vpn/core/internal/hellosplit"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 )
 
@@ -122,20 +121,7 @@ func upstreamHandshake(ctx context.Context, proxyHost, name string, shake func(c
 }
 
 func upstreamHandshakeWithDialer(ctx context.Context, proxyHost, name string, shake func(context.Context, net.Conn, string) (net.Conn, error), dialer UpstreamDialer) (net.Conn, *watchedConn, error) {
-	dialed, err := dialUpstreamWith(ctx, proxyHost, dialer)
-	if err != nil {
-		return nil, nil, err
-	}
-	raw := newWatchedConn(hellosplit.Wrap(dialed))
-	conn, err := shake(ctx, raw, name)
-	if err != nil {
-		_ = raw.Close()
-		if errors.Is(err, errProxyHTTP2Unavailable) || errors.Is(err, errProxyHTTP1Unavailable) {
-			return nil, nil, err
-		}
-		return nil, nil, &upstreamHandshakeError{err}
-	}
-	return conn, raw, nil
+	return upstreamHandshakeWithSpares(ctx, proxyHost, name, shake, dialer)
 }
 
 // dialUpstreamTLS connects to proxyHost and completes TLS with proxyURL's name,

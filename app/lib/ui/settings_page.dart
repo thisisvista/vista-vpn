@@ -80,6 +80,7 @@ enum SettingsSection {
   connection,
   relay,
   upstreamProxy,
+  edge,
   fragment,
   dns,
   routing,
@@ -124,6 +125,7 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       (SettingsSection.relay, Icons.cloud_outlined, l.apiRelay),
       (SettingsSection.fragment, Icons.content_cut_rounded, l.tlsFragment),
       (SettingsSection.upstreamProxy, Icons.lan_outlined, l.upstreamProxy),
+      (SettingsSection.edge, Icons.alt_route_rounded, l.localeName.startsWith('fa') ? 'Edge سفارشی' : 'Custom Edge'),
     ],
   ),
   // The app's port and the web dashboard: computers only.
@@ -423,6 +425,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 SettingsSection.connection => _connection(l),
                 SettingsSection.relay => _bypass(l),
                 SettingsSection.upstreamProxy => _upstreamProxy(l),
+                SettingsSection.edge => _edge(l),
                 SettingsSection.fragment => _fragment(l),
                 SettingsSection.routing => _routing(l),
                 SettingsSection.tun => _tun(l),
@@ -490,10 +493,206 @@ class _SettingsPageState extends State<SettingsPage> {
             padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
             child: Text(
               l.localeName.startsWith('fa')
-                  ? 'حالت خودکار فعاله: Vista اول اتصال مستقیم رو امتحان می‌کنه و اگر برقرار نشه، خودش WARP رو فعال می‌کنه. نیازی به تنظیم دستی نیست.'
-                  : 'Automatic mode is on: Vista tries Direct first and starts WARP itself if the direct connection fails. No manual setup is needed.',
+                  ? 'حالت اتصال WARP را انتخاب کن. حالت خودکار اول اتصال مستقیم را امتحان می‌کند و در صورت نیاز سراغ WARP می‌رود.'
+                  : 'Choose how WARP is used. Automatic tries Direct first and switches to WARP when needed.',
               style: Theme.of(context).textTheme.bodySmall,
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _Choice<String>(
+              icon: Icons.route_rounded,
+              title: l.localeName.startsWith('fa') ? 'حالت WARP' : 'WARP mode',
+              value: _str(['warp', 'mode']).isEmpty ? 'fallback' : _str(['warp', 'mode']),
+              onChanged: _saving
+                  ? null
+                  : (v) async {
+                      if (v == 'only') {
+                        final fa = l.localeName.startsWith('fa');
+                        final yes = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            icon: const Icon(Icons.warning_amber_rounded),
+                            title: Text(fa ? 'WARP فقط' : 'WARP only'),
+                            content: Text(
+                              fa
+                                  ? 'در این حالت، ترافیک TCP و UDP به‌طور پیش‌فرض از WARP عبور می‌کند و موزیلا استفاده نمی‌شود؛ قوانین Direct و Block همچنان اعمال می‌شوند. فقط وقتی فعالش کن که سرویس موزیلا در دسترس نیست.'
+                                  : 'By default, TCP and UDP traffic use WARP without Mozilla. Direct and Block rules still apply. Use it only when Mozilla is unreachable.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                child: Text(fa ? 'انصراف' : 'Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: Text(fa ? 'فعال کن' : 'Enable'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (yes != true || !mounted) return;
+                      }
+                      await _save({['warp', 'mode']: v});
+                    },
+              options: [
+                ('fallback', l.localeName.startsWith('fa') ? 'خودکار (فقط هنگام نیاز)' : 'Automatic (only when needed)', null),
+                ('always', l.localeName.startsWith('fa') ? 'همیشه از طریق WARP' : 'Always through WARP', null),
+                ('only', l.localeName.startsWith('fa') ? 'فقط WARP (بدون موزیلا)' : 'WARP only (no Mozilla)', null),
+                ('off', l.localeName.startsWith('fa') ? 'خاموش' : 'Off', null),
+              ],
+            ),
+          ),
+          ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+            title: Text(
+              l.localeName.startsWith('fa') ? 'تنظیمات پیشرفته WARP' : 'Advanced WARP settings',
+            ),
+            subtitle: Text(
+              l.localeName.startsWith('fa')
+                  ? 'اختیاری؛ حالت خودکار برای بیشتر شبکه‌ها مناسب است.'
+                  : 'Optional; automatic settings are recommended for most networks.',
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              _TextSetting(
+                label: 'SNI',
+                hint: l.localeName.startsWith('fa')
+                    ? 'نام میزبان برای اتصال TLS؛ خالی = خودکار'
+                    : 'TLS server name; empty = automatic',
+                value: _str(['warp', 'sni']),
+                onSave: (v) => _save({['warp', 'sni']: v.trim()}),
+              ),
+              if (_core.status?.warp?.sniNames case final names? when names.isNotEmpty) ...[
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    l.localeName.startsWith('fa') ? 'SNIهای پیشنهادی' : 'Suggested SNI names',
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final name in names)
+                      FilterChip(
+                        label: Text(name),
+                        selected: _str(['warp', 'sni']) == name,
+                        onSelected: _saving ? null : (_) => _save({['warp', 'sni']: name}),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
+              _TextSetting(
+                label: l.localeName.startsWith('fa') ? 'Endpoint (IP:Port)' : 'Endpoint (IP:Port)',
+                hint: l.localeName.startsWith('fa')
+                    ? 'دروازه مشخص؛ خالی = جست‌وجوی خودکار'
+                    : 'Specific gateway; empty = automatic discovery',
+                value: _str(['warp', 'endpoint']),
+                onSave: (v) => _save({['warp', 'endpoint']: v.trim()}),
+              ),
+              const SizedBox(height: 8),
+              _Choice<String>(
+                icon: Icons.swap_horiz_rounded,
+                title: l.localeName.startsWith('fa') ? 'نسخه IP' : 'IP version',
+                value: _str(['warp', 'ip']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'ip']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'خودکار' : 'Automatic', null),
+                  ('v4', 'IPv4', null),
+                  ('v6', 'IPv6', null),
+                  ('both', l.localeName.startsWith('fa') ? 'هر دو' : 'Both', null),
+                ],
+              ),
+              _Choice<String>(
+                icon: Icons.fingerprint_rounded,
+                title: l.localeName.startsWith('fa') ? 'اثر انگشت TLS' : 'TLS fingerprint',
+                value: _str(['warp', 'fingerprint']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'fingerprint']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'پیش‌فرض موتور' : 'Engine default', null),
+                  ('chrome', 'Chrome', null),
+                  ('firefox', 'Firefox', null),
+                ],
+              ),
+              _Choice<String>(
+                icon: Icons.alt_route_rounded,
+                title: l.localeName.startsWith('fa') ? 'روش اتصال به دروازه' : 'Gateway connection way',
+                value: _str(['warp', 'way']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'way']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'خودکار' : 'Auto', null),
+                  ('sni', 'SNI', null),
+                  ('plain', 'Plain', null),
+                  ('fragment', 'Fragment', null),
+                  ('fragment-fine', l.localeName.startsWith('fa') ? 'Fragment دقیق (کند)' : 'Fine fragment (slow)', null),
+                ],
+              ),
+              _Choice<String>(
+                icon: Icons.speed_rounded,
+                title: l.localeName.startsWith('fa') ? 'روش جست‌وجو' : 'Gateway scan',
+                value: _str(['warp', 'scan']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'scan']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'پیش‌فرض' : 'Default', null),
+                  ('turbo', 'Turbo', null),
+                  ('balanced', 'Balanced', null),
+                  ('thorough', 'Thorough', null),
+                  ('verified', 'Verified', null),
+                  ('ironclad', 'Ironclad', null),
+                ],
+              ),
+              _TextSetting(
+                label: 'MTU',
+                hint: '576–1500; 0 or empty = automatic',
+                value: (_get(['warp', 'mtu'])?.toString() ?? ''),
+                validator: (v) {
+                  if (v.trim().isEmpty || v.trim() == '0') return null;
+                  final n = int.tryParse(v.trim());
+                  return n != null && n >= 576 && n <= 1500
+                      ? null
+                      : (l.localeName.startsWith('fa')
+                          ? 'مقدار باید بین ۵۷۶ تا ۱۵۰۰ باشد.'
+                          : 'Enter a value from 576 to 1500.');
+                },
+                onSave: (v) => _save({['warp', 'mtu']: int.tryParse(v.trim()) ?? 0}),
+              ),
+              _Choice<String>(
+                icon: Icons.network_check_rounded,
+                title: l.localeName.startsWith('fa') ? 'انتقال WARP' : 'WARP transport',
+                value: _str(['warp', 'transport']),
+                onChanged: _saving
+                    ? null
+                    : (v) => _save({
+                        ['warp', 'transport']: v,
+                        ['warp', 'noize']: v == 'h3' ? _str(['warp', 'noize']) : '',
+                      }),
+                options: [
+                  ('', 'Default (HTTP/2)', null),
+                  ('h2', 'HTTP/2', null),
+                  ('h3', 'HTTP/3', null),
+                ],
+              ),
+              if (_str(['warp', 'transport']) == 'h3')
+                _Choice<String>(
+                  icon: Icons.tune_rounded,
+                  title: 'QUIC Noize',
+                  value: _str(['warp', 'noize']),
+                  onChanged: _saving ? null : (v) => _save({['warp', 'noize']: v}),
+                  options: [
+                    ('', 'Default', null),
+                    ('off', 'Off', null),
+                    ('light', 'Light', null),
+                    ('firewall', 'Firewall', null),
+                    ('balanced', 'Balanced', null),
+                    ('gfw', 'GFW', null),
+                    ('aggressive', 'Aggressive', null),
+                  ],
+                ),
+            ],
           ),
           if (_core.status?.warp case final warp?) ...[
             Padding(
@@ -505,7 +704,7 @@ class _SettingsPageState extends State<SettingsPage> {
                         ? Icons.check_circle_rounded
                         : warp.state == 'error'
                         ? Icons.error_outline_rounded
-                        : warp.state == 'starting'
+                        : (warp.state == 'starting' || warp.state == 'connecting')
                         ? Icons.sync_rounded
                         : Icons.info_outline_rounded,
                     size: 18,
@@ -521,16 +720,38 @@ class _SettingsPageState extends State<SettingsPage> {
                       l.localeName.startsWith('fa')
                           ? switch (warp.state) {
                               'starting' => 'در حال آماده‌سازی WARP…',
-                              'ready' => 'WARP آماده است؛ اتصال مستقیم هنوز در اولویته.',
-                              'active' => 'اتصال از مسیر WARP فعاله.',
-                              'error' => 'آماده‌سازی WARP ناموفق بود؛ اتصال مستقیم همچنان امتحان می‌شه.',
+                              'connecting' => 'تونل WARP در حال برقراری اتصاله…',
+                              'ready' => warp.mode == 'only'
+                                  ? 'WARP آماده است؛ ترافیک پیش‌فرض TCP و UDP از این مسیر عبور می‌کند.'
+                                  : warp.mode == 'always'
+                                  ? 'WARP آماده است؛ اتصال موزیلا از مسیر WARP انجام می‌شود.'
+                                  : 'WARP آماده است؛ اتصال مستقیم هنوز در اولویته.',
+                              'active' => warp.mode == 'only'
+                                  ? 'اتصال فقط از مسیر WARP فعاله؛ ترافیک پیش‌فرض TCP و UDP از این مسیر عبور می‌کنه.'
+                                  : warp.mode == 'always'
+                                  ? 'اتصال موزیلا از مسیر WARP فعاله.'
+                                  : 'اتصال از مسیر WARP فعاله.',
+                              'error' => warp.mode == 'fallback'
+                                  ? 'آماده‌سازی WARP ناموفق بود؛ اتصال مستقیم همچنان امتحان می‌شه.'
+                                  : 'آماده‌سازی WARP ناموفق بود؛ اتصال برقرار نمی‌شود.',
                               _ => 'WARP هنوز شروع نشده است.',
                             }
                           : switch (warp.state) {
                               'starting' => 'Preparing WARP…',
-                              'ready' => 'WARP is ready; Direct remains preferred.',
-                              'active' => 'WARP route is active.',
-                              'error' => 'WARP could not start; Direct is still attempted.',
+                              'connecting' => 'WARP tunnel is connecting…',
+                              'ready' => warp.mode == 'only'
+                                  ? 'WARP is ready; default TCP and UDP traffic use this route.'
+                                  : warp.mode == 'always'
+                                  ? 'WARP is ready; Mozilla connections use WARP.'
+                                  : 'WARP is ready; Direct remains preferred.',
+                              'active' => warp.mode == 'only'
+                                  ? 'WARP-only is active; default TCP and UDP traffic use WARP.'
+                                  : warp.mode == 'always'
+                                  ? 'Mozilla connections are using WARP.'
+                                  : 'WARP route is active.',
+                              'error' => warp.mode == 'fallback'
+                                  ? 'WARP could not start; Direct is still attempted.'
+                                  : 'WARP could not start; the connection is unavailable.',
                               _ => 'WARP has not started yet.',
                             },
                       style: Theme.of(context).textTheme.bodySmall,
@@ -539,7 +760,20 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
+            if (warp.sni.isNotEmpty)
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 8),
+                child: Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    'SNI: ${warp.sni}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ),
           ],
+          if (_core.status?.warp case final warp? when warp.ready || warp.active)
+            _WarpTest(core: _core),
         ],
       ),
     );
@@ -912,6 +1146,73 @@ class _SettingsPageState extends State<SettingsPage> {
     }),
   );
 
+  /// Custom routing to a known edge, plus automatic per-network spare discovery.
+  Widget _edge(AppLocalizations l) {
+    final fa = l.localeName.startsWith('fa');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Panel(
+          title: fa ? 'Edge سفارشی' : 'Custom Edge',
+          icon: Icons.alt_route_rounded,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 12),
+                child: Text(
+                  fa
+                      ? 'اگر یک IP یا بازهٔ CIDR مشخص برای سرور پیشنهادی موزیلا داری، اینجا وارد کن. نام اصلی سرور برای SNI و بررسی گواهی TLS حفظ می‌شود.'
+                      : 'Enter a known IP address or CIDR range for Mozilla’s recommended server. The original hostname remains in use for TLS SNI and certificate verification.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 16),
+                child: _TextSetting(
+                  label: fa ? 'IP یا CIDR' : 'IP address or CIDR',
+                  hint: '23.235.42.141  •  23.235.42.0/24',
+                  value: _str(['network', 'edge']),
+                  validator: (raw) {
+                    final value = raw.trim();
+                    if (value.isEmpty) return null;
+                    final parts = value.split('/');
+                    if (parts.length > 2) return fa ? 'IP یا CIDR معتبر نیست' : 'Enter a valid IP or CIDR range';
+                    final address = InternetAddress.tryParse(parts.first);
+                    if (address == null) return fa ? 'IP معتبر نیست' : 'Enter a valid IP address';
+                    if (parts.length == 1) return null;
+                    final prefix = int.tryParse(parts.last);
+                    final maxBits = address.type == InternetAddressType.IPv4 ? 32 : 128;
+                    return prefix != null && prefix >= 0 && prefix <= maxBits
+                        ? null
+                        : (fa ? 'طول پیشوند CIDR معتبر نیست' : 'Invalid CIDR prefix length');
+                  },
+                  onSave: (value) => _save({
+                    ['network', 'edge']: value.trim(),
+                  }),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Panel(
+          title: fa ? 'Spare Edge خودکار' : 'Automatic Spare Edge',
+          icon: Icons.autorenew_rounded,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 16),
+            child: Text(
+              fa
+                  ? 'اگر آدرس اصلی سرور پاسخ ندهد، ویستا در پس‌زمینه چند آدرس جایگزین را بررسی می‌کند. فقط آدرس‌هایی ذخیره می‌شوند که هم TLS معتبر و هم تبادل واقعی HTTP/2 را با موفقیت بگذرانند. نتیجه‌ها جداگانه برای هر شبکه نگهداری می‌شوند.'
+                  : 'When the server’s own address fails, Vista checks a bounded set of spare addresses in the background. It saves only addresses that pass both verified TLS and a real HTTP/2 data round trip. Results are kept separately for each network.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   /// How the TLS connections to Mozilla and the relay start, for a network
   /// that filters by server name (network.hello_split).
   Widget _fragment(AppLocalizations l) {
@@ -1070,6 +1371,8 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         const SizedBox(height: 16),
+        _routingWarp(l),
+        const SizedBox(height: 16),
         Panel(
           title: l.routingLists,
           icon: Icons.public_rounded,
@@ -1088,6 +1391,99 @@ class _SettingsPageState extends State<SettingsPage> {
           title: l.testDestination,
           icon: Icons.science_outlined,
           child: _DestinationTest(core: _core),
+        ),
+      ],
+    );
+  }
+
+
+  /// Service and custom destination routing through WARP alone, and
+  /// destinations that must always stay on Mozilla's proxy.
+  Widget _routingWarp(AppLocalizations l) {
+    final fa = l.localeName.startsWith('fa');
+    const serviceIds = ['telegram', 'instagram', 'whatsapp', 'youtube'];
+    final services = _list(['routing', 'warp_services']);
+    String serviceName(String id) => switch (id) {
+      'telegram' => 'Telegram',
+      'instagram' => 'Instagram',
+      'whatsapp' => 'WhatsApp',
+      _ => 'YouTube',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Panel(
+          title: fa ? 'مسیردهی از طریق WARP' : 'Route through WARP',
+          icon: Icons.public_rounded,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                fa
+                    ? 'این سرویس‌ها هنگام فعال بودن تونل WARP مستقیماً از خروجی WARP عبور می‌کنند و از پراکسی موزیلا رد نمی‌شوند.'
+                    : 'When the WARP tunnel is active, selected services use WARP directly instead of Mozilla.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final id in serviceIds)
+                    FilterChip(
+                      label: Text(serviceName(id)),
+                      selected: services.contains(id),
+                      onSelected: _saving
+                          ? null
+                          : (on) => _save({
+                              ['routing', 'warp_services']: [
+                                for (final service in serviceIds)
+                                  if (service == id ? on : services.contains(service)) service,
+                              ],
+                            }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              _TextSetting(
+                label: fa ? 'قوانین سفارشی WARP' : 'Custom WARP rules',
+                hint: fa
+                    ? 'هر دامنه یا IP در یک خط؛ نمونه: domain:example.com'
+                    : 'One domain or IP rule per line; e.g. domain:example.com',
+                value: _list(['routing', 'warp']).join('\n'),
+                multiline: true,
+                onSave: (v) => _save({['routing', 'warp']: _lines(v)}),
+              ),
+              const Divider(height: 24),
+              _Row(
+                icon: Icons.swap_horiz_rounded,
+                label: fa ? 'پورت‌های خارج از پوشش موزیلا' : 'Other ports through WARP',
+                value: fa
+                    ? 'تماس، بازی، ایمیل و پورت‌های دیگر'
+                    : 'Calls, games, email and other non-Mozilla ports',
+                child: Switch(
+                  value: _get(['routing', 'warp_other_ports']) != false,
+                  onChanged: _saving
+                      ? null
+                      : (v) => _save({['routing', 'warp_other_ports']: v}),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Panel(
+          title: fa ? 'همیشه از پراکسی موزیلا' : 'Always through Mozilla proxy',
+          icon: Icons.lock_outline_rounded,
+          child: _TextSetting(
+            label: fa ? 'قوانین پراکسی' : 'Always-proxy rules',
+            hint: fa
+                ? 'این قوانین بر قوانین مستقیم و WARP اولویت دارند.'
+                : 'These rules take priority over Direct and WARP rules.',
+            value: _list(['routing', 'proxy']).join('\n'),
+            multiline: true,
+            onSave: (v) => _save({['routing', 'proxy']: _lines(v)}),
+          ),
         ),
       ],
     );
@@ -3067,6 +3463,108 @@ class _DnsResultRow extends StatelessWidget {
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// A one-tap live check that verifies traffic really exits through WARP.
+class _WarpTest extends StatefulWidget {
+  const _WarpTest({required this.core});
+
+  final CoreController core;
+
+  @override
+  State<_WarpTest> createState() => _WarpTestState();
+}
+
+class _WarpTestState extends State<_WarpTest> {
+  bool _testing = false;
+  WarpTest? _result;
+  String _error = '';
+
+  Future<void> _run() async {
+    setState(() {
+      _testing = true;
+      _result = null;
+      _error = '';
+    });
+    try {
+      final result = await widget.core.call((api) => api.warpTest());
+      if (!mounted) return;
+      setState(() {
+        _result = result.ok ? result : null;
+        _error = result.ok ? '' : result.error;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fa = AppLocalizations.of(context).localeName.startsWith('fa');
+    final result = _result;
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _testing ? null : _run,
+            icon: _testing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.speed_rounded),
+            label: Text(
+              _testing
+                  ? (fa ? 'در حال تست مسیر WARP…' : 'Testing WARP route…')
+                  : (fa ? 'تست واقعی اتصال WARP' : 'Test WARP connection'),
+            ),
+          ),
+          if (result != null || _error.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: result != null
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          fa ? 'اتصال WARP تأیید شد' : 'WARP connection verified',
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text([
+                          if (result.ms > 0) '${result.ms} ms',
+                          if (result.country.isNotEmpty) result.country,
+                          if (result.colo.isNotEmpty) 'Cloudflare ${result.colo}',
+                          if (result.ip.isNotEmpty) result.ip,
+                        ].join(' · ')),
+                      ],
+                    )
+                  : Text(
+                      _error.isEmpty
+                          ? (fa ? 'تست WARP ناموفق بود.' : 'WARP test failed.')
+                          : _error,
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+            ),
+          ],
         ],
       ),
     );

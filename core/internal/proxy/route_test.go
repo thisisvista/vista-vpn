@@ -26,6 +26,105 @@ func (o *countingOpener) OpenTunnel(string) (net.Conn, error) {
 	return a, nil
 }
 
+type recordingTunnelOpener struct {
+	opened []string
+}
+
+func (o *recordingTunnelOpener) OpenTunnel(authority string) (net.Conn, error) {
+	o.opened = append(o.opened, authority)
+	a, b := net.Pipe()
+	_ = b.Close()
+	return a, nil
+}
+
+func TestWarpOnlyUsesRawDestinationsWithoutMozillaOrDirectPush(t *testing.T) {
+	upstream := &recordingTunnelOpener{}
+	routed := NewRoutedOpener(upstream)
+	var directCalls atomic.Int32
+	routed.dial = func(context.Context, string, string) (net.Conn, error) {
+		directCalls.Add(1)
+		a, b := net.Pipe()
+		_ = b.Close()
+		return a, nil
+	}
+	routed.SetWarpOnly(true)
+
+	for _, target := range []string{"example.com:443", "1.1.1.1:53", "mtalk.google.com:5228"} {
+		conn, err := routed.OpenTunnel(target)
+		if err != nil {
+			t.Fatalf("%s: %v", target, err)
+		}
+		_ = conn.Close()
+	}
+	want := []string{"example.com:443", "1.1.1.1:53", "mtalk.google.com:5228"}
+	if !slices.Equal(upstream.opened, want) {
+		t.Fatalf("WARP-only destinations = %v, want raw targets %v", upstream.opened, want)
+	}
+	if directCalls.Load() != 0 {
+		t.Fatalf("WARP-only mode used the direct route %d times", directCalls.Load())
+	}
+}
+
+func TestWarpOnlyRoutesUDPThroughAetherAndHonorsRules(t *testing.T) {
+	upstream := &recordingTunnelOpener{}
+	routed := NewRoutedOpener(upstream)
+	defer routed.Close()
+	var warpOpened atomic.Int32
+	var directOpened atomic.Int32
+	routed.dial = func(context.Context, string, string) (net.Conn, error) {
+		directOpened.Add(1)
+		a, b := net.Pipe()
+		_ = b.Close()
+		return a, nil
+	}
+	routed.SetWarpOnly(true)
+	// WARP-only must carry all UDP even when the optional "other ports"
+	// setting is disabled for ordinary WARP fallback mode.
+	routed.SetWarpOtherPorts(false)
+	routed.SetWarpUDP(func(context.Context, string) (UDPTunnel, error) {
+		warpOpened.Add(1)
+		return emptyRouteTestUDPTunnel{}, nil
+	}, true, func() bool { return true })
+	router, err := routing.New(routing.Config{
+		Direct: []string{"domain:direct.test"},
+		Block:  []string{"domain:blocked.test"},
+		Proxy:  []string{"domain:mozilla.test"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	routed.SetRouter(router)
+
+	for _, target := range []string{"example.test:53", "example.test:19302"} {
+		tunnel, err := routed.OpenUDP(target, "")
+		if err != nil {
+			t.Fatalf("%s should use WARP UDP: %v", target, err)
+		}
+		_ = tunnel.Close()
+	}
+	if got := warpOpened.Load(); got != 2 {
+		t.Fatalf("Aether opened %d UDP tunnels, want 2", got)
+	}
+
+	direct, err := routed.OpenUDP("direct.test:3478", "")
+	if err != nil {
+		t.Fatalf("explicit Direct UDP rule: %v", err)
+	}
+	_ = direct.Close()
+	if got := directOpened.Load(); got != 1 {
+		t.Fatalf("direct UDP dials = %d, want 1", got)
+	}
+	if _, err := routed.OpenUDP("blocked.test:3478", ""); !errors.Is(err, ErrBlockedByRule) {
+		t.Fatalf("explicit Block UDP rule: %v", err)
+	}
+	if _, err := routed.OpenUDP("mozilla.test:3478", ""); !errors.Is(err, ErrUDPPort) {
+		t.Fatalf("explicit Mozilla UDP rule must fail closed without Mozilla: %v", err)
+	}
+	if got := upstream.opened; len(got) != 0 {
+		t.Fatalf("WARP-only UDP unexpectedly reached Mozilla: %v", got)
+	}
+}
+
 // With routing off, or its lists not loaded, the local network still goes
 // directly and the rest through Mozilla; a rule that blocks an address wins.
 func TestLocalAddressesGoDirectly(t *testing.T) {

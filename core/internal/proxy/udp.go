@@ -200,6 +200,9 @@ func (u *udpUpstream) close() {
 // current server, with the current pass; a pass the proxy refuses is
 // replaced as for a TCP tunnel.
 func (c *Controller) OpenUDP(authority, _ string) (UDPTunnel, error) {
+	if c.warpOnly {
+		return nil, errors.New("UDP is not carried in WARP-only mode")
+	}
 	host, port, err := net.SplitHostPort(authority)
 	if err != nil {
 		return nil, err
@@ -355,7 +358,9 @@ func (o *RoutedOpener) OpenUDP(authority, clientKey string) (UDPTunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch o.decide(host) {
+	decision := o.decide(host)
+	pinned := decision.Action == routing.Proxy && decision.Rule != ""
+	switch decision.Action {
 	case routing.Direct:
 		o.direct.Add(1)
 		logx.Debug("route direct target=%s udp", logx.Target(authority))
@@ -379,19 +384,31 @@ func (o *RoutedOpener) OpenUDP(authority, clientKey string) (UDPTunnel, error) {
 		logx.Debug("route blocked target=%s udp", logx.Target(authority))
 		return nil, ErrBlockedByRule
 	}
-	o.proxied.Add(1)
-	if port == DNSPort && o.exchange != nil {
+	if port == DNSPort && o.exchange != nil && !o.warpOnly.Load() {
+		o.proxied.Add(1)
 		return countedUDPTunnel{UDPTunnel: newDNSUDPTunnel(o.exchange), up: &o.meter.up, down: &o.meter.down, route: RouteVPN}, nil
 	}
-	if warp := o.warpUDP.Load(); warp != nil && (warp.active == nil || warp.active()) && (warp.all || !UDPPortAllowed(port)) {
+	warp := o.warpUDP.Load()
+	warpActive := warp != nil && (warp.active == nil || warp.active())
+	if decision.Action == routing.Warp && warpActive {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		tunnel, warpErr := warp.open(ctx, authority)
+		cancel()
+		if warpErr == nil {
+			return countedUDPTunnel{UDPTunnel: tunnel, up: &o.meter.up, down: &o.meter.down, route: RouteWarp}, nil
+		}
+		logx.Debug("route WARP failed; falling back to Mozilla target=%s udp err=%s", logx.Target(authority), logx.Err(warpErr))
+	}
+	if warpActive && !pinned && (warp.all || (!o.warpOtherPortsOff.Load() && !UDPPortAllowed(port))) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
-		tunnel, err := warp.open(ctx, authority)
-		if err != nil {
-			return nil, err
+		tunnel, warpErr := warp.open(ctx, authority)
+		if warpErr != nil {
+			return nil, &WarpError{Err: warpErr}
 		}
-		return countedUDPTunnel{UDPTunnel: tunnel, up: &o.meter.up, down: &o.meter.down, route: RouteVPN}, nil
+		return countedUDPTunnel{UDPTunnel: tunnel, up: &o.meter.up, down: &o.meter.down, route: RouteWarp}, nil
 	}
+	o.proxied.Add(1)
 	if !UDPPortAllowed(port) {
 		return nil, ErrUDPPort
 	}

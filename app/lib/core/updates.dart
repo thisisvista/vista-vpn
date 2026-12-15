@@ -351,8 +351,11 @@ abstract final class Updates {
   }
 
   static Future<void> _due() async {
-    final last = _settings?.updateCheckedAt;
-    if (last != null && DateTime.now().difference(last) < every) return;
+    final settings = _settings;
+    if (settings != null &&
+        !checkDue(settings.updateCheckedAt, settings.updateCheckedBy, DateTime.now())) {
+      return;
+    }
     try {
       found(
         await checkForUpdate(
@@ -364,6 +367,16 @@ abstract final class Updates {
       // No network, or GitHub not reachable: the next hour tries again.
     }
   }
+
+  /// Whether the daily look is due: a day after the last one, or at once
+  /// when another version (the one this update replaced) made it.
+  @visibleForTesting
+  static bool checkDue(
+    DateTime? last,
+    String by,
+    DateTime now, {
+    String version = appVersion,
+  }) => last == null || by != version || now.difference(last) >= every;
 
   /// The result of a look that worked, here or on the About page: a newer
   /// [release], or null when this version is the newest.
@@ -390,6 +403,9 @@ abstract final class Updates {
       updateCheckedAt: android && check == UpdateCheck.manual
           ? null
           : DateTime.now(),
+      updateCheckedBy: android && check == UpdateCheck.manual
+          ? null
+          : appVersion,
       updateVersion: release?.version ?? '',
       updateUrl: release?.url ?? '',
       updateDetails: release?.toJson() ?? const {},

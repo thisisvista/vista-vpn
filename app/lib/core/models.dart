@@ -433,12 +433,37 @@ class WarpState {
     : mode = _str(j['mode']),
       state = _str(j['state']),
       ready = _bool(j['ready']),
-      active = _bool(j['active']);
+      active = _bool(j['active']),
+      sni = _str(j['sni']),
+      sniNames = [
+        for (final name in (j['sni_names'] as List<Object?>? ?? const []))
+          _str(name),
+      ];
 
   final String mode;
   final String state;
   final bool ready;
   final bool active;
+  final String sni;
+  final List<String> sniNames;
+}
+
+/// Result of a live Cloudflare trace through the active WARP tunnel.
+class WarpTest {
+  WarpTest.fromJson(Map<String, Object?> j)
+    : ok = _bool(j['ok']),
+      ms = _int(j['ms']),
+      ip = _str(j['ip']),
+      colo = _str(j['colo']),
+      country = _str(j['country']),
+      error = _str(j['error']);
+
+  final bool ok;
+  final int ms;
+  final String ip;
+  final String colo;
+  final String country;
+  final String error;
 }
 
 /// `GET /api/status`.
@@ -498,6 +523,7 @@ class CoreStatus {
         final m? => WarpState.fromJson(m),
         null => null,
       },
+      warpAvailable = _bool(j['warp_available']),
       update = switch (_mapOrNull(j['update'])) {
         final m? => UpdateState.fromJson(m),
         null => null,
@@ -546,6 +572,7 @@ class CoreStatus {
   final bool tunSupported;
   final TunState? tun;
   final WarpState? warp;
+  final bool warpAvailable;
 
   bool get tunMode => systemProxy == 'tun';
 

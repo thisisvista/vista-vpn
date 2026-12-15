@@ -18,6 +18,7 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/guardian"
 	"github.com/thisisvista/vista-vpn/core/internal/hellosplit"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 	"github.com/thisisvista/vista-vpn/core/internal/resolver"
 )
 
@@ -66,6 +67,9 @@ func configureDNS(cfg config.DNS) error {
 // relay's name with Encrypted Client Hello (echDialer).
 func configureAPIRelay(n config.Network) error {
 	hellosplit.Set(n.HelloSplit)
+	if err := proxy.SetEdge(n.Edge); err != nil {
+		return fmt.Errorf("network.edge: %w", err)
+	}
 	proxyAddress := n.UpstreamProxyInUse()
 	if err := resolver.SetUpstreamProxy(proxyAddress, n.UpstreamProxyUsername, n.UpstreamProxyPassword); err != nil {
 		return err
