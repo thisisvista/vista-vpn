@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -52,25 +51,41 @@ func testSOCKSProxy(t *testing.T, user, pass string) string {
 	return ln.Addr().String()
 }
 
-func testHTTPProxy(t *testing.T,user,pass string) string {
+func testHTTPProxy(t *testing.T, user, pass string) string {
 	t.Helper()
-	ln,err:=net.Listen("tcp","127.0.0.1:0");if err!=nil{t.Fatal(err)}
-	t.Cleanup(func(){_=ln.Close()})
-	want:="Basic "+base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
-	go func(){
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil { t.Fatal(err) }
+	t.Cleanup(func(){ _ = ln.Close() })
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
+	go func() {
 		for {
-			c,err:=ln.Accept();if err!=nil{return}
-			go func(c net.Conn){
+			c, err := ln.Accept()
+			if err != nil { return }
+			go func(c net.Conn) {
 				defer c.Close()
-				req,err:=http.ReadRequest(bufio.NewReader(c));if err!=nil{return}
-				if req.Method!=http.MethodConnect{return}
-				if req.Header.Get("Proxy-Authorization")!=want {
-					_,_=fmt.Fprint(c,"HTTP/1.1 407 Proxy Authentication Required\r\nContent-Length: 0\r\n\r\n");return
+				_ = c.SetDeadline(time.Now().Add(5*time.Second))
+				reader := bufio.NewReader(c)
+				line, err := reader.ReadString('\\n')
+				if err != nil || !strings.HasPrefix(line, "CONNECT ") { return }
+				host := strings.TrimSpace(strings.TrimPrefix(line, "CONNECT "))
+				auth := ""
+				for {
+					header, err := reader.ReadString('\\n')
+					if err != nil { return }
+					if header == "\\r\\n" || header == "\\n" { break }
+					if strings.HasPrefix(strings.ToLower(header), "proxy-authorization:") {
+						auth = strings.TrimSpace(strings.SplitN(header, ":", 2)[1])
+					}
 				}
-				if strings.HasPrefix(req.Host,"refuse.invalid:") {
-					_,_=fmt.Fprint(c,"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");return
+				if auth != want {
+					_, _ = io.WriteString(c, "HTTP/1.1 407 Proxy Authentication Required\\r\\nContent-Length: 0\\r\\n\\r\\n")
+					return
 				}
-				_,_=fmt.Fprintf(c,"HTTP/1.1 200 Connection established\r\n\r\n%s\n",req.Host)
+				if strings.HasPrefix(host, "refuse.invalid:") {
+					_, _ = io.WriteString(c, "HTTP/1.1 403 Forbidden\\r\\nContent-Length: 0\\r\\n\\r\\n")
+					return
+				}
+				_, _ = io.WriteString(c, "HTTP/1.1 200 Connection established\\r\\n\\r\\n"+host+"\\n")
 			}(c)
 		}
 	}()
