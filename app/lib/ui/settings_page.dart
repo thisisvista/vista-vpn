@@ -516,8 +516,8 @@ class _SettingsPageState extends State<SettingsPage> {
                             title: Text(fa ? 'WARP فقط' : 'WARP only'),
                             content: Text(
                               fa
-                                  ? 'در این حالت ترافیک TCP مستقیماً از WARP عبور می‌کند و پراکسی موزیلا استفاده نمی‌شود. UDP در این حالت پشتیبانی نمی‌شود. فقط وقتی فعالش کن که سرویس موزیلا در دسترس نیست.'
-                                  : 'TCP traffic goes directly through WARP without Mozilla. UDP is not supported in this mode. Use it only when Mozilla is unreachable.',
+                                  ? 'در این حالت ترافیک TCP و UDP مستقیماً از مسیر WARP عبور می‌کند و پراکسی موزیلا استفاده نمی‌شود. فقط وقتی فعالش کن که سرویس موزیلا در دسترس نیست.'
+                                  : 'TCP and UDP traffic go directly through WARP without Mozilla. Use it only when Mozilla is unreachable.',
                             ),
                             actions: [
                               TextButton(
@@ -722,12 +722,12 @@ class _SettingsPageState extends State<SettingsPage> {
                               'starting' => 'در حال آماده‌سازی WARP…',
                               'connecting' => 'تونل WARP در حال برقراری اتصاله…',
                               'ready' => warp.mode == 'only'
-                                  ? 'WARP آماده است؛ اتصال TCP مستقیماً از همین مسیر انجام می‌شود.'
+                                  ? 'WARP آماده است؛ ترافیک TCP و UDP از همین مسیر عبور می‌کنند.'
                                   : warp.mode == 'always'
                                   ? 'WARP آماده است؛ اتصال موزیلا از مسیر WARP انجام می‌شود.'
                                   : 'WARP آماده است؛ اتصال مستقیم هنوز در اولویته.',
                               'active' => warp.mode == 'only'
-                                  ? 'اتصال فقط از مسیر WARP فعاله؛ UDP پشتیبانی نمی‌شود.'
+                                  ? 'اتصال فقط از مسیر WARP فعاله؛ ترافیک TCP و UDP از همین مسیر عبور می‌کنند.'
                                   : warp.mode == 'always'
                                   ? 'اتصال موزیلا از مسیر WARP فعاله.'
                                   : 'اتصال از مسیر WARP فعاله.',
@@ -740,12 +740,12 @@ class _SettingsPageState extends State<SettingsPage> {
                               'starting' => 'Preparing WARP…',
                               'connecting' => 'WARP tunnel is connecting…',
                               'ready' => warp.mode == 'only'
-                                  ? 'WARP is ready; TCP connects directly through WARP.'
+                                  ? 'WARP is ready; TCP and UDP traffic use this route.'
                                   : warp.mode == 'always'
                                   ? 'WARP is ready; Mozilla connections use WARP.'
                                   : 'WARP is ready; Direct remains preferred.',
                               'active' => warp.mode == 'only'
-                                  ? 'WARP-only is active; UDP is not supported.'
+                                  ? 'WARP-only is active; TCP and UDP traffic use WARP.'
                                   : warp.mode == 'always'
                                   ? 'Mozilla connections are using WARP.'
                                   : 'WARP route is active.',
