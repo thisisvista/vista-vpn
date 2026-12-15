@@ -100,8 +100,8 @@ func (d *Daemon) warpStatus(mode string, engine *proxyEngine) *WarpStatus {
 }
 
 // connectWarpOnly starts Aether and creates a controller whose TCP sessions
-// dial destinations through WARP directly. It does not request or renew a
-// Mozilla pass. UDP is intentionally unavailable, matching Arman's mode.
+// dial destinations through WARP directly. UDP is routed separately by the
+// RoutedOpener through Aether's SOCKS5 UDP association. No Mozilla pass is used.
 func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
 	if d.aetherBinaryPath == "" {
 		return nil, errors.New("WARP-only mode requires the packaged Aether engine")
@@ -192,7 +192,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	e.selected, e.selectionSource = server, "warp_only"
 	e.idle.mu.Unlock()
 	d.startWarpOnlyPathWatch(e)
-	logx.Info("connected through WARP alone; Mozilla is not used and UDP is unavailable")
+	logx.Info("connected through WARP alone; TCP and UDP use Aether, Mozilla is not used")
 	return controller, nil
 }
 
