@@ -425,10 +425,7 @@ func (t *warpUDPTunnel) ReadPacket(p []byte) (int, error) {
 }
 
 func (t *warpUDPTunnel) WritePacket(p []byte) error {
-	if err := t.assoc.Send(t.target, p); errors.Is(err, net.ErrClosed) {
-		return err
-	}
-	return nil
+	return t.assoc.Send(t.target, p)
 }
 
 func (t *warpUDPTunnel) Close() error {
