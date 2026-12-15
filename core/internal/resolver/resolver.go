@@ -701,17 +701,9 @@ func SetUpstreamProxy(address, username, password string) error {
 		upstream.Store(nil)
 		return nil
 	}
-	var auth *proxy.Auth
-	if username != "" {
-		auth = &proxy.Auth{User: username, Password: password}
-	}
-	d, err := proxy.SOCKS5("tcp", address, auth, proxyForward{})
+	dial, err := NewProxyDialer("", address, username, password)
 	if err != nil {
 		return err
-	}
-	dial, ok := d.(proxy.ContextDialer)
-	if !ok {
-		return errors.New("the SOCKS5 dialer cannot take a context")
 	}
 	upstream.Store(&upstreamProxy{address: address, dial: dial})
 	return nil
