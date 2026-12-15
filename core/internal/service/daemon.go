@@ -430,7 +430,6 @@ func (d *Daemon) superviseEngine() {
 			case <-d.stop:
 				stopping = true
 			}
-			d.noteEngineUsage(engine)
 			d.mu.Lock()
 			d.engine = nil
 			d.mu.Unlock()
@@ -440,6 +439,7 @@ func (d *Daemon) superviseEngine() {
 				current.Warp.Mode != config.WarpModeOff &&
 				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
 			reusableWarp = engine.stop(preserveWarp)
+			d.noteEngineUsage(engine)
 			if stopping {
 				return
 			}
