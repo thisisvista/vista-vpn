@@ -435,6 +435,10 @@ class WarpState {
       ready = _bool(j['ready']),
       active = _bool(j['active']),
       sni = _str(j['sni']),
+      gateway = _str(j['gateway']),
+      exit = _str(j['exit']),
+      colo = _str(j['colo']),
+      latency = _str(j['latency']),
       sniNames = [
         for (final name in (j['sni_names'] as List<Object?>? ?? const []))
           _str(name),
@@ -445,6 +449,12 @@ class WarpState {
   final bool ready;
   final bool active;
   final String sni;
+  /// The Aether gateway and WARP exit reported by the running engine.
+  final String gateway;
+  final String exit;
+  /// Cloudflare data-center code and measured tunnel latency.
+  final String colo;
+  final String latency;
   final List<String> sniNames;
 }
 
