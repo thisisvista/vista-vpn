@@ -126,7 +126,7 @@ func testUpstream(ctx context.Context, n config.Network) upstreamTestResult {
 		out.Stage, out.Error = "address", err.Error()
 		return out
 	}
-	trace := traceThrough(ctx, dial.DialContext)
+	trace := traceUpstream(ctx, dial.DialContext)
 	out.MS, out.IP, out.Country = trace.MS, trace.IP, trace.Country
 	if !trace.OK {
 		out.Stage, out.Error = "proxy", upstreamTestReason(trace.Error)
