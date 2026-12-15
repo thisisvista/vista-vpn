@@ -73,7 +73,7 @@ class _DataUsageViewState extends State<DataUsageView> {
     _UsagePeriod.all => _fa ? 'همه' : 'All',
   };
 
-  String _totalLabel => switch (_period) {
+  String get _totalLabel => switch (_period) {
     _UsagePeriod.today => _fa ? 'مصرف امروز' : 'Today',
     _UsagePeriod.week => _fa ? 'مصرف ۷ روز' : 'Last 7 days',
     _UsagePeriod.month => _fa ? 'مصرف ۳۰ روز' : 'Last 30 days',
