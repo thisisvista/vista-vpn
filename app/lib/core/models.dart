@@ -800,3 +800,23 @@ class DataUsageHistory {
       ];
   final List<TrafficUsageDay> days;
 }
+
+
+/// Result of testing an upstream SOCKS5 or HTTP CONNECT proxy.
+class UpstreamProxyTest {
+  UpstreamProxyTest.fromJson(Map<String, Object?> j)
+    : ok = _bool(j['ok']),
+      stage = _str(j['stage']),
+      error = _str(j['error']),
+      kinds = (j['kinds'] as List<Object?>? ?? const []).whereType<String>().toList(),
+      ms = _int(j['ms']),
+      ip = _str(j['ip']),
+      country = _str(j['country']);
+  final bool ok;
+  final String stage;
+  final String error;
+  final List<String> kinds;
+  final int ms;
+  final String ip;
+  final String country;
+}
