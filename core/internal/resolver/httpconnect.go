@@ -69,11 +69,12 @@ func (h httpConnect) connect(conn net.Conn, address string) (*bufio.Reader, erro
 	if err != nil {
 		return nil, err
 	}
-	_ = resp.Body.Close()
 	switch {
 	case resp.StatusCode == http.StatusProxyAuthRequired:
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("the proxy wants a username and password, or other ones (%s)", resp.Status)
 	case resp.StatusCode/100 != 2:
+		_ = resp.Body.Close()
 		return nil, fmt.Errorf("the proxy refused the tunnel to %s (%s)", address, resp.Status)
 	}
 	return reader, nil
