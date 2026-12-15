@@ -107,7 +107,6 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       (SettingsSection.general, Icons.tune_rounded, l.sectionGeneral),
       (SettingsSection.connection, Icons.computer_rounded, l.sectionConnection),
       (SettingsSection.routing, Icons.alt_route_rounded, l.sectionRouting),
-      (SettingsSection.usage, Icons.data_usage_rounded, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage'),
       (SettingsSection.dns, Icons.dns_rounded, l.sectionDns),
       if (tun) (SettingsSection.tun, Icons.vpn_lock_rounded, l.sectionTun),
     ],
@@ -121,6 +120,11 @@ List<(String, List<SettingsEntry>)> settingsGroups(
     (
       'WARP',
       [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
+    ),
+  if (Platform.isAndroid)
+    (
+      l.groupApp,
+      [(SettingsSection.usage, Icons.data_usage_rounded, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage')],
     ),
   (
     l.sectionBypass,
