@@ -135,10 +135,15 @@ func testUpstream(ctx context.Context, n config.Network) upstreamTestResult {
 	if httpProxy {
 		out.Kinds = append(out.Kinds, config.UpstreamHTTP)
 	}
-	// The kind the proxy will be used as: the one named, else SOCKS5 first.
+	// Use the explicitly selected kind, or prefer SOCKS5 when detecting.
 	kind := n.UpstreamProxyKind()
-	if kind == "" || !slices.Contains(out.Kinds, kind) {
+	if kind == "" {
+		if len(out.Kinds) == 0 {
+			return upstreamTestResult{Stage: "proxy", Error: resolver.ErrNotAProxy.Error()}
+		}
 		kind = out.Kinds[0]
+	} else if !slices.Contains(out.Kinds, kind) {
+		return upstreamTestResult{Stage: "proxy", Kinds: out.Kinds, Error: "proxy does not speak the selected protocol"}
 	}
 	dial, err := resolver.NewProxyDialer(kind, n.UpstreamProxy, n.UpstreamProxyUsername, n.UpstreamProxyPassword)
 	if err != nil {
