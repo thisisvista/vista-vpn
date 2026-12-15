@@ -1165,6 +1165,7 @@ class _SettingsPageState extends State<SettingsPage> {
     ownListen: _str(['proxy', 'listen']),
     onSave: (enabled, address, username, password) => _save({
       ['network', 'upstream_proxy_enabled']: enabled,
+      ['network', 'upstream_proxy_type']: '',
       ['network', 'upstream_proxy']: address,
       ['network', 'upstream_proxy_username']: username,
       ['network', 'upstream_proxy_password']: password,
@@ -1172,6 +1173,9 @@ class _SettingsPageState extends State<SettingsPage> {
     onTurnOff: () => _save({
       ['network', 'upstream_proxy_enabled']: false,
     }),
+    onTest: (address, username, password) => _core.call((api) =>
+      api.testUpstreamProxy(address: address, username: username, password: password),
+    ),
   );
 
   /// Custom routing to a known edge, plus automatic per-network spare discovery.
@@ -2650,6 +2654,7 @@ class _UpstreamProxy extends StatefulWidget {
     required this.ownListen,
     required this.onSave,
     required this.onTurnOff,
+    required this.onTest,
   });
 
   /// network.upstream_proxy_enabled.
@@ -2670,6 +2675,7 @@ class _UpstreamProxy extends StatefulWidget {
   )
   onSave;
   final Future<void> Function() onTurnOff;
+  final Future<UpstreamProxyTest> Function(String address, String username, String password) onTest;
 
   @override
   State<_UpstreamProxy> createState() => _UpstreamProxyState();
@@ -2686,6 +2692,7 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
   late final _pass = TextEditingController(text: widget.password);
   bool _show = false;
   bool _saving = false;
+  bool _testing = false;
   String? _hostError;
   String? _portError;
   String? _loginError;
@@ -2769,6 +2776,54 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
       pass,
     );
     if (mounted) setState(() => _saving = false);
+  }
+
+  Future<void> _test() async {
+    final fa = AppLocalizations.of(context).localeName.startsWith('fa');
+    final (host, withHost) = splitAddress(_host.text);
+    final port = withHost.isNotEmpty ? withHost : _port.text;
+    final number = int.tryParse(port);
+    if (host.isEmpty || number == null || number < 1 || number > 65535 ||
+        (_user.text.trim().isEmpty != _pass.text.trim().isEmpty)) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(fa ? 'آدرس، پورت و اطلاعات ورود را بررسی کن.' : 'Check the address, port and login details.'),
+      ));
+      return;
+    }
+    setState(() => _testing = true);
+    try {
+      final result = await widget.onTest(
+        joinAddress(host, port), _user.text.trim(), _pass.text.trim(),
+      );
+      if (!mounted) return;
+      final kinds = result.kinds.isEmpty ? (fa ? 'تشخیص داده نشد' : 'Not detected') : result.kinds.join(' + ');
+      final details = <String>[
+        result.ok ? (fa ? 'پروکسی کار می‌کند' : 'Proxy works') : (fa ? 'اتصال ناموفق بود' : 'Connection failed'),
+        '${fa ? 'پروتکل: ' : 'Protocol: '}$kinds',
+        if (result.ip.isNotEmpty) '${fa ? 'IP خروجی: ' : 'Exit IP: '}${result.ip}',
+        if (result.country.isNotEmpty) '${fa ? 'کشور: ' : 'Country: '}${result.country}',
+        if (result.ms > 0) '${fa ? 'تأخیر: ' : 'Latency: '}${result.ms} ms',
+        if (result.error.isNotEmpty) '${fa ? 'دلیل: ' : 'Reason: '}${result.error}',
+      ];
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(fa ? 'آزمایش پروکسی' : 'Upstream proxy test'),
+          content: Text(details.join('\n')),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: Text(fa ? 'بستن' : 'Close')),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.toString())),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
   }
 
   Future<void> _toggle(bool on) async {
@@ -2910,17 +2965,29 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
               onSubmitted: (_) => _submit(),
             ),
             const SizedBox(height: 12),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: _saving
-                  ? const SizedBox.square(
-                      dimension: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : FilledButton(
-                      onPressed: _dirty ? _submit : null,
-                      child: Text(l.save),
-                    ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _testing || _saving ? null : _test,
+                  icon: _testing
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.network_check_rounded, size: 18),
+                  label: Text(l.localeName.startsWith('fa') ? 'آزمایش' : 'Test'),
+                ),
+                _saving
+                    ? const SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : FilledButton(
+                        onPressed: _dirty ? _submit : null,
+                        child: Text(l.save),
+                      ),
+              ],
             ),
           ],
         ),
