@@ -156,7 +156,7 @@ func (a *autoProxy) DialContext(ctx context.Context, network, address string) (n
 		}
 		var dial proxy.ContextDialer = httpConnect{address: a.address, username: a.username, password: a.password}
 		if socks5 || !http {
-			if dial, err = socks5Dialer(a.address, a.username, a.password); err != nil {
+			if dial, err = NewProxyDialer("socks5", a.address, a.username, a.password); err != nil {
 				return nil, err
 			}
 		}
