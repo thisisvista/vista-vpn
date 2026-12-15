@@ -78,6 +78,9 @@ func TestWarpOnlyRoutesUDPThroughAetherAndHonorsRules(t *testing.T) {
 		return a, nil
 	}
 	routed.SetWarpOnly(true)
+	// WARP-only must carry all UDP even when the optional "other ports"
+	// setting is disabled for ordinary WARP fallback mode.
+	routed.SetWarpOtherPorts(false)
 	routed.SetWarpUDP(func(context.Context, string) (UDPTunnel, error) {
 		warpOpened.Add(1)
 		return emptyRouteTestUDPTunnel{}, nil
