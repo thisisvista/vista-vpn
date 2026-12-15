@@ -25,6 +25,33 @@ Future<String> serve(
 void main() {
   const page = 'https://github.com/o/r/releases/tag/v1.2.3';
 
+  test('a newly installed app version checks for updates immediately', () {
+    final now = DateTime(2026, 12, 15, 12);
+    final hourAgo = now.subtract(const Duration(hours: 1));
+    expect(Updates.checkDue(null, '', now, version: '1.0.27'), isTrue);
+    expect(
+      Updates.checkDue(
+        now.subtract(Updates.every),
+        '1.0.27',
+        now,
+        version: '1.0.27',
+      ),
+      isTrue,
+    );
+    expect(
+      Updates.checkDue(hourAgo, '1.0.27', now, version: '1.0.27'),
+      isFalse,
+    );
+    expect(
+      Updates.checkDue(hourAgo, '1.0.26', now, version: '1.0.27'),
+      isTrue,
+    );
+    expect(
+      Updates.checkDue(hourAgo, '', now, version: '1.0.27'),
+      isTrue,
+    );
+  });
+
   test('a phone downloads the APK for its processor', () {
     expect(
       apkUrl(page, 'arm64-v8a'),

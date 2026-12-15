@@ -51,6 +51,10 @@ class AppSettings extends ChangeNotifier {
   /// The last successful look for a newer version, and the newer version it
   /// found ("" for none) with its page, so the notice outlasts a restart.
   DateTime? updateCheckedAt;
+
+  /// App version that made the last successful update check. A newly installed
+  /// version checks again immediately instead of inheriting the old version's day.
+  String updateCheckedBy = '';
   String updateVersion = '';
   String updateUrl = '';
   Map<String, Object?> updateDetails = const {};
@@ -218,6 +222,7 @@ class AppSettings extends ChangeNotifier {
           final String t => DateTime.tryParse(t),
           _ => null,
         };
+        s.updateCheckedBy = j['update_checked_by'] as String? ?? '';
         s.lowQuotaDismissedAt = switch (j['low_quota_dismissed_at']) {
           final String t => DateTime.tryParse(t),
           _ => null,
@@ -249,6 +254,7 @@ class AppSettings extends ChangeNotifier {
     DateTime? lowQuotaDismissedAt,
     String? dismissedUpdate,
     DateTime? updateCheckedAt,
+    String? updateCheckedBy,
     String? updateVersion,
     String? updateUrl,
     Map<String, Object?>? updateDetails,
@@ -270,6 +276,7 @@ class AppSettings extends ChangeNotifier {
     this.lowQuotaDismissedAt = lowQuotaDismissedAt ?? this.lowQuotaDismissedAt;
     this.dismissedUpdate = dismissedUpdate ?? this.dismissedUpdate;
     this.updateCheckedAt = updateCheckedAt ?? this.updateCheckedAt;
+    this.updateCheckedBy = updateCheckedBy ?? this.updateCheckedBy;
     this.updateVersion = updateVersion ?? this.updateVersion;
     this.updateUrl = updateUrl ?? this.updateUrl;
     this.updateDetails = updateDetails ?? this.updateDetails;
@@ -303,6 +310,7 @@ class AppSettings extends ChangeNotifier {
           'low_quota_dismissed_at': lowQuotaDismissedAt?.toIso8601String(),
           'dismissed_update': dismissedUpdate,
           'update_checked_at': updateCheckedAt?.toIso8601String(),
+          'update_checked_by': updateCheckedBy,
           'update_version': updateVersion,
           'update_url': updateUrl,
           'update_details': updateDetails,

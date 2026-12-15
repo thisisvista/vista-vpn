@@ -131,7 +131,7 @@ func TestPersonalAndSharedRelayCanFormFallbackChain(t *testing.T) {
 
 func TestLegacyWarpOffMigratesToAutomaticFallback(t *testing.T) {
 	path := filepath.Join(t.TempDir(), FileName)
-	if err := os.WriteFile(path, []byte(`{"warp":{"mode":"off"}}`), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"version":2,"warp":{"mode":"off"}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg, _, err := Load(path)
@@ -147,18 +147,32 @@ func TestLegacyWarpOffMigratesToAutomaticFallback(t *testing.T) {
 	}
 }
 
+func TestSchemaThreePreservesIntentionalWarpOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	if err := os.WriteFile(path, []byte(`{"version":3,"warp":{"mode":"off"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Warp.Mode != WarpModeOff {
+		t.Fatalf("intentional WARP-off choice was not preserved: %q", cfg.Warp.Mode)
+	}
+}
+
 func TestWarpModes(t *testing.T) {
 	cfg := Default()
 	if cfg.Warp.Mode != WarpModeFallback {
 		t.Fatalf("WARP must default to automatic Direct-first fallback, got %q", cfg.Warp.Mode)
 	}
-	for _, mode := range []string{WarpModeOff, WarpModeFallback, WarpModeAlways} {
+	for _, mode := range []string{WarpModeOff, WarpModeFallback, WarpModeAlways, WarpModeOnly} {
 		cfg.Warp.Mode = mode
 		if err := cfg.Validate(); err != nil {
 			t.Errorf("mode %q: %v", mode, err)
 		}
 	}
-	for _, mode := range []string{"only", "automatic", "Always"} {
+	for _, mode := range []string{"automatic", "Always", "invalid"} {
 		cfg.Warp.Mode = mode
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "warp.mode") {
 			t.Errorf("unsupported mode %q was accepted: %v", mode, err)
@@ -644,5 +658,62 @@ func TestResetConnectionPreservesPersonalSettings(t *testing.T) {
 	}
 	if got.SystemProxy != cfg.SystemProxy || got.Logging != cfg.Logging || got.Accounts.SwitchThresholdPercent != cfg.Accounts.SwitchThresholdPercent || got.Dashboard.Listen != cfg.Dashboard.Listen {
 		t.Fatal("system proxy, logging, account policy, or dashboard settings were not preserved")
+	}
+}
+
+func TestValidateWarpOptions(t *testing.T) {
+	valid := Warp{
+		Mode: WarpModeFallback, SNI: "warp.example", IP: "v4",
+		Endpoint: "162.159.192.1:2408", Scan: "turbo", MTU: 1280,
+		Transport: "h3", Noize: "gfw", Fingerprint: "chrome",
+	}
+	if err := ValidateWarpOptions(valid); err != nil {
+		t.Fatalf("valid WARP options: %v", err)
+	}
+	for name, options := range map[string]Warp{
+		"bad_sni": {SNI: "https://warp.example"},
+		"bad_ip": {IP: "ipv5"},
+		"bad_endpoint": {Endpoint: "warp.example:2408"},
+		"bad_scan": {Scan: "instant"},
+		"bad_mtu": {MTU: 1600},
+		"bad_transport": {Transport: "quic"},
+		"noize_without_h3": {Transport: "h2", Noize: "gfw"},
+		"bad_fingerprint": {Fingerprint: "safari"},
+		"bad_way": {Way: "magic"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := ValidateWarpOptions(options); err == nil {
+				t.Fatal("expected invalid WARP options to be rejected")
+			}
+		})
+	}
+}
+
+
+
+func TestWarpServiceRoutingPresets(t *testing.T) {
+	cfg := Default()
+	if !slices.Equal(cfg.Routing.WarpServices, DefaultWarpServices) {
+		t.Fatalf("default WARP services %v", cfg.Routing.WarpServices)
+	}
+	if !cfg.Routing.WarpOtherPorts {
+		t.Fatal("other ports should use WARP by default")
+	}
+	cfg.Routing.WarpServices = []string{"telegram", "instagram"}
+	cfg.Routing.Warp = []string{"domain:custom.example"}
+	want := []string{
+		"geosite:telegram", "geoip:telegram",
+		"geosite:instagram", "domain:fbcdn.net", "domain:fbsbx.com",
+		"domain:custom.example",
+	}
+	if got := cfg.Routing.WarpRules(); !slices.Equal(got, want) {
+		t.Fatalf("WARP rules %v, want %v", got, want)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Routing.WarpServices = []string{"unknown"}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("unknown WARP service should be rejected")
 	}
 }
