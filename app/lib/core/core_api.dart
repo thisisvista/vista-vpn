@@ -518,6 +518,19 @@ class CoreApi {
         await _json('POST', '/api/routing/test', {'target': target}, _slow),
       );
 
+  /// Tests the configured or unsaved upstream proxy without changing settings.
+  Future<UpstreamProxyTest> testUpstreamProxy({
+    required String address,
+    String username = '',
+    String password = '',
+    String type = '',
+  }) async => UpstreamProxyTest.fromJson(await _json(
+    'POST',
+    '/api/upstream-proxy/test',
+    {'type': type, 'address': address, 'username': username, 'password': password},
+    _slow,
+  ));
+
   /// Daily traffic history, separated into VPN and direct routing.
   Future<DataUsageHistory> usage() async =>
       DataUsageHistory.fromJson(await _json('GET', '/api/usage'));
