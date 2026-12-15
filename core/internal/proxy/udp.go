@@ -399,7 +399,7 @@ func (o *RoutedOpener) OpenUDP(authority, clientKey string) (UDPTunnel, error) {
 		}
 		logx.Debug("route WARP failed; falling back to Mozilla target=%s udp err=%s", logx.Target(authority), logx.Err(warpErr))
 	}
-	if warpActive && !pinned && !o.warpOtherPortsOff.Load() && (warp.all || !UDPPortAllowed(port)) {
+	if warpActive && !pinned && (warp.all || (!o.warpOtherPortsOff.Load() && !UDPPortAllowed(port))) {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		tunnel, warpErr := warp.open(ctx, authority)
