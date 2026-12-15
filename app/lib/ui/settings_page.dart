@@ -2887,7 +2887,7 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
                       FilteringTextInputFormatter.deny(RegExp(r'\s')),
                     ],
                     decoration: InputDecoration(
-                      labelText: l.upstreamProxyAddress,
+                      labelText: (l.localeName.startsWith('fa') ? 'آدرس پروکسی' : 'Proxy address'),
                       hintText: '127.0.0.1',
                       hintStyle: example,
                       floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -2973,7 +2973,7 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.network_check_rounded, size: 18),
-                  label: Text(l.upstreamProxyTest),
+                  label: Text((l.localeName.startsWith('fa') ? 'آزمایش پروکسی' : 'Test proxy')),
                 ),
                 const SizedBox(width: 8),
                 _saving
@@ -3019,10 +3019,10 @@ class _UpstreamTestCard extends StatelessWidget {
     final scheme = theme.colorScheme;
     final color = test.ok ? Colors.green.shade600 : scheme.error;
     final title = test.ok
-        ? l.upstreamProxyWorks
+        ? (l.localeName.startsWith('fa') ? 'پروکسی با موفقیت کار می‌کند' : 'Proxy is working')
         : test.stage == 'address'
         ? l.upstreamProxyInvalid
-        : l.upstreamProxyNoAnswer;
+        : (l.localeName.startsWith('fa') ? 'پروکسی پاسخ نداد' : 'Proxy did not respond');
     // The protocols' own names, the same in every language.
     final kinds = [
       for (final k in test.kinds) k == 'http' ? 'HTTP' : 'SOCKS5',
