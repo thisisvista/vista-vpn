@@ -526,6 +526,19 @@ class CoreApi {
   Future<DataUsageHistory> resetUsage() async =>
       DataUsageHistory.fromJson(await _json('DELETE', '/api/usage'));
 
+  /// Tests an upstream proxy without saving or enabling it.
+  Future<UpstreamTest> upstreamProxyTest({
+    required String address,
+    required String username,
+    required String password,
+  }) async => UpstreamTest.fromJson(
+    await _json('POST', '/api/upstream-proxy/test', {
+      'address': address,
+      'username': username,
+      'password': password,
+    }, _slow),
+  );
+
   /// The proxy's open connections and the last closed ones, in the order
   /// they started (`GET /api/connections`).
   Future<List<ProxyConnection>> connections() async =>
