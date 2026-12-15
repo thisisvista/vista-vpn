@@ -67,7 +67,9 @@ func testHTTPProxy(t *testing.T, user, pass string) string {
 				reader := bufio.NewReader(c)
 				line, err := reader.ReadString('\n')
 				if err != nil || !strings.HasPrefix(line, "CONNECT ") { return }
-				host := strings.TrimSpace(strings.TrimPrefix(line, "CONNECT "))
+				parts := strings.Fields(line)
+				if len(parts) < 2 { return }
+				host := parts[1]
 				auth := ""
 				for {
 					header, err := reader.ReadString('\n')
