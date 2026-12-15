@@ -685,8 +685,10 @@ func upstreamScheme(address string) string {
 	scheme, _, ok := strings.Cut(strings.TrimSpace(address), "://")
 	if !ok { return "" }
 	switch strings.ToLower(scheme) {
-	case "socks5", "socks5h", "socks": return UpstreamSOCKS5
-	case "http": return UpstreamHTTP
+	case "socks5", "socks5h", "socks":
+		return UpstreamSOCKS5
+	case "http":
+		return UpstreamHTTP
 	}
 	return ""
 }
