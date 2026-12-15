@@ -3580,6 +3580,31 @@ class _WarpTestState extends State<_WarpTest> {
   WarpTest? _result;
   String _error = '';
 
+  Widget _pathLine(String label, String value) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 3),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: 112,
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            value,
+            textDirection: TextDirection.ltr,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+      ],
+    ),
+  );
+
   Future<void> _run() async {
     setState(() {
       _testing = true;
@@ -3604,6 +3629,28 @@ class _WarpTestState extends State<_WarpTest> {
   Widget build(BuildContext context) {
     final fa = AppLocalizations.of(context).localeName.startsWith('fa');
     final result = _result;
+    final warp = widget.core.status?.warp;
+    final siteExit = widget.core.status?.exit;
+    final siteExitDetails = siteExit == null
+        ? ''
+        : [
+            if (siteExit.countryName.isNotEmpty)
+              siteExit.countryName
+            else if (siteExit.countryCode.isNotEmpty)
+              siteExit.countryCode,
+            if (siteExit.city.isNotEmpty) siteExit.city,
+            if (siteExit.network.isNotEmpty) siteExit.network,
+          ].join(' · ');
+    final warpExitDetails = result == null
+        ? ''
+        : [
+            if (result.country.isNotEmpty) result.country,
+            if (result.ip.isNotEmpty) result.ip,
+            if (result.ms > 0) '${result.ms} ms',
+          ].join(' · ');
+    final colo = result?.colo.isNotEmpty == true
+        ? result!.colo
+        : (warp?.colo ?? '');
     return Padding(
       padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 12),
       child: Column(
@@ -3644,12 +3691,31 @@ class _WarpTestState extends State<_WarpTest> {
                           ),
                         ),
                         const SizedBox(height: 4),
-                        Text([
-                          if (result.ms > 0) '${result.ms} ms',
-                          if (result.country.isNotEmpty) result.country,
-                          if (result.colo.isNotEmpty) 'Cloudflare ${result.colo}',
-                          if (result.ip.isNotEmpty) result.ip,
-                        ].join(' · ')),
+                        const SizedBox(height: 10),
+                        Text(
+                          fa ? 'مسیر اتصال' : 'Connection path',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: 6),
+                        if (warp?.gateway.isNotEmpty == true)
+                          _pathLine(
+                            fa ? 'درگاه WARP' : 'WARP gateway',
+                            warp!.gateway,
+                          ),
+                        if (colo.isNotEmpty)
+                          _pathLine('Cloudflare colo', colo),
+                        if (warpExitDetails.isNotEmpty)
+                          _pathLine(
+                            fa ? 'خروجی WARP' : 'WARP exit',
+                            warpExitDetails,
+                          ),
+                        if (warp?.active == true &&
+                            warp?.mode != 'only' &&
+                            siteExitDetails.isNotEmpty)
+                          _pathLine(
+                            fa ? 'سایت‌ها می‌بینند' : 'Sites see',
+                            siteExitDetails,
+                          ),
                       ],
                     )
                   : Text(
