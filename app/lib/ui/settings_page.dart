@@ -1161,6 +1161,7 @@ class _SettingsPageState extends State<SettingsPage> {
     ownListen: _str(['proxy', 'listen']),
     onSave: (enabled, address, username, password) => _save({
       ['network', 'upstream_proxy_enabled']: enabled,
+      ['network', 'upstream_proxy_type']: '',
       ['network', 'upstream_proxy']: address,
       ['network', 'upstream_proxy_username']: username,
       ['network', 'upstream_proxy_password']: password,
