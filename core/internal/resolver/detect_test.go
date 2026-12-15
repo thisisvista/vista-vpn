@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"testing"
 	"time"
@@ -28,6 +29,35 @@ func notAProxy(t *testing.T) string {
 		}
 	}()
 	return ln.Addr().String()
+}
+
+// A SOCKS5 greeting reply may arrive in more than one TCP read.
+func TestProbeSOCKS5ReadsSplitReply(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		greeting := make([]byte, 3)
+		if _, err := io.ReadFull(conn, greeting); err != nil {
+			return
+		}
+		_, _ = conn.Write([]byte{5})
+		time.Sleep(10 * time.Millisecond)
+		_, _ = conn.Write([]byte{0})
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	ok, err := probeSOCKS5(ctx, ln.Addr().String(), "")
+	if err != nil || !ok {
+		t.Fatalf("split SOCKS5 reply: ok=%t err=%v", ok, err)
+	}
 }
 
 // Which kind a proxy speaks is found out, and the proxy of no kind given
