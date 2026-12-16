@@ -676,6 +676,16 @@ func (c *Controller) failOver(from Candidate, err error) bool {
 	if err == nil || c.isClosed() {
 		return false
 	}
+	// A path-health check can identify a mobile handover or local network
+	// failure; do not mistake it for a bad transport or server.
+	if c.failover != nil && c.failover.pathFailure(err) {
+		var fallback []Candidate
+		if c.fallback != nil {
+			fallback = c.fallback()
+		}
+		c.failover.Failed(c.location, fallback, from, err)
+		return false
+	}
 	// Try another transport before moving to another server.
 	if c.transports.strike(err) {
 		c.redialBackoff.reset()
