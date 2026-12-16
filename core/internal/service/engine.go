@@ -953,6 +953,7 @@ func engineTransport(cfg config.Config) string {
 // currentTransport is the transport the engine uses: proxy.transport, or
 // "h2" after HTTP/3 did not connect.
 func (e *proxyEngine) currentTransport() string {
+	if e.warpOnly { return "warp" }
 	if c := e.lastController.Load(); c != nil { return c.Transport() }
 	return e.transport
 }
