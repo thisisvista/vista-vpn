@@ -561,9 +561,19 @@ func (c *Controller) redialLocked(token string, expiresAt time.Time) error {
 // is held. A failure that is the server's counts against it (failOver),
 // and when that moves the controller to another server of the location,
 // the new server is dialed at once.
+// dialCurrentTransport skips HTTP/3 immediately when a scoped TCP-only
+// route (such as a newly activated WARP fallback) becomes active.
+func (c *Controller) dialCurrentTransport(token string) (proxySession, error) {
+	session, err := c.sessionFactory(token)
+	for errors.Is(err, errH3ThroughProxy) && c.transports.advance(err) {
+		session, err = c.dialCurrentTransport(token)
+	}
+	return session, err
+}
+
 func (c *Controller) dialSession(token string) (proxySession, error) {
 	from := c.currentServer()
-	session, err := c.sessionFactory(token)
+	session, err := c.dialCurrentTransport(token)
 	if err == nil {
 		return session, nil
 	}
@@ -586,7 +596,7 @@ func (c *Controller) dialSession(token string) (proxySession, error) {
 		}
 		logx.Warn("direct upstream failed and its fallback is unavailable err=%s fallback_err=%s", logx.Err(err), logx.Err(fallbackErr))
 	} else if switched {
-		fallbackSession, warpErr := c.sessionFactory(token)
+		fallbackSession, warpErr := c.dialCurrentTransport(token)
 		if warpErr == nil {
 			logx.Info("upstream session recovered through the fallback route")
 			return fallbackSession, nil
