@@ -96,6 +96,18 @@ func (f *ServerFailover) SetBlame(blame func(err error) bool) {
 	}
 }
 
+// pathFailure reports an error that the live path-health check attributes to
+// the network route rather than the selected upstream server.
+func (f *ServerFailover) pathFailure(err error) bool {
+	if f == nil || err == nil {
+		return false
+	}
+	if blame := f.blame.Load(); blame != nil && *blame != nil {
+		return !(*blame)(err)
+	}
+	return false
+}
+
 // Avoided reports whether the server at addr failed recently and is
 // skipped by selection.
 func (f *ServerFailover) Avoided(addr string) bool {
