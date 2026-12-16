@@ -233,7 +233,7 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 		upstreamRoute:     route,
 		onUpstreamFailure: cfg.OnUpstreamFailure,
 		warpOnly:          cfg.WarpOnly,
-		edgeTracking:      !cfg.UseH3 && cfg.DialUpstream == nil && !cfg.WarpOnly,
+		edgeTracking:      transportState.current() != TransportH3 && cfg.DialUpstream == nil && !cfg.WarpOnly,
 		udp: udpUpstream{dial: func(target *url.URL, timeout time.Duration) (*udpH2Conn, error) {
 			return dialUDPH2WithDialer(target, timeout, routeDialer)
 		}},
