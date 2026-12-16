@@ -683,7 +683,7 @@ func (c *Controller) failOver(from Candidate, err error) bool {
 		if c.fallback != nil {
 			fallback = c.fallback()
 		}
-		c.failover.Failed(c.location, fallback, from, err)
+		c.failover.PathFailed(from.Addr)
 		return false
 	}
 	// Try another transport before moving to another server.
