@@ -99,3 +99,31 @@ func TestTransportH3ThroughProxy(t *testing.T) {
 		t.Fatal("counted against the server")
 	}
 }
+
+type transportFallbackTestSession struct{}
+
+func (transportFallbackTestSession) OpenTunnel(string) (net.Conn, error) { return nil, nil }
+func (transportFallbackTestSession) Close() error { return nil }
+
+// A live Direct controller can switch to WARP after its first session has
+// failed. QUIC must then be skipped immediately, not counted as a server fault.
+func TestDialCurrentTransportSkipsH3AfterScopedRouteActivation(t *testing.T) {
+	state := newTransportState(TransportOrder(TransportH3))
+	controller := &Controller{transports: state}
+	calls := 0
+	controller.sessionFactory = func(string) (proxySession, error) {
+		calls++
+		if state.current() == TransportH3 {
+			return nil, errH3ThroughProxy
+		}
+		return transportFallbackTestSession{}, nil
+	}
+	session, err := controller.dialCurrentTransport("test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session == nil || state.current() != TransportH2 || calls != 2 {
+		t.Fatalf("session=%v transport=%s calls=%d", session, state.current(), calls)
+	}
+	_ = session.Close()
+}
