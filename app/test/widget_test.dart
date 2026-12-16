@@ -1933,7 +1933,7 @@ void main() {
     await tester.tap(find.text('Upstream proxy'));
     await tester.pumpAndSettle();
 
-    final address = find.widgetWithText(TextField, 'SOCKS5 proxy address');
+    final address = find.widgetWithText(TextField, 'Proxy address');
     final port = find.widgetWithText(TextField, 'Port');
     final username = find.widgetWithText(TextField, 'Proxy username');
     final password = find.widgetWithText(TextField, 'Proxy password');
@@ -2085,7 +2085,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('پروکسی بالادستی'));
       await tester.pumpAndSettle();
-      final address = find.widgetWithText(TextField, 'آدرس پروکسی SOCKS5');
+      final address = find.widgetWithText(TextField, 'آدرس پروکسی');
       final port = find.widgetWithText(TextField, 'پورت');
       expect(tester.getCenter(address).dx, lessThan(tester.getCenter(port).dx));
       for (final field in [address, port]) {
@@ -2163,7 +2163,7 @@ void main() {
     await tester.tap(mark);
     await tester.pumpAndSettle();
     expect(
-      find.widgetWithText(TextField, 'SOCKS5 proxy address'),
+      find.widgetWithText(TextField, 'Proxy address'),
       findsOneWidget,
     );
 
