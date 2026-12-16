@@ -254,6 +254,7 @@ func (s *dashboardServer) handler() http.Handler {
 
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
 	mux.HandleFunc("GET /api/usage", s.handleUsage)
+	mux.HandleFunc("GET /api/edges", s.handleEdges)
 	mux.HandleFunc("DELETE /api/usage", s.handleUsageReset)
 	mux.HandleFunc("GET /api/connections", s.handleConnections)
 	mux.HandleFunc("DELETE /api/connections", s.handleConnectionsClear)
