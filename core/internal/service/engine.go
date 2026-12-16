@@ -65,8 +65,6 @@ type proxyEngine struct {
 	transport string
 	// lastController retains the adaptive transport choice while the engine sleeps.
 	lastController atomic.Pointer[proxy.Controller]
-	// fellBackToH2 is retained for existing status reporting.
-	fellBackToH2 atomic.Bool
 	warpWatchStarted atomic.Bool
 	startedAt    time.Time
 	// selected and selectionSource are guarded by idle.mu: before the
@@ -498,7 +496,6 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			// continues through the configured TCP transport fallbacks.
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
 				controller, err = alternate, nil
-				e.fellBackToH2.Store(true)
 				d.rememberEngineNeedsWarp(e)
 				logx.Info("direct upstream failed; connected through the prewarmed WARP route")
 			} else {
@@ -603,7 +600,6 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			}
 		}
 	}
-	e.fellBackToH2.Store(false)
 	cfg := e.upstream
 	cfg.Transports = e.wakeTransports()
 	if err := d.prepareWarp(ctx, e, &cfg); err != nil {
@@ -657,7 +653,6 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
 				controller, err = alternate, nil
 				d.rememberEngineNeedsWarp(e)
-				e.fellBackToH2.Store(true)
 				logx.Info("direct reconnect failed; reconnected through the prewarmed WARP route")
 			} else {
 				logx.Warn("direct reconnect and WARP fallback failed direct_err=%s warp_err=%s", logx.Err(err), logx.Err(warpConnectErr))
@@ -793,7 +788,6 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 	// Set before the loops start, which may rebuild the session.
 	controller.OnSessionRebuilt = func() {
 		if engine.currentController() == controller && d.currentEngine() == engine {
-			engine.fellBackToH2.Store(controller.UsesScopedUpstream())
 			d.updateWarpUDP(engine, controller)
 			d.autoTest(engine, "session rebuilt")
 		}
@@ -959,9 +953,6 @@ func engineTransport(cfg config.Config) string {
 // currentTransport is the transport the engine uses: proxy.transport, or
 // "h2" after HTTP/3 did not connect.
 func (e *proxyEngine) currentTransport() string {
-	if e.fellBackToH2.Load() {
-		return "h2"
-	}
 	if c := e.lastController.Load(); c != nil { return c.Transport() }
 	return e.transport
 }
