@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"net/http"
 	"net/netip"
 	"os"
 	"strings"
@@ -195,6 +196,14 @@ func (d *Daemon) saveSpareEdgesForNetwork(entry savedEdges, key string) error {
 	raw, err := json.Marshal(saved)
 	if err != nil { return err }
 	return securefile.WritePrivate(d.paths.Edges, raw)
+}
+
+// handleEdges returns the verified spare edges saved for the current network.
+// The result is deliberately network-scoped: addresses discovered on another
+// Wi-Fi or mobile network are never presented as usable for this connection.
+func (s *dashboardServer) handleEdges(w http.ResponseWriter, r *http.Request) {
+	entry := s.d.savedEdgesForCurrentNetwork()
+	writeJSON(w, http.StatusOK, entry)
 }
 
 func resolveEdgeNames(ctx context.Context, names []string) []netip.Addr {
