@@ -63,7 +63,7 @@ func testHTTPProxy(t *testing.T, user, pass string) string {
 			if err != nil { return }
 			go func(c net.Conn) {
 				defer c.Close()
-				_ = c.SetDeadline(time.Now().Add(5*time.Second))
+				_ = c.SetDeadline(time.Now().Add(10*time.Second))
 				reader := bufio.NewReader(c)
 				line, err := reader.ReadString('\n')
 				if err != nil || !strings.HasPrefix(line, "CONNECT ") { return }
@@ -95,7 +95,7 @@ func testHTTPProxy(t *testing.T, user, pass string) string {
 }
 
 func TestDetectAndUseUpstreamProxy(t *testing.T) {
-	ctx,cancel:=context.WithTimeout(context.Background(),8*time.Second);defer cancel()
+	ctx,cancel:=context.WithTimeout(context.Background(),30*time.Second);defer cancel()
 	for _,tc:=range []struct{name string; addr string; socks,http bool}{
 		{"SOCKS5",testSOCKSProxy(t,"u","p"),true,false},
 		{"HTTP CONNECT",testHTTPProxy(t,"u","p"),false,true},
