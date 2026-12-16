@@ -636,6 +636,9 @@ func (d *Daemon) networkChange(up bool) {
 	d.pingedAt = time.Time{}
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
+	// Transport failures belong to the old network; start the next network
+	// with the user's configured preference, not the previous fallback.
+	if engine := d.currentEngine(); engine != nil { engine.resetTransport() }
 	if !up {
 		return
 	}
@@ -704,7 +707,6 @@ var networkSettleSteps = []time.Duration{0, time.Second, 2 * time.Second, 4 * ti
 // another engine, or another controller takes over.
 func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Controller, change uint64) {
 	controller.RetryNow()
-	engine.fellBackToH2.Store(false)
 	var err error
 	for _, wait := range networkSettleSteps {
 		select {
@@ -716,7 +718,6 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 			return
 		}
 		if err = controller.Reconnect(); err == nil {
-			engine.fellBackToH2.Store(controller.UsesScopedUpstream())
 			d.updateWarpUDP(engine, controller)
 			logx.Info("reconnected to Mozilla on the new network")
 			d.autoTest(engine, "network changed")

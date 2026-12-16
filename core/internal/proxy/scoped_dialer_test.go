@@ -2,7 +2,6 @@ package proxy
 
 import (
 	"context"
-	"errors"
 	"net"
 	"testing"
 )
@@ -57,16 +56,3 @@ func TestUpstreamHandshakeWithDialerUsesScopedRoute(t *testing.T) {
 	}
 	_ = conn.Close()
 }
-
-func TestNewControllerRejectsHTTP3WithTCPOnlyScopedDialer(t *testing.T) {
-	_, err := NewController(ControllerConfig{
-		UseH3: true,
-		DialUpstream: func(context.Context, string, string) (net.Conn, error) {
-			return nil, errors.New("must not be called")
-		},
-	})
-	if err == nil {
-		t.Fatal("expected HTTP/3 to be rejected for a TCP-only scoped route")
-	}
-}
-

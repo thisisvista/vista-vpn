@@ -158,7 +158,6 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 				return
 			}
 			d.forgetEngineNeedsWarp(e)
-			e.fellBackToH2.Store(false)
 			d.updateWarpUDP(e, controller)
 			warpFailures = 0
 			logx.Info("Mozilla is reachable directly again; restored the Direct route")

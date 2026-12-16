@@ -63,9 +63,8 @@ type proxyEngine struct {
 	// tunSOCKS serves the TUN listener's connections (tun.go).
 	tunSOCKS  *proxy.SOCKSServer
 	transport string
-	// fellBackToH2 is set when HTTP/3 was configured but did not connect,
-	// so the engine uses HTTP/2 (connectEngine).
-	fellBackToH2 atomic.Bool
+	// lastController retains the adaptive transport choice while the engine sleeps.
+	lastController atomic.Pointer[proxy.Controller]
 	warpWatchStarted atomic.Bool
 	startedAt    time.Time
 	// selected and selectionSource are guarded by idle.mu: before the
@@ -152,6 +151,7 @@ func (d *Daemon) startEngine(reuseWarp *warp.Manager) (*proxyEngine, error) {
 		upstream: proxy.ControllerConfig{
 			Guardian:   cfg.Network.GuardianEndpoint,
 			Timeout:    connectTimeout,
+			Transports: proxy.TransportOrder(engineTransport(cfg)),
 			UseH3:      engineTransport(cfg) == "h3",
 			UseH1:      engineTransport(cfg) == "h1",
 			Sessions:   cfg.Proxy.UpstreamConnections,
@@ -434,7 +434,6 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			e.warpMu.Unlock()
 			if manager != nil {
 				withPass.DialUpstream = manager.DialContext
-				withPass.UseH3, withPass.UseH1 = false, false
 				logx.Info("reusing the saved network/operator WARP preference for the Mozilla upstream")
 			}
 		}
@@ -467,17 +466,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			err = directErr
 		}
 	}
-	if err != nil && ctx.Err() == nil && upstream.UseH3 {
-		// Networks that filter QUIC (UDP), as in Iran, often let the same
-		// server through over TCP: HTTP/2 for this engine instead.
-		logx.Warn("HTTP/3 did not connect; using HTTP/2 instead proxy=%s err=%s", selected.Addr, logx.Err(err))
-		upstream.UseH3, withPass.UseH3 = false, false
-		controller, err = proxy.NewController(withPass)
-		if err == nil {
-			e.fellBackToH2.Store(true)
-		}
-	}
-	if err != nil && ctx.Err() == nil && fallback != nil && !standIn && !e.upstream.UseH3 && selected.IsRecommended() {
+	if err != nil && ctx.Err() == nil && fallback != nil && !standIn && selected.IsRecommended() {
 		if next, ok := upstream.Failover.StandInAfterTimeout(fallback(), selected, err); ok {
 			if nextURL, urlErr := proxy.NormalizeURL(next.Addr); urlErr == nil {
 				logx.Info("recommended server timed out on first connect; trying a stand-in from=%s to=%s", selected.Addr, next.Addr)
@@ -503,11 +492,10 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			e.warpMu.Unlock()
 			warpConfig := withPass
 			warpConfig.DialUpstream = manager.DialContext
-			// Aether's local SOCKS5 route is TCP-only; use H2 over TCP.
-			warpConfig.UseH3, warpConfig.UseH1 = false, false
+			// The controller skips QUIC on this TCP-only scoped route and
+			// continues through the configured TCP transport fallbacks.
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
 				controller, err = alternate, nil
-				e.fellBackToH2.Store(true)
 				d.rememberEngineNeedsWarp(e)
 				logx.Info("direct upstream failed; connected through the prewarmed WARP route")
 			} else {
@@ -612,8 +600,8 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			}
 		}
 	}
-	e.fellBackToH2.Store(false)
 	cfg := e.upstream
+	cfg.Transports = e.wakeTransports()
 	if err := d.prepareWarp(ctx, e, &cfg); err != nil {
 		return nil, err
 	}
@@ -625,7 +613,6 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			e.warpMu.Unlock()
 			if manager != nil {
 				cfg.DialUpstream = manager.DialContext
-				cfg.UseH3, cfg.UseH1 = false, false
 			}
 		}
 	}
@@ -663,11 +650,9 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			e.warpMu.Unlock()
 			warpConfig := cfg
 			warpConfig.DialUpstream = manager.DialContext
-			warpConfig.UseH3, warpConfig.UseH1 = false, false
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
 				controller, err = alternate, nil
 				d.rememberEngineNeedsWarp(e)
-				e.fellBackToH2.Store(true)
 				logx.Info("direct reconnect failed; reconnected through the prewarmed WARP route")
 			} else {
 				logx.Warn("direct reconnect and WARP fallback failed direct_err=%s warp_err=%s", logx.Err(err), logx.Err(warpConnectErr))
@@ -803,7 +788,6 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 	// Set before the loops start, which may rebuild the session.
 	controller.OnSessionRebuilt = func() {
 		if engine.currentController() == controller && d.currentEngine() == engine {
-			engine.fellBackToH2.Store(controller.UsesScopedUpstream())
 			d.updateWarpUDP(engine, controller)
 			d.autoTest(engine, "session rebuilt")
 		}
@@ -816,6 +800,7 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 		return false
 	}
 	engine.controller = controller
+	engine.lastController.Store(controller)
 	engine.idle.sleeping = time.Time{}
 	engine.idle.wakeErr, engine.idle.wakeCode, engine.idle.wakeFailedAt = nil, "", time.Time{}
 	engine.idle.wakeRetryAt, engine.idle.wakeFailures, engine.idle.wakeLasting = time.Time{}, 0, false
@@ -968,8 +953,18 @@ func engineTransport(cfg config.Config) string {
 // currentTransport is the transport the engine uses: proxy.transport, or
 // "h2" after HTTP/3 did not connect.
 func (e *proxyEngine) currentTransport() string {
-	if e.fellBackToH2.Load() {
-		return "h2"
-	}
+	if e.warpOnly { return "warp" }
+	if c := e.lastController.Load(); c != nil { return c.Transport() }
 	return e.transport
+}
+
+// wakeTransports preserves the last successful/fallback transport across idle sleeps.
+func (e *proxyEngine) wakeTransports() []string {
+	if c := e.lastController.Load(); c != nil { return c.Transports() }
+	return proxy.TransportOrder(e.transport)
+}
+
+// resetTransport restores the configured preference after a network change.
+func (e *proxyEngine) resetTransport() {
+	if c := e.lastController.Load(); c != nil { c.ResetTransport() }
 }

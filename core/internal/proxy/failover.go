@@ -96,6 +96,39 @@ func (f *ServerFailover) SetBlame(blame func(err error) bool) {
 	}
 }
 
+// pathFailure reports an error that the live path-health check attributes to
+// the network route rather than the selected upstream server.
+func (f *ServerFailover) pathFailure(err error) bool {
+	if f == nil || err == nil {
+		return false
+	}
+	if blame := f.blame.Load(); blame != nil && *blame != nil {
+		return !(*blame)(err)
+	}
+	return false
+}
+
+
+// PathFailed clears accumulated server failures after the live path-health
+// check has already classified an error as a network-path failure. It does
+// not invoke the blame callback again.
+func (f *ServerFailover) PathFailed(addr string) {
+	if f == nil {
+		return
+	}
+	key, err := canonicalProxyAddr(addr)
+	if err != nil {
+		return
+	}
+	f.mu.Lock()
+	if f.failing == key {
+		f.failing, f.strikes = "", 0
+		f.pending.Store(false)
+	}
+	delete(f.drops, key)
+	f.mu.Unlock()
+}
+
 // Avoided reports whether the server at addr failed recently and is
 // skipped by selection.
 func (f *ServerFailover) Avoided(addr string) bool {
@@ -320,6 +353,10 @@ func sameCity(a, b Candidate) bool {
 // session to use), or for a port Mozilla's proxy refuses (such a 502 never
 // gets here: it neither rebuilds nor marks a session unhealthy).
 func serverFault(err error) bool {
+	// This is a local routing constraint, not a failure of the remote server.
+	if errors.Is(err, errH3ThroughProxy) {
+		return false
+	}
 	if err == nil ||
 		errors.Is(err, context.Canceled) ||
 		errors.Is(err, errRebuildCoolingDown) ||

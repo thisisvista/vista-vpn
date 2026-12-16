@@ -41,7 +41,10 @@ type ControllerConfig struct {
 	Timeout  time.Duration
 	Auth     *runtimeAuth
 	Pass     *guardian.ProxyPassInfo
-	UseH3    bool
+	// Transports is the ordered fallback list, preferred transport first.
+	// Empty preserves the legacy UseH3/UseH1 configuration.
+	Transports []string
+	UseH3      bool
 	// UseH1 is proxy.transport "h1": a TLS connection per tunnel.
 	UseH1      bool
 	Sessions   int
@@ -137,23 +140,35 @@ type Controller struct {
 	// pass, and new passes.
 	redialBackoff rebuildBackoff
 	passBackoff   rebuildBackoff
+	transports    *transportState
 
 	closeOnce sync.Once
 	closeErr  error
 }
 
+func (c *Controller) Transport() string { return c.transports.current() }
+
+// Transports returns the fallback order for the next controller, starting at the active transport.
+func (c *Controller) Transports() []string { return c.transports.fromCurrent() }
+
+// ResetTransport restores the user's configured preference after a network change.
+func (c *Controller) ResetTransport() { c.transports.reset() }
+
 func NewController(cfg ControllerConfig) (*Controller, error) {
 	if cfg.ProxyURL != nil {
 		noteRecommended(cfg.ProxyURL, cfg.Server.IsRecommended())
 	}
-	if cfg.UseH3 && cfg.DialUpstream != nil {
-		return nil, errors.New("HTTP/3 cannot use a TCP-only scoped upstream dialer")
+	transports := cfg.Transports
+	if len(transports) == 0 {
+		preferred := TransportH2
+		if cfg.UseH3 { preferred = TransportH3 } else if cfg.UseH1 { preferred = TransportH1 }
+		transports = TransportOrder(preferred)
 	}
+	transportState := newTransportState(transports)
 	route := newUpstreamRoute(cfg.DialUpstream)
 	routeDialer := UpstreamDialer(route.DialContext)
-	// Keep the configured direct transport until a scoped TCP-only route is
-	// selected. If WARP becomes the fallback later, new sessions switch to H2
-	// while already-open sessions drain normally.
+	// The transport is selected adaptively. QUIC is skipped while a scoped
+	// TCP-only route such as WARP is active; H1 remains a TCP fallback.
 	baseFactory := func(target *url.URL, token string) (proxySession, error) {
 		if cfg.WarpOnly {
 			if cfg.DialUpstream == nil {
@@ -161,13 +176,15 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 			}
 			return warpSession{dial: cfg.DialUpstream}, nil
 		}
-		if cfg.UseH3 && !route.UsingScoped() {
+		switch transportState.current() {
+		case TransportH3:
+			if route.UsingScoped() { return nil, errH3ThroughProxy }
 			return newH3ProxySession(target, token, cfg.Timeout)
-		}
-		if cfg.UseH1 && !route.UsingScoped() {
+		case TransportH1:
 			return newH1ProxySessionWithDialer(target, token, cfg.Timeout, routeDialer)
+		default:
+			return newH2ProxySessionWithDialer(target, token, cfg.Timeout, routeDialer)
 		}
-		return newH2ProxySessionWithDialer(target, token, cfg.Timeout, routeDialer)
 	}
 	sessions := cfg.Sessions
 	if sessions < 1 {
@@ -194,6 +211,9 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 	}
 
 	session, err := factory(cfg.ProxyURL, cfg.Pass.RawToken)
+	for err != nil && transportState.advance(err) {
+		session, err = factory(cfg.ProxyURL, cfg.Pass.RawToken)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -213,7 +233,7 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 		upstreamRoute:     route,
 		onUpstreamFailure: cfg.OnUpstreamFailure,
 		warpOnly:          cfg.WarpOnly,
-		edgeTracking:      !cfg.UseH3 && cfg.DialUpstream == nil && !cfg.WarpOnly,
+		edgeTracking:      transportState.current() != TransportH3 && cfg.DialUpstream == nil && !cfg.WarpOnly,
 		udp: udpUpstream{dial: func(target *url.URL, timeout time.Duration) (*udpH2Conn, error) {
 			return dialUDPH2WithDialer(target, timeout, routeDialer)
 		}},
@@ -221,6 +241,7 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 		location:       cfg.Location,
 		failover:       cfg.Failover,
 		fallback:       cfg.Fallback,
+		transports:     transportState,
 		quotaCheckNow:  make(chan struct{}, 1),
 		done:           make(chan struct{}),
 		usage:          cfg.Pass.Usage,
@@ -387,7 +408,8 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 				ms.opened.Store(true)
 				c.redialBackoff.opened()
 				c.passBackoff.opened()
-				c.failover.Worked(ms.server)
+				if c.failover != nil { c.failover.Worked(ms.server) }
+				c.transports.worked()
 				return &managedTunnelConn{
 					Conn:    conn,
 					release: release,
@@ -651,7 +673,21 @@ func (c *Controller) currentServer() Candidate {
 // the location when the failover says so (ServerFailover.Failed). It
 // reports whether it moved. renewMu is held.
 func (c *Controller) failOver(from Candidate, err error) bool {
-	if c.failover == nil || err == nil || c.isClosed() {
+	if err == nil || c.isClosed() {
+		return false
+	}
+	// A path-health check can identify a mobile handover or local network
+	// failure; do not mistake it for a bad transport or server.
+	if c.failover != nil && c.failover.pathFailure(err) {
+		c.failover.PathFailed(from.Addr)
+		return false
+	}
+	// Try another transport before moving to another server.
+	if c.transports.strike(err) {
+		c.redialBackoff.reset()
+		return true
+	}
+	if c.failover == nil {
 		return false
 	}
 	var fallback []Candidate
