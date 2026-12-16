@@ -256,3 +256,23 @@ class ProxyConnection {
 
   bool get open => end == null;
 }
+
+/// Result of testing an upstream SOCKS5 or HTTP CONNECT proxy.
+class UpstreamTest {
+  UpstreamTest.fromJson(Map<String, Object?> j)
+    : ok = _bool(j['ok']),
+      stage = _str(j['stage']),
+      error = _str(j['error']),
+      kinds = [for (final k in (j['kinds'] as List<Object?>? ?? const [])) _str(k)],
+      ms = _int(j['ms']),
+      ip = _str(j['ip']),
+      country = _str(j['country']);
+
+  final bool ok;
+  final String stage;
+  final String error;
+  final List<String> kinds;
+  final int ms;
+  final String ip;
+  final String country;
+}
