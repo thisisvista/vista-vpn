@@ -974,5 +974,5 @@ func (e *proxyEngine) wakeTransports() []string {
 
 // resetTransport restores the configured preference after a network change.
 func (e *proxyEngine) resetTransport() {
-	if c := e.lastController.Swap(nil); c != nil { c.ResetTransport() }
+	if c := e.lastController.Load(); c != nil { c.ResetTransport() }
 }
