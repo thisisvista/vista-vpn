@@ -566,7 +566,7 @@ func (c *Controller) redialLocked(token string, expiresAt time.Time) error {
 func (c *Controller) dialCurrentTransport(token string) (proxySession, error) {
 	session, err := c.sessionFactory(token)
 	for errors.Is(err, errH3ThroughProxy) && c.transports.advance(err) {
-		session, err = c.dialCurrentTransport(token)
+		session, err = c.sessionFactory(token)
 	}
 	return session, err
 }
@@ -579,7 +579,7 @@ func (c *Controller) dialSession(token string) (proxySession, error) {
 	}
 	if c.failOver(from, err) {
 		next := c.currentServer()
-		session, err = c.sessionFactory(token)
+		session, err = c.dialCurrentTransport(token)
 		if err == nil {
 			logx.Info("upstream proxy session opened on the next server of the location proxy=%s", next.Addr)
 			return session, nil
