@@ -1933,10 +1933,11 @@ void main() {
     await tester.tap(find.text('Upstream proxy'));
     await tester.pumpAndSettle();
 
-    final address = find.widgetWithText(TextField, 'SOCKS5 proxy address');
-    final port = find.widgetWithText(TextField, 'Port');
-    final username = find.widgetWithText(TextField, 'Proxy username');
-    final password = find.widgetWithText(TextField, 'Proxy password');
+    final fields = find.byType(TextField);
+    final address = fields.at(0);
+    final port = fields.at(1);
+    final username = fields.at(2);
+    final password = fields.at(3);
     final save = find.widgetWithText(FilledButton, 'Save');
     Future<void> enter(Finder field, String text) async {
       await tester.enterText(field, text);
@@ -2085,8 +2086,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('پروکسی بالادستی'));
       await tester.pumpAndSettle();
-      final address = find.widgetWithText(TextField, 'آدرس پروکسی SOCKS5');
-      final port = find.widgetWithText(TextField, 'پورت');
+      final fields = find.byType(TextField);
+      final address = fields.at(0);
+      final port = fields.at(1);
       expect(tester.getCenter(address).dx, lessThan(tester.getCenter(port).dx));
       for (final field in [address, port]) {
         final widget = tester.widget<TextField>(field);
@@ -2163,7 +2165,7 @@ void main() {
     await tester.tap(mark);
     await tester.pumpAndSettle();
     expect(
-      find.widgetWithText(TextField, 'SOCKS5 proxy address'),
+      find.byType(TextField).first,
       findsOneWidget,
     );
 

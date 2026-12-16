@@ -14,6 +14,7 @@ import '../desktop/desktop_bridge.dart';
 import '../l10n/app_localizations.dart';
 import '../platform.dart';
 import 'bypass_apps_page.dart';
+import 'data_usage.dart';
 import 'connection_mode.dart';
 import 'format.dart';
 import 'port_dialog.dart';
@@ -84,6 +85,7 @@ enum SettingsSection {
   fragment,
   dns,
   routing,
+  usage,
   tun,
   advanced,
 }
@@ -118,6 +120,11 @@ List<(String, List<SettingsEntry>)> settingsGroups(
     (
       'WARP',
       [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
+    ),
+  if (Platform.isAndroid)
+    (
+      l.groupApp,
+      [(SettingsSection.usage, Icons.data_usage_rounded, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage')],
     ),
   (
     l.sectionBypass,
@@ -428,6 +435,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 SettingsSection.edge => _edge(l),
                 SettingsSection.fragment => _fragment(l),
                 SettingsSection.routing => _routing(l),
+                SettingsSection.usage => DataUsageView(core: _core),
                 SettingsSection.tun => _tun(l),
                 SettingsSection.dns => _dns(l),
                 _ => _advanced(l),
@@ -1155,6 +1163,13 @@ class _SettingsPageState extends State<SettingsPage> {
     username: _str(['network', 'upstream_proxy_username']),
     password: _str(['network', 'upstream_proxy_password']),
     ownListen: _str(['proxy', 'listen']),
+    onTest: (address, username, password) => _core.call(
+      (api) => api.upstreamProxyTest(
+        address: address,
+        username: username,
+        password: password,
+      ),
+    ),
     onSave: (enabled, address, username, password) => _save({
       ['network', 'upstream_proxy_enabled']: enabled,
       ['network', 'upstream_proxy']: address,
@@ -2642,6 +2657,7 @@ class _UpstreamProxy extends StatefulWidget {
     required this.ownListen,
     required this.onSave,
     required this.onTurnOff,
+    required this.onTest,
   });
 
   /// network.upstream_proxy_enabled.
@@ -2663,6 +2679,14 @@ class _UpstreamProxy extends StatefulWidget {
   onSave;
   final Future<void> Function() onTurnOff;
 
+  /// Tests the proxy as the form holds it.
+  final Future<UpstreamTest> Function(
+    String address,
+    String username,
+    String password,
+  )
+  onTest;
+
   @override
   State<_UpstreamProxy> createState() => _UpstreamProxyState();
 }
@@ -2678,6 +2702,10 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
   late final _pass = TextEditingController(text: widget.password);
   bool _show = false;
   bool _saving = false;
+  bool _testing = false;
+  UpstreamTest? _test;
+  String _testError = '';
+
   String? _hostError;
   String? _portError;
   String? _loginError;
@@ -2763,6 +2791,38 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
     if (mounted) setState(() => _saving = false);
   }
 
+  /// Tests the proxy as the fields hold it, saved or not.
+  Future<void> _runTest() async {
+    final l = AppLocalizations.of(context);
+    final (host, withHost) = splitAddress(_host.text);
+    final port = withHost.isNotEmpty ? withHost : _port.text;
+    final number = int.tryParse(port);
+    if (host.isEmpty || number == null || number < 1 || number > 65535) {
+      setState(() {
+        _hostError = host.isEmpty ? l.upstreamProxyInvalid : null;
+        _portError = host.isEmpty ? null : l.upstreamProxyInvalidPort;
+      });
+      return;
+    }
+    setState(() {
+      _testing = true;
+      _test = null;
+      _testError = '';
+    });
+    try {
+      final result = await widget.onTest(
+        joinAddress(host, port),
+        _user.text.trim(),
+        _pass.text.trim(),
+      );
+      if (mounted) setState(() => _test = result);
+    } catch (e) {
+      if (mounted) setState(() => _testError = '$e');
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+  }
+
   Future<void> _toggle(bool on) async {
     if (on) return _submit(turnOn: true);
     setState(() {
@@ -2827,7 +2887,7 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
                       FilteringTextInputFormatter.deny(RegExp(r'\s')),
                     ],
                     decoration: InputDecoration(
-                      labelText: l.upstreamProxyAddress,
+                      labelText: (l.localeName.startsWith('fa') ? 'آدرس پروکسی' : 'Proxy address'),
                       hintText: '127.0.0.1',
                       hintStyle: example,
                       floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -2902,20 +2962,157 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
               onSubmitted: (_) => _submit(),
             ),
             const SizedBox(height: 12),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: _saving
-                  ? const SizedBox.square(
-                      dimension: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : FilledButton(
-                      onPressed: _dirty ? _submit : null,
-                      child: Text(l.save),
-                    ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _testing ? null : _runTest,
+                  icon: _testing
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.network_check_rounded, size: 18),
+                  label: Text((l.localeName.startsWith('fa') ? 'آزمایش پروکسی' : 'Test proxy')),
+                ),
+                const SizedBox(width: 8),
+                _saving
+                    ? const SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : FilledButton(
+                        onPressed: _dirty ? _submit : null,
+                        child: Text(l.save),
+                      ),
+              ],
             ),
+            if (_test case final test?) ...[
+              const SizedBox(height: 12),
+              _UpstreamTestCard(test: test),
+            ] else if (_testError.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                _testError,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// The upstream proxy test's result: what the proxy speaks, where its
+/// traffic leaves (flag, country, address), and how fast; or that nothing
+/// came back, with why in a few words.
+class _UpstreamTestCard extends StatelessWidget {
+  const _UpstreamTestCard({required this.test});
+
+  final UpstreamTest test;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final color = test.ok ? Colors.green.shade600 : scheme.error;
+    final title = test.ok
+        ? (l.localeName.startsWith('fa') ? 'پروکسی با موفقیت کار می‌کند' : 'Proxy is working')
+        : test.stage == 'address'
+        ? l.upstreamProxyInvalid
+        : (l.localeName.startsWith('fa') ? 'پروکسی پاسخ نداد' : 'Proxy did not respond');
+    // The protocols' own names, the same in every language.
+    final kinds = [
+      for (final k in test.kinds) k == 'http' ? 'HTTP' : 'SOCKS5',
+    ].join(' · ');
+    final facts = <(IconData, String)>[
+      if (kinds.isNotEmpty) (Icons.lan_outlined, kinds),
+      if (test.ip.isNotEmpty) (Icons.public_rounded, ltr(test.ip)),
+      if (test.ms > 0) (Icons.speed_rounded, l.milliseconds(test.ms)),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (test.ok && test.country.length == 2) ...[
+            CountryFlag(code: test.country, width: 40),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      test.ok
+                          ? Icons.check_circle_rounded
+                          : Icons.error_outline_rounded,
+                      size: 18,
+                      color: color,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: color,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (test.ok && test.country.length == 2) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    countryName(l, test.country),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+                if (test.ok && facts.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      for (final (icon, text) in facts)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(icon, size: 14, color: scheme.onSurfaceVariant),
+                            const SizedBox(width: 4),
+                            Text(text, style: theme.textTheme.bodySmall),
+                          ],
+                        ),
+                    ],
+                  ),
+                ],
+                // Why, in the core's few English words.
+                if (!test.ok && test.error.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    test.error,
+                    textDirection: TextDirection.ltr,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
