@@ -320,6 +320,10 @@ func sameCity(a, b Candidate) bool {
 // session to use), or for a port Mozilla's proxy refuses (such a 502 never
 // gets here: it neither rebuilds nor marks a session unhealthy).
 func serverFault(err error) bool {
+	// This is a local routing constraint, not a failure of the remote server.
+	if errors.Is(err, errH3ThroughProxy) {
+		return false
+	}
 	if err == nil ||
 		errors.Is(err, context.Canceled) ||
 		errors.Is(err, errRebuildCoolingDown) ||
