@@ -636,6 +636,9 @@ func (d *Daemon) networkChange(up bool) {
 	d.pingedAt = time.Time{}
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
+	// Transport failures belong to the old network; start the next network
+	// with the user's configured preference, not the previous fallback.
+	if engine := d.currentEngine(); engine != nil { engine.resetTransport() }
 	if !up {
 		return
 	}
