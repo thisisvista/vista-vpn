@@ -679,10 +679,6 @@ func (c *Controller) failOver(from Candidate, err error) bool {
 	// A path-health check can identify a mobile handover or local network
 	// failure; do not mistake it for a bad transport or server.
 	if c.failover != nil && c.failover.pathFailure(err) {
-		var fallback []Candidate
-		if c.fallback != nil {
-			fallback = c.fallback()
-		}
 		c.failover.PathFailed(from.Addr)
 		return false
 	}
