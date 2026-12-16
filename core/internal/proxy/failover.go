@@ -108,6 +108,27 @@ func (f *ServerFailover) pathFailure(err error) bool {
 	return false
 }
 
+
+// PathFailed clears accumulated server failures after the live path-health
+// check has already classified an error as a network-path failure. It does
+// not invoke the blame callback again.
+func (f *ServerFailover) PathFailed(addr string) {
+	if f == nil {
+		return
+	}
+	key, err := canonicalProxyAddr(addr)
+	if err != nil {
+		return
+	}
+	f.mu.Lock()
+	if f.failing == key {
+		f.failing, f.strikes = "", 0
+		f.pending.Store(false)
+	}
+	delete(f.drops, key)
+	f.mu.Unlock()
+}
+
 // Avoided reports whether the server at addr failed recently and is
 // skipped by selection.
 func (f *ServerFailover) Avoided(addr string) bool {
