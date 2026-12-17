@@ -434,6 +434,7 @@ class WarpState {
       state = _str(j['state']),
       ready = _bool(j['ready']),
       active = _bool(j['active']),
+      only = _bool(j['only']),
       sni = _str(j['sni']),
       gateway = _str(j['gateway']),
       exit = _str(j['exit']),
@@ -448,6 +449,8 @@ class WarpState {
   final String state;
   final bool ready;
   final bool active;
+  /// WARP is selected as the sole route, without Mozilla locations.
+  final bool only;
   final String sni;
   /// The Aether gateway and WARP exit reported by the running engine.
   final String gateway;
