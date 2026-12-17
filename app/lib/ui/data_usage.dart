@@ -10,7 +10,6 @@ enum _UsagePeriod { today, week, month, all }
 /// Persistent daily traffic history, with expandable VPN and direct details.
 class DataUsageView extends StatefulWidget {
   const DataUsageView({super.key, required this.core});
-  static const daysPerPage = 10;
   final CoreController core;
 
   @override
@@ -18,6 +17,7 @@ class DataUsageView extends StatefulWidget {
 }
 
 class _DataUsageViewState extends State<DataUsageView> {
+  static const _daysPerPage = 10;
   DataUsageHistory? _history;
   Object? _error;
   Timer? _timer;
@@ -72,7 +72,7 @@ class _DataUsageViewState extends State<DataUsageView> {
     _UsagePeriod.all => _fa ? 'همه' : 'All',
   };
 
-  String _totalLabel => switch (_period) {
+  String get _totalLabel => switch (_period) {
     _UsagePeriod.today => _fa ? 'مصرف امروز' : 'Today',
     _UsagePeriod.week => _fa ? 'مصرف ۷ روز' : 'Last 7 days',
     _UsagePeriod.month => _fa ? 'مصرف ۳۰ روز' : 'Last 30 days',
@@ -136,9 +136,9 @@ class _DataUsageViewState extends State<DataUsageView> {
     final history = _history;
     final allDays = history?.days ?? const <TrafficUsageDay>[];
     final days = _filteredDays(allDays);
-    final pages = (days.length + daysPerPage - 1) ~/ daysPerPage;
-    final page = pages == 0 ? 0 : _page.clamp(0, pages - 1);
-    final visible = days.skip(page * daysPerPage).take(daysPerPage).toList();
+    final pages = (days.length + _daysPerPage - 1) ~/ _daysPerPage;
+    final page = pages == 0 ? 0 : _page.clamp(0, pages - 1).toInt();
+    final visible = days.skip(page * _daysPerPage).take(_daysPerPage).toList();
     final vpnUp = days.fold<int>(0, (v, d) => v + d.vpn.up);
     final vpnDown = days.fold<int>(0, (v, d) => v + d.vpn.down);
     final directUp = days.fold<int>(0, (v, d) => v + d.direct.up);
@@ -460,7 +460,9 @@ class _UsageDayRowState extends State<_UsageDayRow> {
 
   String _dayName(String value, bool fa) {
     final date = DateTime.tryParse(value);
-    if (date == null) return value;
+    if (date == null) {
+      return value;
+    }
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(date.year, date.month, date.day);
