@@ -36,3 +36,25 @@ func TestOperatorKeyIsOneWayAndStable(t *testing.T) {
 	if first == operatorKeyFromASN("12345") { t.Fatal("different ASNs must have different keys") }
 	if len(first) != 64 { t.Fatalf("operator key length = %d, want SHA-256 hex", len(first)) }
 }
+
+func TestParseCloudflareOperatorDisplay(t *testing.T) {
+	name, country, err := parseCloudflareOperatorDisplay([]byte(`{"asn":44244,"asOrganization":"Mobile Communication Company of Iran","country":"IR"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "Mobile Communication Company of Iran (AS44244)" || country != "IR" {
+		t.Fatalf("got %q, %q", name, country)
+	}
+
+	name, country, err = parseCloudflareOperatorDisplay([]byte(`{"asn":13335,"asOrganization":"","country":"XX"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name != "AS13335" || country != "" {
+		t.Fatalf("unknown country should be omitted; got %q, %q", name, country)
+	}
+
+	if _, _, err := parseCloudflareOperatorDisplay([]byte(`{"asn":0,"asOrganization":"Unknown","country":"IR"}`)); err == nil {
+		t.Fatal("invalid ASN must be rejected")
+	}
+}
