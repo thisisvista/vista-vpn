@@ -466,6 +466,8 @@ class WarpTest {
       ip = _str(j['ip']),
       colo = _str(j['colo']),
       country = _str(j['country']),
+      networkOperator = _str(j['network']),
+      networkCountry = _str(j['network_country']),
       error = _str(j['error']);
 
   final bool ok;
@@ -473,6 +475,8 @@ class WarpTest {
   final String ip;
   final String colo;
   final String country;
+  final String networkOperator;
+  final String networkCountry;
   final String error;
 }
 
