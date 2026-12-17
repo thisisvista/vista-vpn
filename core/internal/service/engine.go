@@ -231,6 +231,9 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 		return
 	}
 	cfg.OnUpstreamFailure = func(directErr error) (proxy.UpstreamDialer, error) {
+		if !warpCanHelp(directErr) {
+			return nil, fmt.Errorf("WARP cannot help with this upstream failure (reason=%s): %w", proxy.FailureCode(directErr), directErr)
+		}
 		ready := d.prewarmWarp(e)
 		waitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
@@ -321,7 +324,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
 	auth, pass, _, err := d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
 	cancel()
-	if err != nil && cfg.Warp.Mode == config.WarpModeFallback && !warpPassAttempted {
+	if err != nil && !errors.Is(err, errNoAccounts) && warpCanHelp(err) && cfg.Warp.Mode == config.WarpModeFallback && !warpPassAttempted {
 		if warpReady == nil {
 			warpReady = d.prewarmWarp(e)
 		}
@@ -494,7 +497,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			}
 		}
 	}
-	if err != nil && ctx.Err() == nil && cfg.Warp.Mode == config.WarpModeFallback {
+	if err != nil && ctx.Err() == nil && cfg.Warp.Mode == config.WarpModeFallback && warpCanHelp(err) {
 		if warpReady == nil {
 			warpReady = d.prewarmWarp(e)
 		}
