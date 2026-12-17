@@ -123,18 +123,18 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
     ),
   (
-    l.groupApp,
-    [
-      (SettingsSection.usage, Icons.data_usage_rounded, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage'),
-    ],
-  ),
-  (
     l.sectionBypass,
     [
       (SettingsSection.relay, Icons.cloud_outlined, l.apiRelay),
       (SettingsSection.fragment, Icons.content_cut_rounded, l.tlsFragment),
       (SettingsSection.upstreamProxy, Icons.lan_outlined, l.upstreamProxy),
       (SettingsSection.edge, Icons.alt_route_rounded, l.localeName.startsWith('fa') ? 'Edge سفارشی' : 'Custom Edge'),
+    ],
+  ),
+  (
+    l.groupApp,
+    [
+      (SettingsSection.usage, Icons.data_usage_rounded, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage'),
     ],
   ),
   // The app's port and the web dashboard: computers only.
