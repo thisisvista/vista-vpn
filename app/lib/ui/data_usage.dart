@@ -7,9 +7,10 @@ import '../core/models.dart';
 
 enum _UsagePeriod { today, week, month, all }
 
-/// Persistent daily traffic history, split into VPN and direct routing.
+/// Persistent daily traffic history, with expandable VPN and direct details.
 class DataUsageView extends StatefulWidget {
   const DataUsageView({super.key, required this.core});
+  static const daysPerPage = 10;
   final CoreController core;
 
   @override
@@ -17,8 +18,6 @@ class DataUsageView extends StatefulWidget {
 }
 
 class _DataUsageViewState extends State<DataUsageView> {
-  static const _daysPerPage = 10;
-
   DataUsageHistory? _history;
   Object? _error;
   Timer? _timer;
@@ -73,12 +72,24 @@ class _DataUsageViewState extends State<DataUsageView> {
     _UsagePeriod.all => _fa ? 'همه' : 'All',
   };
 
-  String get _totalLabel => switch (_period) {
+  String _totalLabel => switch (_period) {
     _UsagePeriod.today => _fa ? 'مصرف امروز' : 'Today',
     _UsagePeriod.week => _fa ? 'مصرف ۷ روز' : 'Last 7 days',
     _UsagePeriod.month => _fa ? 'مصرف ۳۰ روز' : 'Last 30 days',
     _UsagePeriod.all => _fa ? 'کل مصرف ثبت‌شده' : 'Recorded traffic',
   };
+
+  String _bytes(int n) {
+    if (n < 1024) return '$n B';
+    const units = ['KB', 'MB', 'GB', 'TB'];
+    var value = n.toDouble();
+    var i = -1;
+    do {
+      value /= 1024;
+      i++;
+    } while (value >= 1024 && i < units.length - 1);
+    return '${value.toStringAsFixed(value >= 100 ? 0 : 1)} ${units[i]}';
+  }
 
   Future<void> _reset() async {
     final yes = await showDialog<bool>(
@@ -104,7 +115,11 @@ class _DataUsageViewState extends State<DataUsageView> {
     setState(() => _resetting = true);
     try {
       final result = await widget.core.call((api) => api.resetUsage());
-      if (mounted) setState(() { _history = result; _error = null; _page = 0; });
+      if (mounted) setState(() {
+        _history = result;
+        _error = null;
+        _page = 0;
+      });
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -116,74 +131,83 @@ class _DataUsageViewState extends State<DataUsageView> {
     }
   }
 
-  String _bytes(int n) {
-    if (n < 1024) return '$n B';
-    const units = ['KB', 'MB', 'GB', 'TB'];
-    var value = n.toDouble();
-    var i = -1;
-    do {
-      value /= 1024;
-      i++;
-    } while (value >= 1024 && i < units.length - 1);
-    return '${value.toStringAsFixed(value >= 100 ? 0 : 1)} ${units[i]}';
-  }
-
   @override
   Widget build(BuildContext context) {
     final history = _history;
     final allDays = history?.days ?? const <TrafficUsageDay>[];
     final days = _filteredDays(allDays);
-    final pages = (days.length + _daysPerPage - 1) ~/ _daysPerPage;
-    final visibleDays = days
-        .skip(_page * _daysPerPage)
-        .take(_daysPerPage);
+    final pages = (days.length + daysPerPage - 1) ~/ daysPerPage;
+    final page = pages == 0 ? 0 : _page.clamp(0, pages - 1);
+    final visible = days.skip(page * daysPerPage).take(daysPerPage).toList();
     final vpnUp = days.fold<int>(0, (v, d) => v + d.vpn.up);
     final vpnDown = days.fold<int>(0, (v, d) => v + d.vpn.down);
     final directUp = days.fold<int>(0, (v, d) => v + d.direct.up);
     final directDown = days.fold<int>(0, (v, d) => v + d.direct.down);
-    final total = vpnUp + vpnDown + directUp + directDown;
+    final down = vpnDown + directDown;
+    final up = vpnUp + directUp;
     final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Card(
+          margin: EdgeInsets.zero,
           child: Padding(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_totalLabel, style: theme.textTheme.titleMedium),
-                const SizedBox(height: 8),
-                Text(_bytes(total), style: theme.textTheme.headlineMedium),
-                const SizedBox(height: 12),
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 10,
+                  runSpacing: 8,
+                  children: [
+                    Text(_totalLabel, style: theme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    )),
+                    SegmentedButton<_UsagePeriod>(
+                      showSelectedIcon: false,
+                      style: const ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      segments: [
+                        for (final period in _UsagePeriod.values)
+                          ButtonSegment(value: period, label: Text(_periodLabel(period))),
+                      ],
+                      selected: {_period},
+                      onSelectionChanged: (v) => setState(() {
+                        _period = v.first;
+                        _page = 0;
+                      }),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
                 Row(
                   children: [
-                    Expanded(child: _totalPart('VPN', vpnDown, vpnUp)),
-                    const SizedBox(width: 12),
-                    Expanded(child: _totalPart(
-                        _fa ? 'مستقیم' : 'Direct', directDown, directUp)),
+                    Expanded(child: _BigFigure(
+                      icon: Icons.arrow_downward_rounded,
+                      label: _fa ? 'دریافت' : 'Download',
+                      value: _bytes(down),
+                      color: theme.colorScheme.primary,
+                    )),
+                    const SizedBox(width: 10),
+                    Expanded(child: _BigFigure(
+                      icon: Icons.arrow_upward_rounded,
+                      label: _fa ? 'ارسال' : 'Upload',
+                      value: _bytes(up),
+                      color: theme.colorScheme.secondary,
+                    )),
                   ],
                 ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 12),
-        SegmentedButton<_UsagePeriod>(
-          segments: [
-            for (final period in _UsagePeriod.values)
-              ButtonSegment(
-                value: period,
-                label: Text(_periodLabel(period)),
-              ),
-          ],
-          selected: {_period},
-          showSelectedIcon: false,
-          onSelectionChanged: (selected) {
-            setState(() { _period = selected.first; _page = 0; });
-          },
-        ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 14),
         if (_error != null && history == null)
           Card(child: Padding(
             padding: const EdgeInsets.all(16),
@@ -205,69 +229,294 @@ class _DataUsageViewState extends State<DataUsageView> {
             child: Text(_fa ? 'در این بازه مصرفی ثبت نشده است.' : 'No traffic in this period.'),
           ))
         else
-          ...visibleDays.map((day) => Card(
-            child: Padding(
-              padding: const EdgeInsets.all(14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(day.date, style: theme.textTheme.titleSmall),
-                  const SizedBox(height: 8),
-                  _dayLine('VPN', day.vpn),
-                  const SizedBox(height: 5),
-                  _dayLine(_fa ? 'مستقیم' : 'Direct', day.direct),
-                ],
-              ),
+          Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final narrow = box.maxWidth < 390;
+                final figureWidth = narrow ? 62.0 : 76.0;
+                final totalWidth = narrow ? 76.0 : 88.0;
+                const arrowWidth = 26.0;
+                final columns = _UsageColumns(figureWidth, totalWidth, arrowWidth);
+                return Column(
+                  children: [
+                    _UsageHeader(columns: columns, fa: _fa),
+                    for (final day in visible) ...[
+                      const Divider(height: 1),
+                      _UsageDayRow(
+                        key: ValueKey(day.date),
+                        day: day,
+                        columns: columns,
+                        fa: _fa,
+                        bytes: _bytes,
+                      ),
+                    ],
+                  ],
+                );
+              },
             ),
-          )),
+          ),
         if (pages > 1)
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4),
+            padding: const EdgeInsets.only(top: 6),
             child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                TextButton.icon(
-                  onPressed: _page > 0 ? () => setState(() => _page--) : null,
+                IconButton(
+                  tooltip: _fa ? 'جدیدتر' : 'Newer',
                   icon: const Icon(Icons.chevron_left_rounded),
-                  label: Text(_fa ? 'جدیدتر' : 'Newer'),
+                  onPressed: page > 0 ? () => setState(() => _page = page - 1) : null,
                 ),
-                Text('${_page + 1} / $pages'),
-                TextButton.icon(
-                  onPressed: _page + 1 < pages
-                      ? () => setState(() => _page++)
-                      : null,
+                const SizedBox(width: 8),
+                Text(_fa ? '${page + 1} از $pages' : '${page + 1} / $pages',
+                  style: theme.textTheme.bodySmall?.copyWith(color: muted)),
+                const SizedBox(width: 8),
+                IconButton(
+                  tooltip: _fa ? 'قدیمی‌تر' : 'Older',
                   icon: const Icon(Icons.chevron_right_rounded),
-                  label: Text(_fa ? 'قدیمی‌تر' : 'Older'),
+                  onPressed: page < pages - 1 ? () => setState(() => _page = page + 1) : null,
                 ),
               ],
             ),
           ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 10),
         Align(
           alignment: AlignmentDirectional.centerEnd,
           child: OutlinedButton.icon(
             onPressed: _resetting || history == null ? null : _reset,
-            icon: const Icon(Icons.restart_alt_rounded),
+            icon: const Icon(Icons.restart_alt_rounded, size: 18),
             label: Text(_fa ? 'پاک کردن تاریخچه' : 'Reset history'),
           ),
         ),
       ],
     );
   }
+}
 
-  Widget _totalPart(String label, int down, int up) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Text(label, style: const TextStyle(fontWeight: FontWeight.w600)),
-      Text('${_fa ? 'دریافت: ' : 'Down: '}${_bytes(down)}'),
-      Text('${_fa ? 'ارسال: ' : 'Up: '}${_bytes(up)}'),
-    ],
-  );
+class _UsageColumns {
+  const _UsageColumns(this.figure, this.total, this.arrow);
+  final double figure;
+  final double total;
+  final double arrow;
+}
 
-  Widget _dayLine(String label, TrafficUsageBytes bytes) => Row(
-    children: [
-      Expanded(child: Text(label)),
-      Text('${_fa ? 'دریافت ' : 'Down '}${_bytes(bytes.down)}  ·  ${_fa ? 'ارسال ' : 'Up '}${_bytes(bytes.up)}'),
-    ],
-  );
+class _UsageHeader extends StatelessWidget {
+  const _UsageHeader({required this.columns, required this.fa});
+  final _UsageColumns columns;
+  final bool fa;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.labelSmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+      fontWeight: FontWeight.w600,
+    );
+    Widget label(IconData icon, String text, double width) => SizedBox(
+      width: width,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          Icon(icon, size: 12, color: theme.colorScheme.onSurfaceVariant),
+          const SizedBox(width: 2),
+          Flexible(child: Text(text, style: style, overflow: TextOverflow.ellipsis)),
+        ],
+      ),
+    );
+    return Container(
+      color: theme.colorScheme.onSurface.withValues(alpha: 0.035),
+      padding: const EdgeInsetsDirectional.fromSTEB(12, 10, 6, 10),
+      child: Row(
+        children: [
+          const Spacer(),
+          label(Icons.arrow_downward_rounded, fa ? 'دریافت' : 'Down', columns.figure),
+          label(Icons.arrow_upward_rounded, fa ? 'ارسال' : 'Up', columns.figure),
+          label(Icons.layers_outlined, fa ? 'مجموع' : 'Total', columns.total),
+          SizedBox(width: columns.arrow),
+        ],
+      ),
+    );
+  }
+}
+
+class _UsageDayRow extends StatefulWidget {
+  const _UsageDayRow({
+    super.key,
+    required this.day,
+    required this.columns,
+    required this.fa,
+    required this.bytes,
+  });
+
+  final TrafficUsageDay day;
+  final _UsageColumns columns;
+  final bool fa;
+  final String Function(int) bytes;
+
+  @override
+  State<_UsageDayRow> createState() => _UsageDayRowState();
+}
+
+class _UsageDayRowState extends State<_UsageDayRow> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    final day = widget.day;
+    final down = day.vpn.down + day.direct.down;
+    final up = day.vpn.up + day.direct.up;
+    final total = down + up;
+    final strong = theme.textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600);
+    final small = theme.textTheme.bodySmall?.copyWith(color: muted);
+    final c = widget.columns;
+
+    Widget figure(int value, TextStyle? style, [double? width]) => SizedBox(
+      width: width ?? c.figure,
+      child: Text(
+        widget.bytes(value),
+        textAlign: TextAlign.end,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      ),
+    );
+
+    Widget part(IconData icon, String label, TrafficUsageBytes bytes) => Padding(
+      padding: const EdgeInsets.only(top: 8),
+      child: Row(
+        children: [
+          const SizedBox(width: 3),
+          Icon(icon, size: 14, color: muted),
+          const SizedBox(width: 7),
+          Expanded(child: Text(label, style: small)),
+          figure(bytes.down, small),
+          figure(bytes.up, small),
+          figure(bytes.down + bytes.up, small, c.total),
+          SizedBox(width: c.arrow),
+        ],
+      ),
+    );
+
+    return InkWell(
+      onTap: () => setState(() => _open = !_open),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(12, 11, 6, 11),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(child: Text(_dayName(day.date, widget.fa), style: strong)),
+                figure(down, theme.textTheme.bodyMedium),
+                figure(up, theme.textTheme.bodyMedium),
+                SizedBox(
+                  width: c.total,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerEnd,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primary.withValues(
+                            alpha: theme.brightness == Brightness.dark ? 0.22 : 0.11,
+                          ),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(widget.bytes(total), style: strong),
+                      ),
+                    ),
+                  ),
+                ),
+                SizedBox(
+                  width: c.arrow,
+                  child: AnimatedRotation(
+                    turns: _open ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 180),
+                    child: Icon(Icons.expand_more_rounded, size: 20, color: muted),
+                  ),
+                ),
+              ],
+            ),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 180),
+              curve: Curves.easeInOut,
+              alignment: Alignment.topCenter,
+              child: _open
+                  ? Column(
+                      children: [
+                        part(Icons.vpn_lock_outlined, 'VPN', day.vpn),
+                        part(Icons.alt_route_rounded, widget.fa ? 'مستقیم' : 'Direct', day.direct),
+                      ],
+                    )
+                  : const SizedBox(width: double.infinity),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  String _dayName(String value, bool fa) {
+    final date = DateTime.tryParse(value);
+    if (date == null) return value;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final day = DateTime(date.year, date.month, date.day);
+    final ago = today.difference(day).inDays;
+    if (ago == 0) return fa ? 'امروز' : 'Today';
+    if (ago == 1) return fa ? 'دیروز' : 'Yesterday';
+    return value;
+  }
+}
+
+class _BigFigure extends StatelessWidget {
+  const _BigFigure({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.color,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: theme.brightness == Brightness.dark ? 0.14 : 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.2)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 15, color: color),
+              const SizedBox(width: 4),
+              Flexible(child: Text(label, overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ))),
+            ],
+          ),
+          const SizedBox(height: 5),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(value, style: theme.textTheme.titleLarge?.copyWith(
+              fontWeight: FontWeight.w700,
+            )),
+          ),
+        ],
+      ),
+    );
+  }
 }
