@@ -656,8 +656,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               _TextSetting(
                 label: 'MTU',
-                hint: '576–1500; 0 or empty = automatic',
-                value: (_get(['warp', 'mtu'])?.toString() ?? ''),
+                hint: l.localeName.startsWith('fa') ? 'پیش‌فرض ۱۲۸۰؛ مقدار خالی یا صفر = ۱۲۸۰' : 'Default 1280; empty or 0 = 1280',
+                value: (_get(['warp', 'mtu'])?.toString() ?? '1280'),
                 validator: (v) {
                   if (v.trim().isEmpty || v.trim() == '0') return null;
                   final n = int.tryParse(v.trim());
