@@ -60,6 +60,8 @@ class _ServersPageState extends State<ServersPage> {
   /// The Aether engine is packaged in this build, even while WARP is Off.
   bool get _warpAvailable => _core.status?.warpAvailable ?? false;
   bool get _warpOnly => _core.status?.warp?.only ?? false;
+  bool get _warpActive =>
+      (_core.status?.proxyOn ?? false) && (_core.status?.warp?.active ?? false);
 
   @override
   void initState() {
@@ -97,6 +99,7 @@ class _ServersPageState extends State<ServersPage> {
       }
       final warpAt = _lastWarpAt;
       if (_warpAvailable &&
+          _warpActive &&
           (warpAt == null || DateTime.now().difference(warpAt) > _pingStale)) {
         unawaited(_testWarp());
       }
@@ -126,7 +129,7 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   Future<void> _testWarp() async {
-    if (_warpTesting || !_warpAvailable) return;
+    if (_warpTesting || !_warpAvailable || !_warpActive) return;
     if (mounted) setState(() => _warpTesting = true);
     try {
       _lastWarpTest = await _core.call((api) => api.warpTest());
@@ -141,7 +144,7 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   Future<void> _test({bool fresh = false}) async {
-    if (fresh && _warpAvailable) unawaited(_testWarp());
+    if (fresh && _warpAvailable && _warpActive) unawaited(_testWarp());
     final l = AppLocalizations.of(context);
     final codes = [
       for (final loc in _locations ?? const <Location>[]) loc.code,
