@@ -93,3 +93,13 @@ func TestRepeatedOffDoesNotClearNewTemporaryWARPChoice(t *testing.T) {
 		t.Fatal("repeating Off while already off must not clear a newly chosen temporary WARP route")
 	}
 }
+
+
+func TestWarpOptionsUseArmanDefaultMTU(t *testing.T) {
+	if got := warpOptions(config.Warp{}, "").MTU; got != 1280 {
+		t.Fatalf("default WARP MTU = %d, want Arman's 1280", got)
+	}
+	if got := warpOptions(config.Warp{MTU: 1360}, "").MTU; got != 1360 {
+		t.Fatalf("explicit WARP MTU = %d, want 1360", got)
+	}
+}
