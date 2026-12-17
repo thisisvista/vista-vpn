@@ -377,7 +377,7 @@ remove old warp card        const SizedBox(height: 20),
               for (final loc in countries)
                 if (loc.code == _warpChoice)
                   _ChoiceRow(
-                    leading: const _WarpCloudIcon(),
+                    leading: const CountryFlag(code: warpPlace, width: 36),
                     title: 'WARP',
                     delay: _Delay(location: loc, testing: _warpTesting),
                     selected: chosen == _warpChoice,
@@ -408,22 +408,6 @@ remove old warp card        const SizedBox(height: 20),
     if (loc.cached) parts.add(AppLocalizations.of(context).cachedPing);
     return parts.isEmpty ? null : parts.join(' · ');
   }
-}
-
-class _WarpCloudIcon extends StatelessWidget {
-  const _WarpCloudIcon();
-
-  @override
-  Widget build(BuildContext context) => Container(
-    width: 36,
-    height: 27,
-    alignment: Alignment.center,
-    decoration: BoxDecoration(
-      color: const Color(0xFFF48120),
-      borderRadius: BorderRadius.circular(4),
-    ),
-    child: const Icon(Icons.cloud_rounded, color: Colors.white, size: 22),
-  );
 }
 
 class _SectionHeader extends StatelessWidget {
