@@ -572,11 +572,35 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: _str(['warp', 'sni']),
                 onSave: (v) => _save({['warp', 'sni']: v.trim()}),
               ),
+              // Arman's Auto mode is an empty override: the engine probes
+              // its ordered SNI candidates and remembers a working choice.
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ChoiceChip(
+                    label: Text(l.localeName.startsWith('fa') ? 'خودکار (Auto)' : 'Automatic (Auto)'),
+                    selected: _str(['warp', 'sni']).isEmpty,
+                    onSelected: _saving || _str(['warp', 'sni']).isEmpty
+                        ? null
+                        : (_) => _save({['warp', 'sni']: ''}),
+                  ),
+                  if ((_core.status?.warp?.sni ?? '').isNotEmpty)
+                    Chip(
+                      avatar: const Icon(Icons.check_circle, size: 16),
+                      label: Text(
+                        '${l.localeName.startsWith('fa') ? 'در حال استفاده' : 'In use'}: ${_core.status!.warp!.sni}',
+                      ),
+                    ),
+                ],
+              ),
               if (_core.status?.warp?.sniNames case final names? when names.isNotEmpty) ...[
+                const SizedBox(height: 8),
                 Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: Text(
-                    l.localeName.startsWith('fa') ? 'SNIهای پیشنهادی' : 'Suggested SNI names',
+                    l.localeName.startsWith('fa') ? 'SNIهای پیشنهادی آرمان' : 'Arman suggested SNI names',
                     style: Theme.of(context).textTheme.labelMedium,
                   ),
                 ),
