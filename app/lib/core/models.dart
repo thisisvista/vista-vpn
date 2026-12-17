@@ -434,7 +434,7 @@ class WarpState {
       state = _str(j['state']),
       ready = _bool(j['ready']),
       active = _bool(j['active']),
-      only = _bool(j['only']),
+      only = _str(j['mode']) == 'only',
       sni = _str(j['sni']),
       gateway = _str(j['gateway']),
       exit = _str(j['exit']),
