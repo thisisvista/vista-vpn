@@ -537,7 +537,31 @@ func (d *Daemon) waitForNetwork() bool {
 func (d *Daemon) SetOn(on bool) {
 	d.endAutoConnect()
 	d.endConnect()
+	if !on {
+		// Cancel Aether immediately on an explicit Disconnect. Waiting for the
+		// supervisor to process RequestRestart can leave a Gateway scan or
+		// detached WARP prewarm running after the user has turned the proxy off.
+		d.cancelWarpStartup()
+	}
 	d.setOn(on)
+}
+
+// cancelWarpStartup interrupts an in-flight Aether prewarm before the
+// supervisor reaches proxyEngine.stop. The startup context is independent
+// of the Connect attempt so it can warm up in parallel with Guardian; an
+// explicit Disconnect must therefore cancel it directly.
+func (d *Daemon) cancelWarpStartup() {
+	engine := d.currentEngine()
+	if engine == nil {
+		return
+	}
+	engine.warpMu.Lock()
+	cancel := engine.warpStartCancel
+	engine.warpMu.Unlock()
+	if cancel != nil {
+		logx.Info("WARP: Disconnect requested; cancelling Gateway scan and engine startup")
+		cancel()
+	}
 }
 
 func (d *Daemon) setOn(on bool) {
