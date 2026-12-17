@@ -1474,7 +1474,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final list = find.byType(SettingsGroup);
-    expect(list, findsNWidgets(3));
+    expect(list, findsNWidgets(4));
     String texts(int i) => tester
         .widgetList<Text>(
           find.descendant(of: list.at(i), matching: find.byType(Text)),
@@ -1487,11 +1487,12 @@ void main() {
       'If Mozilla is blocked, Relay server, TLS fragmentation, '
       'Upstream proxy, Custom Edge',
     );
-    expect(texts(2), 'App, Advanced, Logs');
+    expect(texts(2), 'App, Data usage');
+    expect(texts(3), 'App, Advanced, Logs');
 
     // Logs, in the side menu too, open that same page.
     await tester.tap(
-      find.descendant(of: list.at(2), matching: find.text('Logs')),
+      find.descendant(of: list.at(3), matching: find.text('Logs')),
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('proxy started'), findsOneWidget);
