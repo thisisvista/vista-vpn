@@ -61,7 +61,9 @@ class _ServersPageState extends State<ServersPage> {
   bool get _warpAvailable => _core.status?.warpAvailable ?? false;
   bool get _warpOnly => _core.status?.warp?.only ?? false;
   bool get _warpActive =>
-      (_core.status?.proxyOn ?? false) && (_core.status?.warp?.active ?? false);
+      (_core.status?.proxyOn ?? false) &&
+      (_core.status?.warp?.active ?? false) &&
+      (_core.status?.warp?.ready ?? false);
 
   @override
   void initState() {
