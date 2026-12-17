@@ -471,8 +471,12 @@ class _UsageDayRowState extends State<_UsageDayRow> {
     final today = DateTime(now.year, now.month, now.day);
     final day = DateTime(date.year, date.month, date.day);
     final ago = today.difference(day).inDays;
-    if (ago == 0) return fa ? 'امروز' : 'Today';
-    if (ago == 1) return fa ? 'دیروز' : 'Yesterday';
+    if (ago == 0) {
+      return fa ? 'امروز' : 'Today';
+    }
+    if (ago == 1) {
+      return fa ? 'دیروز' : 'Yesterday';
+    }
     return value;
   }
 }
