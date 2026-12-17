@@ -41,7 +41,7 @@ func checkPreferredGateways(ctx context.Context, gateways []string, serverName s
 	}
 	for _, address := range valid {
 		go func(gateway string) {
-			err := probeAutomaticSNI(ctx, gateway, serverName)
+			_, err := probeAutomaticSNI(ctx, gateway, serverName)
 			results <- result{address: gateway, ok: err == nil}
 		}(address)
 	}
