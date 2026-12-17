@@ -265,7 +265,7 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   Location _warpLocation() {
-    final test = _lastWarpTest;
+    final test = _warpActive ? _lastWarpTest : null;
     return Location.fromJson({
       'code': _warpChoice,
       'name': 'WARP',
