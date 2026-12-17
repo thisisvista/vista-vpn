@@ -16,8 +16,10 @@ type warpTestResult struct {
 	MS       int64  `json:"ms,omitempty"`
 	IP       string `json:"ip,omitempty"`
 	Colo     string `json:"colo,omitempty"`
-	Country  string `json:"country,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Country        string `json:"country,omitempty"`
+	Network        string `json:"network,omitempty"`
+	NetworkCountry string `json:"network_country,omitempty"`
+	Error          string `json:"error,omitempty"`
 }
 
 // handleWarpTest checks the live WARP tunnel with a real HTTPS request to
@@ -43,6 +45,12 @@ func (s *dashboardServer) handleWarpTest(w http.ResponseWriter, r *http.Request)
 	if !result.OK {
 		writeJSON(w, http.StatusOK, result)
 		return
+	}
+	// Identify the physical network separately from the WARP exit. This is
+	// display-only: the operator label and country are never persisted.
+	if network, country, err := fetchCloudflareOperatorDisplay(ctx); err == nil {
+		result.Network = network
+		result.NetworkCountry = country
 	}
 	writeJSON(w, http.StatusOK, result)
 }
