@@ -119,11 +119,13 @@ class _DataUsageViewState extends State<DataUsageView> {
     setState(() => _resetting = true);
     try {
       final result = await widget.core.call((api) => api.resetUsage());
-      if (mounted) setState(() {
-        _history = result;
-        _error = null;
-        _page = 0;
-      });
+      if (mounted) {
+        setState(() {
+          _history = result;
+          _error = null;
+          _page = 0;
+        });
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
