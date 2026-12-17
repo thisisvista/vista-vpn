@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -249,6 +250,17 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 }
 
 
+// warpFallbackHeadStart gives Android mobile networks a shorter Direct-first
+// window before Aether starts in parallel. This follows Arman's 2-second
+// mobile-network head start while retaining the more conservative desktop
+// delay. WARP is still only selected after the direct upstream fails.
+func warpFallbackHeadStart() time.Duration {
+	if runtime.GOOS == "android" {
+		return 2 * time.Second
+	}
+	return 5 * time.Second
+}
+
 // stopUnusedWarpPrewarm stops an Aether process that was started during the
 // Direct head-start but was not needed because the Mozilla route succeeded.
 func (d *Daemon) stopUnusedWarpPrewarm(e *proxyEngine) {
@@ -442,7 +454,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
 	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
-		headStartTimer = time.AfterFunc(5*time.Second, func() {
+		headStartTimer = time.AfterFunc(warpFallbackHeadStart(), func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
 		})
@@ -620,7 +632,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
 	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
-		headStartTimer = time.AfterFunc(5*time.Second, func() {
+		headStartTimer = time.AfterFunc(warpFallbackHeadStart(), func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
 		})
