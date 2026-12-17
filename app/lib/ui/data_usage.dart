@@ -113,7 +113,9 @@ class _DataUsageViewState extends State<DataUsageView> {
         ],
       ),
     );
-    if (yes != true || !mounted) return;
+    if (yes != true || !mounted) {
+      return;
+    }
     setState(() => _resetting = true);
     try {
       final result = await widget.core.call((api) => api.resetUsage());
