@@ -368,6 +368,29 @@ List<Notice> homeNotices(List<Notice> notices) => [
     if (n.kind != 'port') n,
 ];
 
+/// Cloudflare's orange, the ground of WARP's server tile.
+const cloudflareOrange = Color(0xFFF38020);
+
+/// The WARP-only pseudo-location in the server list.
+const warpPlace = 'WARP';
+
+/// Cloudflare's official cloud mark.
+class CloudflareLogo extends StatelessWidget {
+  const CloudflareLogo({super.key, this.height, this.color});
+  final double? height;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => SvgPicture.asset(
+    'assets/brand/cloudflare.svg',
+    height: height,
+    fit: BoxFit.contain,
+    colorFilter: color == null
+        ? null
+        : ColorFilter.mode(color!, BlendMode.srcIn),
+  );
+}
+
 /// A country's flag, 4:3 with rounded corners; a star for the recommended
 /// location, and the code in a small box when there is no flag for it.
 class CountryFlag extends StatelessWidget {
@@ -403,7 +426,16 @@ class CountryFlag extends StatelessWidget {
         ),
       ),
       clipBehavior: Clip.antiAlias,
-      child: isRecommendedPlace(code)
+      child: code.toUpperCase() == warpPlace
+          ? Container(
+              width: width,
+              height: height,
+              alignment: Alignment.center,
+              color: cloudflareOrange,
+              padding: EdgeInsets.symmetric(horizontal: width * 0.1),
+              child: const CloudflareLogo(color: Colors.white),
+            )
+          : isRecommendedPlace(code)
           ? Container(
               width: width,
               height: height,
