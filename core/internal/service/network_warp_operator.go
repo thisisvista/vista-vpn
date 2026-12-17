@@ -74,6 +74,12 @@ func fetchCloudflareOperatorDisplay(parent context.Context) (string, string, err
 	if len(body) > operatorResponseLimit {
 		return "", "", fmt.Errorf("Cloudflare metadata response is too large")
 	}
+	return parseCloudflareOperatorDisplay(body)
+}
+
+// parseCloudflareOperatorDisplay returns a safe display label and country
+// code without retaining the public IP or raw operator metadata.
+func parseCloudflareOperatorDisplay(body []byte) (string, string, error) {
 	var payload struct {
 		ASN     json.RawMessage `json:"asn"`
 		Org     string          `json:"asOrganization"`
