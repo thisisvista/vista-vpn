@@ -29,6 +29,7 @@ class _WarpLogsPageState extends State<WarpLogsPage> {
   int _after = 0;
   bool _reading = false;
   bool _follow = true;
+  bool? _verbose;
   String _minimumLevel = 'DEBUG';
 
   static const _levels = ['DEBUG', 'INFO', 'WARN', 'ERROR'];
@@ -37,6 +38,7 @@ class _WarpLogsPageState extends State<WarpLogsPage> {
   void initState() {
     super.initState();
     _after = widget.core.logsClearedAfter;
+    _readVerbose();
     _read();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) => _read());
   }
@@ -46,6 +48,35 @@ class _WarpLogsPageState extends State<WarpLogsPage> {
     _timer?.cancel();
     _scroll.dispose();
     super.dispose();
+  }
+
+  Future<void> _readVerbose() async {
+    try {
+      final config = await widget.core.settings();
+      final logging = config['logging'];
+      if (mounted) {
+        setState(() => _verbose = logging is Map<String, Object?>
+            ? logging['verbose'] == true
+            : false);
+      }
+    } on Exception {
+      // Keep the control hidden if settings are unavailable.
+    }
+  }
+
+  Future<void> _setVerbose(bool on) async {
+    final ok = await runShowingErrors(
+      context,
+      () => widget.core.editSettings((config) {
+        final logging = config['logging'];
+        if (logging is Map<String, Object?>) {
+          logging['verbose'] = on;
+        } else {
+          config['logging'] = <String, Object?>{'verbose': on};
+        }
+      }),
+    );
+    if (ok && mounted) setState(() => _verbose = on);
   }
 
   bool _isWarp(LogEntry entry) {
@@ -174,6 +205,12 @@ class _WarpLogsPageState extends State<WarpLogsPage> {
                     selected: _follow,
                     onSelected: (value) => setState(() => _follow = value),
                   ),
+                  if (_verbose case final verbose?)
+                    FilterChip(
+                      label: Text(fa ? 'لاگ جزئیات موتور' : 'Detailed engine logs'),
+                      selected: verbose,
+                      onSelected: _setVerbose,
+                    ),
                 ],
               ),
               const SizedBox(height: 12),
