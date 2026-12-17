@@ -14,6 +14,7 @@ import (
 const (
 	automaticSNIProbeTimeout = 4 * time.Second
 	automaticSNIDialTimeout  = 3 * time.Second
+	maxAutomaticSNICandidates = 12
 )
 
 var automaticSNINames = []string{
@@ -74,7 +75,7 @@ func chooseAutomaticSNI(ctx context.Context, options Options) (string, error) {
 	seen := map[string]bool{}
 	appendCandidate := func(name string) {
 		name = strings.ToLower(strings.TrimSpace(name))
-		if validAutomaticSNI(name) && !seen[name] {
+		if len(candidates) < maxAutomaticSNICandidates && validAutomaticSNI(name) && !seen[name] {
 			seen[name] = true
 			candidates = append(candidates, name)
 		}
