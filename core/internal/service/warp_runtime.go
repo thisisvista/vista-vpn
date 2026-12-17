@@ -200,6 +200,12 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 // control-plane requests keep using the existing resolver. Fallback is
 // prewarmed separately and is selected only after the direct route fails.
 func warpOptions(w config.Warp, upstreamURL string) warp.Options {
+	// Arman's v1.0.24 contract defines an unset WARP MTU as 1280.
+	// Pass it explicitly so Aether behaves identically instead of relying
+	// on a platform/build-specific engine default.
+	if w.MTU == 0 {
+		w.MTU = 1280
+	}
 	scan := w.Scan
 	if scan == "" {
 		// Match Arman's empty warp_scan default: Turbo, the first answering gateway.
