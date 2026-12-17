@@ -3768,7 +3768,7 @@ class _WarpTestState extends State<_WarpTest> {
                         const SizedBox(height: 4),
                         Text([
                           if (result.networkOperator.isNotEmpty)
-                            '${fa ? 'شبکه' : 'Network'}: ${result.networkOperator}${result.networkCountry.isNotEmpty ? ' · ${result.networkCountry}' : ''}',
+                            "${fa ? 'شبکه' : 'Network'}: ${result.networkOperator}${result.networkCountry.isNotEmpty ? ' · ${result.networkCountry}' : ''}",
                           if (result.ms > 0) '${result.ms} ms',
                           if (result.country.isNotEmpty) result.country,
                           if (result.colo.isNotEmpty) 'Cloudflare ${result.colo}',
