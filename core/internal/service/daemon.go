@@ -192,6 +192,10 @@ type Daemon struct {
 	networkIdentityMu sync.RWMutex
 	networkIdentity   string
 	networkMemoryMu   sync.Mutex
+	warpChosen        atomic.Bool // WARP selected temporarily from the Servers page.
+	pathWatch         pathWatch
+	edgeScan          edgeScan
+	warpProvision     warpProvision
 
 	mu  sync.Mutex
 	cfg config.Config
@@ -282,6 +286,9 @@ func NewDaemonWithAetherBinaryPath(paths DataPaths, forceVerbose bool, aetherBin
 		cfg:          cfg,
 		state:        engineState{Phase: PhaseStarting, Message: "Starting", Since: time.Now()},
 	}
+	d.failover.SetBlame(d.blameServer)
+	proxy.OnSpareEdgesNeeded(d.spareEdgesNeeded)
+	d.loadSpareEdgesForCurrentNetwork()
 	d.signins = newSignInRegistry(d)
 	d.loadSavedLocations()
 	return d, nil
@@ -347,6 +354,10 @@ func (d *Daemon) Shutdown() {
 	case <-time.After(15 * time.Second):
 		logx.Warn("service shutdown timed out")
 	}
+	// A successful Mozilla connection may have launched asynchronous WARP
+	// identity provisioning. Stop and join it before callers remove the
+	// service data directory (notably temporary directories in tests).
+	d.stopWarpProvision()
 }
 
 // superviseEngine keeps the proxy engine running: it starts the engine,
@@ -364,11 +375,28 @@ func (d *Daemon) superviseEngine() {
 	for {
 		select {
 		case <-d.stop:
+			// The proxy may already be off while its five-minute WARP
+			// grace-period hold is still running. Do not leave that sidecar
+			// alive when the service is stopped during this outer select.
+			if reusableWarp != nil {
+				if err := reusableWarp.Stop(); err != nil && !errors.Is(err, warp.ErrNotRunning) {
+					logx.Warn("stopping reusable WARP engine during shutdown failed: %s", logx.Err(err))
+				}
+				reusableWarp = nil
+			}
 			return
 		default:
 		}
 		if d.isOff() {
-			if !d.waitWhileOff() {
+			if reusableWarp != nil {
+				restart, keep := d.waitWhileOffWithWarp(reusableWarp)
+				if !keep {
+					reusableWarp = nil
+				}
+				if !restart {
+					return
+				}
+			} else if !d.waitWhileOff() {
 				return
 			}
 			continue
@@ -404,7 +432,8 @@ func (d *Daemon) superviseEngine() {
 			d.mu.Unlock()
 			close(engineStopped)
 			current := d.config()
-			preserveWarp := !stopping && !d.isOff() &&
+			preserveWarp := !stopping &&
+				current.Warp.Mode != config.WarpModeOff &&
 				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
 			reusableWarp = engine.stop(preserveWarp)
 			if stopping {
@@ -516,6 +545,9 @@ func (d *Daemon) setOn(on bool) {
 	}
 	d.mu.Unlock()
 	if changed {
+		if !on {
+			d.warpChosen.Store(false)
+		}
 		logx.Info("proxy turned on=%t", on)
 		d.RequestRestart()
 	}
@@ -584,6 +616,15 @@ func (d *Daemon) NetworkChangedWithIdentity(up bool, identity string) {
 // watchNetwork.
 func (d *Daemon) networkChange(up bool) {
 	change := d.networkChanges.Add(1)
+	// Keep the WARP supervisor informed about the underlying physical network.
+	// It must not rotate methods or burn restart attempts while the device is offline.
+	if engine := d.currentEngine(); engine != nil {
+		engine.warpMu.Lock()
+		if engine.warpManager != nil {
+			engine.warpManager.SetNetworkAvailable(up)
+		}
+		engine.warpMu.Unlock()
+	}
 	d.mu.Lock()
 	d.networkChangedAt = time.Now()
 	// Measurements belong to the network that produced them. Keep the old
@@ -594,6 +635,8 @@ func (d *Daemon) networkChange(up bool) {
 	if !up {
 		return
 	}
+	proxy.ForgetEdgeFailures()
+	d.loadSpareEdgesForCurrentNetwork()
 	engine := d.currentEngine()
 	if engine == nil {
 		d.RequestRestart() // a start waiting for the network goes on

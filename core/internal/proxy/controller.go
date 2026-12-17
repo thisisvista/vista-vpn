@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"net/http"
 	"net/url"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -27,6 +29,8 @@ type managedSession struct {
 	afterRefusal bool
 	// server is the address of the proxy server the session is on.
 	server string
+	edge netip.Addr
+	tried, opened atomic.Bool
 	// reported is set once a tunnel's failure on the session was logged.
 	reported bool
 }
@@ -61,6 +65,10 @@ type ControllerConfig struct {
 	// DialUpstream routes only Mozilla TCP sessions through a scoped upstream.
 	// Nil preserves the existing process-wide resolver behavior.
 	DialUpstream UpstreamDialer
+	// WarpOnly opens each TCP tunnel through DialUpstream without contacting
+	// Mozilla. UDP is handled separately by RoutedOpener through the WARP
+	// SOCKS5 UDP association; this controller itself does not carry UDP.
+	WarpOnly bool
 	// OnUpstreamFailure may return a scoped route after a direct session
 	// rebuild fails. It is called only while the controller is still on its
 	// initial route; the callback must not change process-wide networking.
@@ -89,6 +97,8 @@ type Controller struct {
 	accounts          *AccountPool
 	upstreamRoute     *upstreamRoute
 	onUpstreamFailure func(error) (UpstreamDialer, error)
+	warpOnly          bool
+	edgeTracking      bool
 	// udp holds the connections that carry UDP (udp.go), opened when a client
 	// first sends some.
 	udp udpUpstream
@@ -133,6 +143,9 @@ type Controller struct {
 }
 
 func NewController(cfg ControllerConfig) (*Controller, error) {
+	if cfg.ProxyURL != nil {
+		noteRecommended(cfg.ProxyURL, cfg.Server.IsRecommended())
+	}
 	if cfg.UseH3 && cfg.DialUpstream != nil {
 		return nil, errors.New("HTTP/3 cannot use a TCP-only scoped upstream dialer")
 	}
@@ -142,6 +155,12 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 	// selected. If WARP becomes the fallback later, new sessions switch to H2
 	// while already-open sessions drain normally.
 	baseFactory := func(target *url.URL, token string) (proxySession, error) {
+		if cfg.WarpOnly {
+			if cfg.DialUpstream == nil {
+				return nil, errors.New("WARP-only mode requires a WARP dialer")
+			}
+			return warpSession{dial: cfg.DialUpstream}, nil
+		}
 		if cfg.UseH3 && !route.UsingScoped() {
 			return newH3ProxySession(target, token, cfg.Timeout)
 		}
@@ -193,6 +212,8 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 		accounts:          cfg.Accounts,
 		upstreamRoute:     route,
 		onUpstreamFailure: cfg.OnUpstreamFailure,
+		warpOnly:          cfg.WarpOnly,
+		edgeTracking:      !cfg.UseH3 && cfg.DialUpstream == nil && !cfg.WarpOnly,
 		udp: udpUpstream{dial: func(target *url.URL, timeout time.Duration) (*udpH2Conn, error) {
 			return dialUDPH2WithDialer(target, timeout, routeDialer)
 		}},
@@ -209,6 +230,7 @@ func NewController(cfg ControllerConfig) (*Controller, error) {
 			expiresAt: cfg.Pass.ExpiresAt(),
 			accepting: true,
 			server:    server.Addr,
+			edge:      sessionEdge(server.Addr),
 		},
 	}
 	controller.sessionFactory = func(token string) (proxySession, error) {
@@ -354,6 +376,7 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 			c.markSessionUnusable(ms)
 			release()
 		} else {
+			ms.tried.Store(true)
 			var conn net.Conn
 			if affinitySession, ok := session.(clientAffinityTunnelOpener); ok {
 				conn, err = affinitySession.OpenTunnelForClient(authority, clientKey)
@@ -361,6 +384,7 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 				conn, err = session.OpenTunnel(authority)
 			}
 			if err == nil {
+				ms.opened.Store(true)
 				c.redialBackoff.opened()
 				c.passBackoff.opened()
 				c.failover.Worked(ms.server)
@@ -370,7 +394,7 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 					traffic: c.noteTraffic,
 				}, nil
 			}
-			if !shouldRebuildProxySession(err) {
+			if !shouldRebuildProxySession(err) || c.warpOnly {
 				release()
 				return nil, err
 			}
@@ -394,6 +418,9 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 
 		// Every tunnel open when a session dies fails at once: the first
 		// tells, the others would repeat it.
+		if c.edgeTracking && !c.UsesScopedUpstream() {
+			c.noteDeadPath(failedSession, cause)
+		}
 		if c.firstToReport(failedSession) {
 			logx.Warn("upstream tunnel open failed; rebuilding proxy session err=%s", logx.Err(lastErr))
 		} else {
@@ -404,6 +431,26 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 		}
 	}
 	return nil, lastErr
+}
+
+// noteDeadPath marks an address that accepted TLS but did not carry a
+// successful CONNECT tunnel. HTTP refusals are valid answers, not path stalls.
+func (c *Controller) noteDeadPath(ms *managedSession, cause error) {
+	if ms == nil || !ms.tried.Load() || ms.opened.Load() || c.warpOnly || cause == nil || c.UsesScopedUpstream() {
+		return
+	}
+	var answered *proxyConnectHTTPError
+	if errors.As(cause, &answered) || errors.Is(cause, ErrNoUsableSession) || closedByUs(cause) {
+		return
+	}
+	stallEdge(ms.server, ms.edge)
+}
+
+// closedByUs reports a session this process deliberately closed or already
+// marked unhealthy; that is not evidence against the network path.
+func closedByUs(err error) bool {
+	return errors.Is(err, errProxySessionUnhealthy) ||
+		err != nil && strings.Contains(err.Error(), "client connection force closed")
 }
 
 // firstToReport reports whether the caller is the first to report ms's
@@ -505,6 +552,7 @@ func (c *Controller) swapSession(newSession proxySession, rawToken string, expir
 		expiresAt: expiresAt,
 		accepting: true,
 		server:    c.server.Addr,
+		edge:      sessionEdge(c.server.Addr),
 	}
 	if old != nil {
 		old.accepting = false
@@ -621,6 +669,7 @@ func (c *Controller) failOver(from Candidate, err error) bool {
 	}
 	c.mu.Lock()
 	c.server, c.proxyURL = next, target
+	noteRecommended(target, next.IsRecommended())
 	c.mu.Unlock()
 	// The new server starts with the quick redial steps.
 	c.redialBackoff.reset()
@@ -651,6 +700,7 @@ func (c *Controller) returnToLocation() bool {
 	}
 	c.mu.Lock()
 	c.server, c.proxyURL = back, target
+	noteRecommended(target, back.IsRecommended())
 	c.mu.Unlock()
 	c.redialBackoff.reset()
 	logx.Info("returning to the location's own server, which failed earlier from=%s to=%s", from.Addr, back.Addr)

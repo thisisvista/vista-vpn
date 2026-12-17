@@ -1485,7 +1485,7 @@ void main() {
     expect(
       texts(1),
       'If Mozilla is blocked, Relay server, TLS fragmentation, '
-      'Upstream proxy',
+      'Upstream proxy, Custom Edge',
     );
     expect(texts(2), 'App, Advanced, Logs');
 

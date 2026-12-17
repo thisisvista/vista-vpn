@@ -59,6 +59,8 @@ void main() {
       firstRun: false,
       autostart: false,
       autoConnect: true,
+      updateCheckedAt: DateTime.utc(2026, 12, 15, 10),
+      updateCheckedBy: '1.0.27',
     );
     // update saves in the background.
     await Future<void>.delayed(const Duration(milliseconds: 200));
@@ -70,6 +72,8 @@ void main() {
     expect(again.firstRun, isFalse);
     expect(again.autostart, isFalse);
     expect(again.autoConnect, isTrue);
+    expect(again.updateCheckedAt, DateTime.utc(2026, 12, 15, 10));
+    expect(again.updateCheckedBy, '1.0.27');
   });
 
   test('maps languages to routing regions', () {
