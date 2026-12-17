@@ -1,12 +1,29 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
+
+func TestDisconnectCancelsWarpStartupImmediately(t *testing.T) {
+	startupCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	engine := &proxyEngine{warpStartCancel: cancel}
+	d := &Daemon{engine: engine}
+	d.SetOn(false)
+
+	select {
+	case <-startupCtx.Done():
+		// Disconnect must cancel the detached WARP prewarm immediately.
+	default:
+		t.Fatal("Disconnect did not cancel the in-flight WARP startup")
+	}
+}
 
 func TestWarpStatusState(t *testing.T) {
 	tests := []struct {
