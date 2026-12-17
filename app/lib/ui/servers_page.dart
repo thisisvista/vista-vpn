@@ -326,7 +326,7 @@ class _ServersPageState extends State<ServersPage> {
             ),
           ],
         ),
-remove old warp card        const SizedBox(height: 20),
+const SizedBox(height: 20),
         _SectionHeader(
           title: l.locationsSection,
           action: TextButton.icon(
