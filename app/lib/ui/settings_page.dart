@@ -21,6 +21,7 @@ import 'port_dialog.dart';
 import 'relay_test_dialog.dart';
 import 'reset_settings.dart';
 import 'widgets.dart';
+import 'warp_logs_page.dart';
 
 /// The program file the user picks in the system's open dialog (title, the
 /// kind of file); tests replace it.
@@ -802,6 +803,25 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
           if (_core.status?.warp case final warp? when warp.ready || warp.active)
             _WarpTest(core: _core),
+          const Divider(height: 1),
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            leading: const Icon(Icons.receipt_long_rounded),
+            title: Text(
+              l.localeName.startsWith('fa') ? 'لاگ زندهٔ WARP' : 'Live WARP logs',
+            ),
+            subtitle: Text(
+              l.localeName.startsWith('fa')
+                  ? 'مشاهدهٔ تلاش‌های اتصال، اسکن دروازه‌ها و خطاهای Aether'
+                  : 'Gateway scans, connection attempts and Aether errors',
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => WarpLogsPage(core: _core),
+              ),
+            ),
+          ),
         ],
       ),
     );
