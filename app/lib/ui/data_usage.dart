@@ -58,7 +58,9 @@ class _DataUsageViewState extends State<DataUsageView> {
       _UsagePeriod.month => today.subtract(const Duration(days: 29)),
       _UsagePeriod.all => null,
     };
-    if (start == null) return days;
+    if (start == null) {
+      return days;
+    }
     return days.where((day) {
       final date = DateTime.tryParse(day.date);
       return date != null && !date.isBefore(start) && !date.isAfter(today);
