@@ -218,6 +218,24 @@ func warpOptions(w config.Warp, upstreamURL string) warp.Options {
 	}
 }
 
+// warpFailureCanHelp mirrors Arman's v1.0.24 policy: WARP can bypass
+// a blocked/unreachable network path, but cannot repair Mozilla account,
+// entitlement, quota, server, or location-refusal failures.
+func warpFailureCanHelp(code string) bool {
+	switch code {
+	case proxy.FailureSignIn, proxy.FailureQuota, proxy.FailureNotEntitled,
+		proxy.FailureServer, proxy.FailureLocationRefused, proxy.FailureRefused,
+		proxy.FailureNoAccount:
+		return false
+	default:
+		return true
+	}
+}
+
+func warpCanHelp(err error) bool {
+	return warpFailureCanHelp(proxy.FailureCode(err))
+}
+
 func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *proxy.ControllerConfig) error {
 	switch e.cfg.Warp.Mode {
 	case "", config.WarpModeOff:
