@@ -115,7 +115,9 @@ class _ServersPageState extends State<ServersPage> {
   Future<void> _choose(String country) async {
     final isWarp = country == _warpChoice;
     if (_busy != null ||
-        (isWarp ? _warpOnly : _country.toLowerCase() == country.toLowerCase())) {
+        (isWarp
+            ? (_warpOnly || _country.toLowerCase() == _warpChoice)
+            : _country.toLowerCase() == country.toLowerCase())) {
       return;
     }
     setState(() => _busy = country);
@@ -126,7 +128,7 @@ class _ServersPageState extends State<ServersPage> {
     if (!mounted) return;
     setState(() {
       _busy = null;
-      if (ok && !isWarp) _country = country;
+      if (ok) _country = country;
     });
   }
 
