@@ -122,11 +122,12 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       'WARP',
       [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
     ),
-  if (Platform.isAndroid)
-    (
-      l.groupApp,
-      [(SettingsSection.usage, Icons.data_usage_rounded, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage')],
-    ),
+  (
+    l.groupApp,
+    [
+      (SettingsSection.usage, Icons.data_usage_rounded, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage'),
+    ],
+  ),
   (
     l.sectionBypass,
     [
