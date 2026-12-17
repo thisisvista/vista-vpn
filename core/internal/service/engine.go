@@ -302,6 +302,12 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		// unknown networks remain Direct-first without a background sidecar.
 		warpReady = d.prewarmWarp(e)
 	}
+	if cfg.Warp.Mode == config.WarpModeAlways {
+		// Always must bring Aether up alongside Guardian acquisition. Otherwise a
+		// blocked/slow direct pass can prevent prepareWarp from ever being reached.
+		logx.Info("WARP Always: preparing Aether before Guardian pass acquisition")
+		warpReady = d.prewarmWarp(e)
+	}
 	server := strings.TrimSpace(cfg.Proxy.Server)
 	country := strings.TrimSpace(cfg.Proxy.Country)
 
@@ -324,7 +330,8 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
 	auth, pass, _, err := d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
 	cancel()
-	if err != nil && !errors.Is(err, errNoAccounts) && warpCanHelp(err) && cfg.Warp.Mode == config.WarpModeFallback && !warpPassAttempted {
+	if err != nil && !errors.Is(err, errNoAccounts) && warpCanHelp(err) &&
+		(cfg.Warp.Mode == config.WarpModeFallback || cfg.Warp.Mode == config.WarpModeAlways) && !warpPassAttempted {
 		if warpReady == nil {
 			warpReady = d.prewarmWarp(e)
 		}
@@ -436,6 +443,11 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		upstream.Location = proxy.LocationCandidates(countries, country)
 		upstream.Failover = d.failover
 		upstream.Fallback = fallback
+	}
+	if e.cfg.Warp.Mode == config.WarpModeAlways && warpReady != nil {
+		if err := d.waitWarpPrewarm(ctx, e, warpReady); err != nil {
+			return nil, fmt.Errorf("WARP Always did not become ready before Mozilla startup: %w", err)
+		}
 	}
 	if err := d.prepareWarp(ctx, e, &upstream); err != nil {
 		return nil, err
@@ -572,10 +584,14 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	if knownWarp {
 		warpReady = d.prewarmWarp(e)
 	}
+	if e.cfg.Warp.Mode == config.WarpModeAlways {
+		logx.Info("WARP Always: preparing Aether before Guardian pass renewal")
+		warpReady = d.prewarmWarp(e)
+	}
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
 	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
 	cancel()
-	if err != nil && e.cfg.Warp.Mode == config.WarpModeFallback && warpCanHelp(err) {
+	if err != nil && (e.cfg.Warp.Mode == config.WarpModeFallback || e.cfg.Warp.Mode == config.WarpModeAlways) && warpCanHelp(err) {
 		logx.Warn("Guardian pass renewal failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
 		if warpReady == nil {
 			warpReady = d.prewarmWarp(e)
@@ -617,6 +633,11 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	}
 	cfg := e.upstream
 	cfg.Transports = e.wakeTransports()
+	if e.cfg.Warp.Mode == config.WarpModeAlways && warpReady != nil {
+		if err := d.waitWarpPrewarm(ctx, e, warpReady); err != nil {
+			return nil, fmt.Errorf("WARP Always did not become ready before Mozilla reconnect: %w", err)
+		}
+	}
 	if err := d.prepareWarp(ctx, e, &cfg); err != nil {
 		return nil, err
 	}
