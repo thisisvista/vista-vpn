@@ -575,7 +575,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
 	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
 	cancel()
-	if err != nil && e.cfg.Warp.Mode == config.WarpModeFallback {
+	if err != nil && e.cfg.Warp.Mode == config.WarpModeFallback && warpCanHelp(err) {
 		logx.Warn("Guardian pass renewal failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
 		if warpReady == nil {
 			warpReady = d.prewarmWarp(e)
