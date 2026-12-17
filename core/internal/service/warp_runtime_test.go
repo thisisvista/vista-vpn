@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
+	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
 func TestWarpStatusState(t *testing.T) {
@@ -94,6 +95,30 @@ func TestRepeatedOffDoesNotClearNewTemporaryWARPChoice(t *testing.T) {
 	}
 }
 
+
+func TestWarpFailureCanHelpMatchesArmanPolicy(t *testing.T) {
+	for _, tt := range []struct {
+		code string
+		want bool
+	}{
+		{proxy.FailureNoNetwork, true},
+		{proxy.FailureUnreachable, true},
+		{proxy.FailureOther, true},
+		{proxy.FailureSignIn, false},
+		{proxy.FailureQuota, false},
+		{proxy.FailureNotEntitled, false},
+		{proxy.FailureNoAccount, false},
+		{proxy.FailureServer, false},
+		{proxy.FailureLocationRefused, false},
+		{proxy.FailureRefused, false},
+	} {
+		t.Run(tt.code, func(t *testing.T) {
+			if got := warpFailureCanHelp(tt.code); got != tt.want {
+				t.Fatalf("warpFailureCanHelp(%q) = %t, want %t", tt.code, got, tt.want)
+			}
+		})
+	}
+}
 
 func TestWarpOptionsUseArmanDefaultMTU(t *testing.T) {
 	if got := warpOptions(config.Warp{}, "").MTU; got != 1280 {
