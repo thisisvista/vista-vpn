@@ -30,11 +30,13 @@ var automaticSNINames = []string{
 // TLS ClientHello, matching Arman's SNI probing behavior.
 var probeAutomaticSNI = probeWarpSNIHandshake
 
-func probeWarpSNIHandshake(ctx context.Context, gateway, name string) error {
+// probeWarpSNIHandshake reports whether the TCP gateway answered separately
+// from whether the TLS ClientHello carrying this SNI passed its filter.
+func probeWarpSNIHandshake(ctx context.Context, gateway, name string) (bool, error) {
 	dialer := net.Dialer{Timeout: automaticSNIDialTimeout}
 	raw, err := dialer.DialContext(ctx, "tcp", gateway)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer raw.Close()
 
@@ -46,7 +48,7 @@ func probeWarpSNIHandshake(ctx context.Context, gateway, name string) error {
 		InsecureSkipVerify: true,
 		NextProtos:         []string{"h2"},
 	}, utls.HelloChrome_Auto)
-	return conn.HandshakeContext(ctx)
+	return true, conn.HandshakeContext(ctx)
 }
 
 // automaticSNIGateway selects the Cloudflare MASQUE gateway used for the
@@ -61,26 +63,14 @@ func automaticSNIGateway(options Options) string {
 	return "162.159.198.2:443"
 }
 
-// chooseAutomaticSNI probes candidates concurrently, but selects the first
-// successful name in preference order. If no candidate completes a TLS
-// handshake, Auto skips the SNI tactic and proceeds to its other methods.
+// chooseAutomaticSNI follows Arman's ordered preflight: probe all names at
+// once, prefer the earliest successful name, and give earlier probes another
+// 1.5 seconds when a later name succeeds first. If the gateway itself did not
+// answer, keep the first name so Aether can scan other gateways with it.
 func chooseAutomaticSNI(ctx context.Context, options Options) (string, error) {
 	if options.SNI != "" {
 		return options.SNI, nil
 	}
-	gateway := automaticSNIGateway(options)
-	probeCtx, cancel := context.WithTimeout(ctx, automaticSNIProbeTimeout)
-	defer cancel()
-
-	// A remembered name belongs to this operator/network profile. Probe it
-	// first and use it immediately when it still works; only fall back to the
-	// built-in list when that remembered choice has stopped working.
-	if validAutomaticSNI(options.PreferredSNI) {
-		if err := probeAutomaticSNI(probeCtx, gateway, options.PreferredSNI); err == nil {
-			return options.PreferredSNI, nil
-		}
-	}
-
 	candidates := make([]string, 0, len(options.SNICandidates)+len(automaticSNINames)+1)
 	seen := map[string]bool{}
 	appendCandidate := func(name string) {
@@ -97,47 +87,89 @@ func chooseAutomaticSNI(ctx context.Context, options Options) (string, error) {
 	for _, name := range automaticSNINames {
 		appendCandidate(name)
 	}
+	if len(candidates) == 0 {
+		return "", errors.New("no automatic WARP SNI candidates are available")
+	}
 
+	gateway := automaticSNIGateway(options)
+	probeCtx, cancel := context.WithTimeout(ctx, automaticSNIProbeTimeout)
+	defer cancel()
 	type result struct {
-		index int
-		err   error
+		index   int
+		reached bool
+		err     error
 	}
 	results := make(chan result, len(candidates))
-	var wg sync.WaitGroup
 	for i, name := range candidates {
-		wg.Add(1)
 		go func(index int, serverName string) {
-			defer wg.Done()
-			results <- result{index: index, err: probeAutomaticSNI(probeCtx, gateway, serverName)}
+			reached, err := probeAutomaticSNI(probeCtx, gateway, serverName)
+			results <- result{index: index, reached: reached, err: err}
 		}(i, name)
 	}
-	go func() {
-		wg.Wait()
-		close(results)
-	}()
 
+	known := make([]bool, len(candidates))
 	success := make([]bool, len(candidates))
-	for {
+	reached := false
+	completed := 0
+	var preferTimer *time.Timer
+	var prefer <-chan time.Time
+	defer func() {
+		if preferTimer != nil {
+			preferTimer.Stop()
+		}
+	}()
+	best := func() string {
+		for i, ok := range success {
+			if ok {
+				return candidates[i]
+			}
+		}
+		return ""
+	}
+	for completed < len(candidates) {
 		select {
 		case <-probeCtx.Done():
-			for i, ok := range success {
-				if ok {
+			if name := best(); name != "" {
+				return name, nil
+			}
+			if reached {
+				return "", fmt.Errorf("no automatic WARP SNI hostname completed a TLS handshake through %s: %w", gateway, probeCtx.Err())
+			}
+			return candidates[0], nil
+		case r := <-results:
+			completed++
+			known[r.index] = true
+			success[r.index] = r.err == nil
+			reached = reached || r.reached
+
+			// Return immediately when every earlier candidate is known and
+			// the first successful one in preference order is established.
+			for i := range candidates {
+				if !known[i] {
+					break
+				}
+				if success[i] {
 					return candidates[i], nil
 				}
 			}
-			return "", fmt.Errorf("automatic SNI probe timed out for %s: %w", gateway, probeCtx.Err())
-		case r, ok := <-results:
-			if !ok {
-				for i, passed := range success {
-					if passed {
-						return candidates[i], nil
-					}
-				}
-				return "", errors.New("no automatic WARP SNI hostname completed a TLS handshake")
+			if r.err == nil && prefer == nil {
+				preferTimer = time.NewTimer(1500 * time.Millisecond)
+				prefer = preferTimer.C
 			}
-			success[r.index] = r.err == nil
+		case <-prefer:
+			if name := best(); name != "" {
+				return name, nil
+			}
+			prefer = nil
 		}
 	}
+	if name := best(); name != "" {
+		return name, nil
+	}
+	if reached {
+		return "", fmt.Errorf("no automatic WARP SNI hostname completed a TLS handshake through %s", gateway)
+	}
+	return candidates[0], nil
 }
 
 // validAutomaticSNI is kept small and strict: these are built-in DNS names,
