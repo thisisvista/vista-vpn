@@ -294,6 +294,9 @@ func mergePreferredWarpGateways(current, operator []string) []string {
 	appendValid := func(values []string, limit int) {
 		added := 0
 		for _, address := range values {
+			if len(out) >= maxPreferred {
+				return
+			}
 			if !validRememberedGateway(address) || seen[address] {
 				continue
 			}
