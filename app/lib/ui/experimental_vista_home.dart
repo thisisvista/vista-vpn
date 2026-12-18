@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../app_settings.dart';
 import '../core/android_core.dart';
@@ -46,11 +47,14 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
   String _connectionMode = 'vpn';
   int _selectedAppCount = 0;
   int _proxyPort = 1080;
+  String _lastPublicIpTestKey = '';
   late final AnimationController _floatController;
 
   @override
   void initState() {
     super.initState();
+    widget.core.addListener(_onCoreChanged);
+    widget.settings.addListener(_onSettingsChanged);
     _floatController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 2600),
@@ -64,6 +68,54 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
       _loadAppRoutingMode();
       _loadProxyPort();
     }
+  }
+
+  void _onSettingsChanged() {
+    if (!mounted) return;
+    setState(() {});
+    _maybeLoadPublicIp();
+  }
+
+  void _onCoreChanged() {
+    if (!mounted) return;
+    final status = widget.core.status;
+    if (status == null ||
+        !status.proxyOn ||
+        status.connectPending ||
+        status.state.phase != Phase.running) {
+      _lastPublicIpTestKey = '';
+    } else {
+      final key = '${status.proxy?.startedAt?.millisecondsSinceEpoch ?? 0}|${status.proxy?.upstream ?? ''}|${status.selection}';
+      if (key != _lastPublicIpTestKey) {
+        _lastPublicIpTestKey = key;
+        if (widget.settings.showPublicIp) {
+          unawaited(widget.core.runTest().catchError((_) {}));
+        }
+      }
+    }
+    setState(() {});
+  }
+
+  void _maybeLoadPublicIp() {
+    if (!widget.settings.showPublicIp) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.settings.showPublicIp) return;
+      final status = widget.core.status;
+      if (status == null ||
+          !status.proxyOn ||
+          status.connectPending ||
+          status.state.phase != Phase.running) {
+        return;
+      }
+      final exit = status.exit;
+      if (exit?.ipv4.isNotEmpty == true || exit?.ipv6.isNotEmpty == true) {
+        return;
+      }
+      final key = '${status.proxy?.startedAt?.millisecondsSinceEpoch ?? 0}|${status.proxy?.upstream ?? ''}|${status.selection}';
+      if (key == _lastPublicIpTestKey) return;
+      _lastPublicIpTestKey = key;
+      unawaited(widget.core.runTest().catchError((_) {}));
+    });
   }
 
   void _syncAppRoutingMode() {
@@ -82,6 +134,8 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
 
   @override
   void dispose() {
+    widget.core.removeListener(_onCoreChanged);
+    widget.settings.removeListener(_onSettingsChanged);
     if (Platform.isAndroid) {
       AndroidCore.appRoutingMode.removeListener(_syncAppRoutingMode);
       AndroidCore.mode.removeListener(_syncConnectionMode);
@@ -196,6 +250,7 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    _maybeLoadPublicIp();
     final status = widget.core.status;
     final theme = Theme.of(context);
     final baseText = theme.textTheme;
@@ -286,6 +341,11 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
     final automaticSelection = selection.isEmpty || selectionLower == 'fastest';
     final recommendedSelection = selection.isEmpty;
     final actualExit = connected ? status.exit : null;
+    final publicIp = widget.settings.showPublicIp
+        ? (actualExit?.ipv4.isNotEmpty == true
+            ? actualExit!.ipv4
+            : actualExit?.ipv6 ?? '')
+        : '';
     final hasActualExit = actualExit?.countryName.isNotEmpty == true;
     final serverName = automaticSelection && hasActualExit
         ? actualExit!.countryName
@@ -311,6 +371,11 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
         : connected
             ? l.stateConnected
             : look.label;
+    // Show Cloudflare only when the core confirms a ready, active WARP route.
+    // A configured WARP mode or a prewarmed sidecar is not enough.
+    final warpConnected = connected &&
+        status.warp?.active == true &&
+        status.warp?.ready == true;
     // Respect the OS reduced-motion setting. Apart from accessibility,
     // this keeps widget tests and devices with animations disabled settled.
     final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
@@ -526,19 +591,52 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
                         ),
                 ),
                 const SizedBox(height: 14),
-                Text(
-                  stateLabel,
-                        textAlign: TextAlign.center,
-                        style: baseText.headlineSmall?.copyWith(
-                          color: on ? accent : foreground,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      stateLabel,
+                      textAlign: TextAlign.center,
+                      style: baseText.headlineSmall?.copyWith(
+                        color: on ? accent : foreground,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    if (warpConnected) ...[
+                      const SizedBox(width: 9),
+                      Tooltip(
+                        message: 'Cloudflare WARP',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SvgPicture.asset(
+                              'assets/brand/cloudflare.svg',
+                              width: 23,
+                              height: 23,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'WARP',
+                              style: baseText.titleSmall?.copyWith(
+                                color: const Color(0xFFF38020),
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+                    ],
+                  ],
+                ),
                       SizedBox(
                         // Keep the content below the connection status at a
                         // fixed vertical position before and after connecting.
-                        height: 60,
+                        height: widget.settings.showPublicIp && connected
+                            ? 82
+                            : 60,
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
@@ -597,6 +695,17 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
                                 textAlign: TextAlign.center,
                                 style: baseText.bodySmall?.copyWith(color: muted),
                               ),
+                            if (connected && publicIp.isNotEmpty) ...[
+                              const SizedBox(height: 4),
+                              Text(
+                                '${l.publicIp}: $publicIp',
+                                textDirection: TextDirection.ltr,
+                                style: baseText.labelSmall?.copyWith(
+                                  color: muted,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
                             if (connected && status.proxy?.startedAt != null) ...[
                               const SizedBox(height: 5),
                               Text(

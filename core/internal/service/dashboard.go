@@ -212,6 +212,8 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/proxy/restart", s.handleProxyRestart)
 	mux.HandleFunc("POST /api/system-proxy", s.handleSystemProxy)
 	mux.HandleFunc("POST /api/power", s.handlePower)
+	mux.HandleFunc("POST /api/warp/test", s.handleWarpTest)
+	mux.HandleFunc("POST /api/upstream-proxy/test", s.handleUpstreamTest)
 	mux.HandleFunc("POST /api/retry", s.handleRetry)
 
 	mux.HandleFunc("GET /api/accounts", s.handleAccounts)
@@ -236,6 +238,7 @@ func (s *dashboardServer) handler() http.Handler {
 
 	mux.HandleFunc("GET /api/settings", s.handleSettingsGet)
 	mux.HandleFunc("PUT /api/settings", s.handleSettingsPut)
+	mux.HandleFunc("POST /api/settings/reset", s.handleSettingsReset)
 	mux.HandleFunc("GET /api/locations", s.handleLocations)
 	mux.HandleFunc("POST /api/locations/ping", s.handleLocationPing)
 	mux.HandleFunc("POST /api/location", s.handleSetLocation)
@@ -250,6 +253,9 @@ func (s *dashboardServer) handler() http.Handler {
 	mux.HandleFunc("POST /api/update/install", s.handleUpdateInstall)
 
 	mux.HandleFunc("GET /api/logs", s.handleLogs)
+	mux.HandleFunc("GET /api/usage", s.handleUsage)
+	mux.HandleFunc("GET /api/edges", s.handleEdges)
+	mux.HandleFunc("DELETE /api/usage", s.handleUsageReset)
 	mux.HandleFunc("GET /api/connections", s.handleConnections)
 	mux.HandleFunc("DELETE /api/connections", s.handleConnectionsClear)
 	mux.HandleFunc("GET /api/logs/stream", s.handleLogStream)

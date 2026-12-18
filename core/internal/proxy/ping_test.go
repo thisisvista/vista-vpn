@@ -150,6 +150,33 @@ func TestTunnelMeterTimesConnectThroughEachLocation(t *testing.T) {
 	}
 }
 
+func TestTunnelMeterUsesScopedDialerWhenProvided(t *testing.T) {
+	old := pingSessionDialerWithDialer
+	defer func() { pingSessionDialerWithDialer = old }()
+	session := &fakePingSession{delay: 5 * time.Millisecond}
+	called := false
+	pingSessionDialerWithDialer = func(u *url.URL, token string, _ time.Duration, dialer func(context.Context, string, string) (net.Conn, error)) (proxySession, error) {
+		called = true
+		if dialer == nil {
+			t.Fatal("expected the scoped dialer")
+		}
+		if token != "warp-pass" || u.Hostname() != "warp.example" {
+			t.Fatalf("unexpected session args token=%q host=%q", token, u.Hostname())
+		}
+		return session, nil
+	}
+	dialer := func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("not used by the fake session")
+	}
+	meter := TunnelMeter("warp-pass", dialer)
+	if _, err := meter(context.Background(), Candidate{Addr: "warp.example:2499"}); err != nil {
+		t.Fatal(err)
+	}
+	if !called || !session.closed.Load() {
+		t.Fatalf("scoped session called=%v closed=%v", called, session.closed.Load())
+	}
+}
+
 func TestPingSubsetIsMergedIntoEarlierResults(t *testing.T) {
 	targets := PingTargets(pingTestCountries())
 	subset := FilterTargets(targets, []string{"de", " JP "})
@@ -167,5 +194,51 @@ func TestPingSubsetIsMergedIntoEarlierResults(t *testing.T) {
 	}
 	if strings.Join(got, ",") != "DE:40,US:90,JP:0,FR:0" {
 		t.Fatalf("merged = %v", got)
+	}
+}
+
+func TestPingLocationsWithRunStreamsResults(t *testing.T) {
+	latency := map[string]time.Duration{
+		"us.example:2499": 80 * time.Millisecond,
+		"de.example:2499": 40 * time.Millisecond,
+		"jp.example:2499": 20 * time.Millisecond,
+		"fr.example:2499": 60 * time.Millisecond,
+	}
+	var updates atomic.Int32
+	results := PingLocationsWithRun(context.Background(), PingTargets(pingTestCountries()), PingRun{
+		Meter: func(_ context.Context, target Candidate) (time.Duration, error) {
+			return latency[target.Addr], nil
+		},
+		OnUpdate: func(LocationPing) { updates.Add(1) },
+	})
+	if got := updates.Load(); got != int32(len(results)) {
+		t.Fatalf("updates = %d, want %d", got, len(results))
+	}
+	if results[0].Code != "JP" || results[0].PingMS != 20 {
+		t.Fatalf("fastest streamed result = %+v", results[0])
+	}
+}
+
+func TestPingLocationsWithRunStopsQueuedWorkOnCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var calls, updates atomic.Int32
+	results := PingLocationsWithRun(ctx, PingTargets(pingTestCountries()), PingRun{
+		Meter: func(context.Context, Candidate) (time.Duration, error) {
+			calls.Add(1)
+			return time.Millisecond, nil
+		},
+		OnUpdate: func(LocationPing) { updates.Add(1) },
+	})
+	if calls.Load() != 0 {
+		t.Fatalf("meter called %d times after cancellation", calls.Load())
+	}
+	if updates.Load() != int32(len(results)) {
+		t.Fatalf("updates = %d, want %d", updates.Load(), len(results))
+	}
+	for _, result := range results {
+		if result.Error != "timeout" {
+			t.Fatalf("cancelled result = %+v", result)
+		}
 	}
 }

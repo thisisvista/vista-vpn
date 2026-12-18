@@ -1,6 +1,7 @@
 package service
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -25,5 +26,16 @@ func TestReconcileAccountOrder(t *testing.T) {
 	}
 	if strings.Join(ids, ",") != "b,a,c" {
 		t.Fatalf("expected order b,a,c, got %v", ids)
+	}
+}
+
+func TestResolveDataPathsIncludesUsageFile(t *testing.T) {
+	dir := t.TempDir()
+	paths, err := ResolveDataPaths(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := filepath.Join(dir, "usage.json"); paths.Usage != want {
+		t.Fatalf("usage path = %q, want %q", paths.Usage, want)
 	}
 }

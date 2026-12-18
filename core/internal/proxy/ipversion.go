@@ -97,6 +97,77 @@ func stepName(step string) string {
 	return "IPv4 and IPv6"
 }
 
+// UpstreamDialer is a per-controller TCP dialer. It is deliberately scoped to
+// Mozilla sessions so WARP never changes the process-wide resolver used by
+// Guardian, account, DNS, or other control-plane connections.
+type UpstreamDialer func(context.Context, string, string) (net.Conn, error)
+
+// upstreamRoute is the controller's shared, replaceable route for new
+// Mozilla TCP sessions and CONNECT-UDP-over-H2 connections. Existing
+// connections are never migrated in place.
+type upstreamRoute struct {
+	current    atomic.Pointer[UpstreamDialer]
+	generation atomic.Uint64
+	initial    UpstreamDialer
+}
+
+func newUpstreamRoute(initial UpstreamDialer) *upstreamRoute {
+	r := &upstreamRoute{initial: initial}
+	r.Set(initial)
+	return r
+}
+
+func (r *upstreamRoute) Set(dialer UpstreamDialer) {
+	if r == nil {
+		return
+	}
+	if dialer == nil {
+		r.current.Store(nil)
+		return
+	}
+	copy := dialer
+	r.current.Store(&copy)
+	r.generation.Add(1)
+}
+
+func (r *upstreamRoute) Reset() {
+	if r != nil {
+		r.Set(r.initial)
+	}
+}
+
+func (r *upstreamRoute) UsingScoped() bool {
+	return r != nil && r.current.Load() != nil
+}
+
+func (r *upstreamRoute) Generation() uint64 {
+	if r == nil {
+		return 0
+	}
+	return r.generation.Load()
+}
+
+// DialContext resolves the current route at dial time, so TCP and UDP
+// session factories observe the same route switch without rebuilding the
+// controller itself.
+func (r *upstreamRoute) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	if r != nil {
+		if dialer := r.current.Load(); dialer != nil {
+			return (*dialer)(ctx, network, address)
+		}
+	}
+	return dialUpstream(ctx, address)
+}
+
+// dialUpstreamWith uses a controller-scoped route when supplied; otherwise it
+// preserves Vista's existing user-proxy and IP-version behavior.
+func dialUpstreamWith(ctx context.Context, address string, dialer UpstreamDialer) (net.Conn, error) {
+	if dialer != nil {
+		return dialer(ctx, "tcp", address)
+	}
+	return dialUpstream(ctx, address)
+}
+
 // dialUpstream connects to a Mozilla server over TCP in proxy.ip_version.
 // Through the user's own SOCKS5 proxy, which picks the address itself, the
 // version is the proxy's.

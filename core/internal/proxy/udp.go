@@ -38,6 +38,14 @@ type udpTunnelOpener interface {
 	OpenUDP(authority, clientKey string) (UDPTunnel, error)
 }
 
+// warpUDPRoute is the optional per-engine SOCKS5 UDP path through Aether.
+// When all is false, only ports Mozilla does not carry use this path.
+type warpUDPRoute struct {
+	open   func(context.Context, string) (UDPTunnel, error)
+	all    bool
+	active func() bool
+}
+
 // ErrUDPPort is UDP to a port Mozilla's proxy refuses, refused here without
 // asking it.
 var ErrUDPPort = errors.New("Mozilla's proxy does not carry UDP to this port")
@@ -192,6 +200,9 @@ func (u *udpUpstream) close() {
 // current server, with the current pass; a pass the proxy refuses is
 // replaced as for a TCP tunnel.
 func (c *Controller) OpenUDP(authority, _ string) (UDPTunnel, error) {
+	if c.warpOnly {
+		return nil, errors.New("UDP is not carried in WARP-only mode")
+	}
 	host, port, err := net.SplitHostPort(authority)
 	if err != nil {
 		return nil, err
@@ -219,6 +230,18 @@ func (c *Controller) OpenUDP(authority, _ string) (UDPTunnel, error) {
 				lastErr = err
 				if errors.Is(err, errUDPBusy) || errors.Is(err, ErrNoUsableSession) {
 					return nil, err
+				}
+				if switched, fallbackErr := c.switchUpstreamToFallback(err); fallbackErr != nil {
+					if errors.Is(fallbackErr, ErrNoUsableSession) {
+						return nil, fallbackErr
+					}
+					return nil, fmt.Errorf("switching UDP upstream to WARP fallback: %w", fallbackErr)
+				} else if switched {
+					// The shared route and UDP connection pool were reset;
+					// retry once on the WARP-backed H2 connection, even if
+					// the direct attempt used the final retry slot.
+					attempt--
+					continue
 				}
 				continue
 			}
@@ -305,6 +328,25 @@ func (t countedUDPTunnel) WritePacket(p []byte) error {
 	return t.UDPTunnel.WritePacket(p)
 }
 
+// SetWarpUDP installs or clears the WARP UDP route for this engine.
+func (o *RoutedOpener) SetWarpUDP(open func(context.Context, string) (UDPTunnel, error), all bool, active ...func() bool) {
+	if open == nil {
+		o.warpUDP.Store(nil)
+		return
+	}
+	var isActive func() bool
+	if len(active) > 0 {
+		isActive = active[0]
+	}
+	o.warpUDP.Store(&warpUDPRoute{open: open, all: all, active: isActive})
+}
+
+// WarpCarriesUDP reports whether this engine currently has a usable WARP UDP route.
+func (o *RoutedOpener) WarpCarriesUDP() bool {
+	route := o.warpUDP.Load()
+	return route != nil && (route.active == nil || route.active())
+}
+
 // OpenUDP routes a client's UDP as OpenTunnelForClient routes its TCP:
 // directly or not at all by the rules; DNS answered here (Mozilla does not
 // carry port 53); otherwise through Mozilla, on the ports it carries.
@@ -316,7 +358,9 @@ func (o *RoutedOpener) OpenUDP(authority, clientKey string) (UDPTunnel, error) {
 	if err != nil {
 		return nil, err
 	}
-	switch o.decide(host) {
+	decision := o.decide(host)
+	pinned := decision.Action == routing.Proxy && decision.Rule != ""
+	switch decision.Action {
 	case routing.Direct:
 		o.direct.Add(1)
 		logx.Debug("route direct target=%s udp", logx.Target(authority))
@@ -340,10 +384,31 @@ func (o *RoutedOpener) OpenUDP(authority, clientKey string) (UDPTunnel, error) {
 		logx.Debug("route blocked target=%s udp", logx.Target(authority))
 		return nil, ErrBlockedByRule
 	}
-	o.proxied.Add(1)
-	if port == DNSPort && o.exchange != nil {
+	if port == DNSPort && o.exchange != nil && !o.warpOnly.Load() {
+		o.proxied.Add(1)
 		return countedUDPTunnel{UDPTunnel: newDNSUDPTunnel(o.exchange), up: &o.meter.up, down: &o.meter.down, route: RouteVPN}, nil
 	}
+	warp := o.warpUDP.Load()
+	warpActive := warp != nil && (warp.active == nil || warp.active())
+	if decision.Action == routing.Warp && warpActive {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		tunnel, warpErr := warp.open(ctx, authority)
+		cancel()
+		if warpErr == nil {
+			return countedUDPTunnel{UDPTunnel: tunnel, up: &o.meter.up, down: &o.meter.down, route: RouteWarp}, nil
+		}
+		logx.Debug("route WARP failed; falling back to Mozilla target=%s udp err=%s", logx.Target(authority), logx.Err(warpErr))
+	}
+	if warpActive && !pinned && (warp.all || (!o.warpOtherPortsOff.Load() && !UDPPortAllowed(port))) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		tunnel, warpErr := warp.open(ctx, authority)
+		if warpErr != nil {
+			return nil, &WarpError{Err: warpErr}
+		}
+		return countedUDPTunnel{UDPTunnel: tunnel, up: &o.meter.up, down: &o.meter.down, route: RouteWarp}, nil
+	}
+	o.proxied.Add(1)
 	if !UDPPortAllowed(port) {
 		return nil, ErrUDPPort
 	}

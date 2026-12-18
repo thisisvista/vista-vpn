@@ -1,0 +1,65 @@
+package service
+
+import (
+	"testing"
+	"time"
+)
+
+func TestCloudflareTraceConfirmsWarp(t *testing.T) {
+	for _, body := range []string{
+		"fl=abc\nwarp=on\n",
+		"fl=abc\nwarp=plus\n",
+	} {
+		if !cloudflareTraceConfirmsWarp(body) {
+			t.Fatalf("expected WARP trace to be accepted: %q", body)
+		}
+	}
+	for _, body := range []string{
+		"fl=abc\nwarp=off\n",
+		"fl=abc\n",
+		"warp=onward\n",
+	} {
+		if cloudflareTraceConfirmsWarp(body) {
+			t.Fatalf("unexpected WARP trace acceptance: %q", body)
+		}
+	}
+}
+
+func TestPathWatchDirectFailuresRequireThreeWithinTwoMinutes(t *testing.T) {
+	var w pathWatch
+	base := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	if w.noteDirectFailure(base) { t.Fatal("first failure must not trigger path recovery") }
+	if w.noteDirectFailure(base.Add(30 * time.Second)) { t.Fatal("second failure must not trigger path recovery") }
+	if !w.noteDirectFailure(base.Add(time.Minute)) { t.Fatal("third failure within two minutes must trigger path recovery") }
+}
+
+func TestPathWatchDirectFailuresExpireOutsideWindow(t *testing.T) {
+	var w pathWatch
+	base := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	if w.noteDirectFailure(base) { t.Fatal("first failure triggered recovery") }
+	if w.noteDirectFailure(base.Add(3 * time.Minute)) { t.Fatal("expired failure must not count") }
+	if w.noteDirectFailure(base.Add(3*time.Minute + time.Second)) { t.Fatal("second recent failure must not trigger recovery") }
+}
+
+func TestDirectRecoveryMakesNextFallbackPrewarmImmediateOnce(t *testing.T) {
+	d := &Daemon{}
+	e := &proxyEngine{warpOperatorKey: "AS123", warpOperatorCountry: "IR"}
+	d.noteDirectWarpRecovery(e)
+
+	if got := d.warpFallbackHeadStartFor(e); got != 0 {
+		t.Fatalf("first fallback after Direct recovery head start = %s, want 0", got)
+	}
+	if got := d.warpFallbackHeadStartFor(e); got != 2*time.Second {
+		t.Fatalf("subsequent Iranian fallback head start = %s, want 2s", got)
+	}
+}
+
+func TestDirectRecoveryHintDoesNotCrossOperators(t *testing.T) {
+	d := &Daemon{}
+	first := "AS123"
+	d.warpDirectRecovered.Store(&first)
+	e := &proxyEngine{warpOperatorKey: "AS456", warpOperatorCountry: "NL"}
+	if got := d.warpFallbackHeadStartFor(e); got != 5*time.Second {
+		t.Fatalf("different operator head start = %s, want 5s", got)
+	}
+}

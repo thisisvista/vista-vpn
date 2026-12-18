@@ -27,13 +27,25 @@ class ServersPage extends StatefulWidget {
 
 /// How old measured delays are before the page measures them again when
 /// it opens.
-const _pingStale = Duration(minutes: 10);
+const _pingStale = Duration(minutes: 30);
+
+const _warpChoice = 'warp';
+
+WarpTest? _lastWarpTest;
+DateTime? _lastWarpAt;
 
 class _ServersPageState extends State<ServersPage> {
   List<Location>? _locations;
   DateTime? _pingedAt;
   String _country = '';
   bool _testing = false;
+  bool _warpTesting = false;
+
+  StreamSubscription<PingEvent>? _run;
+  int _runId = 0;
+  Set<String> _pending = {};
+  int _done = 0;
+  int _total = 0;
 
   /// The choice being saved ('' recommended, 'fastest', or a code).
   String? _busy;
@@ -45,10 +57,24 @@ class _ServersPageState extends State<ServersPage> {
   /// answer only an account's pass), so the page says to add one instead.
   bool get _noAccounts => _core.status?.totalAccounts == 0;
 
+  /// The Aether engine is packaged in this build, even while WARP is Off.
+  bool get _warpAvailable => _core.status?.warpAvailable ?? false;
+  bool get _warpOnly => _core.status?.warp?.only ?? false;
+  bool get _warpActive =>
+      (_core.status?.proxyOn ?? false) &&
+      (_core.status?.warp?.active ?? false) &&
+      (_core.status?.warp?.ready ?? false);
+
   @override
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _run?.cancel();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -59,7 +85,10 @@ class _ServersPageState extends State<ServersPage> {
       setState(() {
         _locations = list.locations;
         _pingedAt = list.pingedAt;
-        if (config['proxy'] case {'country': final String country}) {
+        final liveSelection = _core.status?.selection ?? '';
+        if (liveSelection.isNotEmpty) {
+          _country = liveSelection;
+        } else if (config['proxy'] case {'country': final String country}) {
           _country = country;
         }
       });
@@ -70,6 +99,12 @@ class _ServersPageState extends State<ServersPage> {
           (at == null || DateTime.now().difference(at) > _pingStale)) {
         unawaited(_test());
       }
+      final warpAt = _lastWarpAt;
+      if (_warpAvailable &&
+          _warpActive &&
+          (warpAt == null || DateTime.now().difference(warpAt) > _pingStale)) {
+        unawaited(_testWarp());
+      }
     } on CoreApiException catch (e) {
       if (mounted) showError(context, e.message);
     } on CoreUnavailable {
@@ -78,7 +113,11 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   Future<void> _choose(String country) async {
-    if (_busy != null || _country.toLowerCase() == country.toLowerCase()) {
+    final isWarp = country == _warpChoice;
+    if (_busy != null ||
+        (isWarp
+            ? (_warpOnly || _country.toLowerCase() == _warpChoice)
+            : _country.toLowerCase() == country.toLowerCase())) {
       return;
     }
     setState(() => _busy = country);
@@ -93,36 +132,116 @@ class _ServersPageState extends State<ServersPage> {
     });
   }
 
-  Future<void> _test() async {
+  Future<void> _testWarp() async {
+    if (_warpTesting || !_warpAvailable || !_warpActive) return;
+    if (mounted) setState(() => _warpTesting = true);
+    try {
+      _lastWarpTest = await _core.call((api) => api.warpTest());
+      _lastWarpAt = DateTime.now();
+    } on CoreApiException catch (e) {
+      _lastWarpTest = WarpTest.fromJson({'error': e.message});
+      _lastWarpAt = DateTime.now();
+    } on CoreUnavailable {
+      // The shell shows the problem; do not turn an unknown result into success.
+    }
+    if (mounted) setState(() => _warpTesting = false);
+  }
+
+  Future<void> _test({bool fresh = false}) async {
+    if (fresh && _warpAvailable && _warpActive) unawaited(_testWarp());
     final l = AppLocalizations.of(context);
     final codes = [
       for (final loc in _locations ?? const <Location>[]) loc.code,
     ];
+    final id = ++_runId;
+    await _run?.cancel();
+    if (!mounted) return;
     setState(() {
       _testing = true;
       _summary = null;
+      _pending = codes.toSet();
+      _done = 0;
+      _total = 0;
     });
     try {
-      final result = await _core.call((api) => api.pingLocations(codes));
-      final tested = {for (final loc in result.locations) loc.code: loc};
-      if (!mounted) return;
-      setState(() {
-        _locations = [
-          for (final loc in _locations ?? const <Location>[])
-            tested[loc.code] ?? loc,
-        ];
+      final events = await _core.call(
+        (api) async => api.pingLocationsLive(codes, fresh: fresh),
+      );
+      if (!mounted || id != _runId) return;
+      _run = events.listen(
+        (event) {
+          if (!mounted || id != _runId) return;
+          setState(() => _apply(l, event));
+        },
+        onError: (Object error) {
+          if (!mounted || id != _runId) return;
+          setState(_finish);
+          showError(
+            context,
+            error is CoreUnavailable
+                ? describeProblem(l, error)
+                : l.delayTestFailed,
+          );
+        },
+        onDone: () {
+          if (id == _runId) _run = null;
+          if (mounted && id == _runId && _testing) setState(_finish);
+        },
+      );
+    } on CoreApiException {
+      if (!mounted || id != _runId) return;
+      setState(_finish);
+      showError(context, l.delayTestFailed);
+    } on CoreUnavailable catch (e) {
+      if (!mounted || id != _runId) return;
+      setState(_finish);
+      showError(context, describeProblem(l, e));
+    }
+  }
+
+  void _apply(AppLocalizations l, PingEvent event) {
+    switch (event.type) {
+      case 'start':
+        _pending = event.codes.toSet();
+        _total = event.codes.length;
+        _done = 0;
+      case 'location':
+        final loc = event.location;
+        if (loc == null) return;
+        _replace({loc.code: loc});
+        _pending = {..._pending}..remove(loc.code);
+        _done++;
+      case 'result':
+        final result = event.result;
+        if (result == null) return;
+        _replace({for (final loc in result.locations) loc.code: loc});
         _pingedAt = result.pingedAt ?? DateTime.now();
         final answered = result.locations.where((loc) => loc.answered).length;
         _summary = l.delaySummary(answered, result.locations.length);
-      });
-    } on CoreApiException {
-      // The core's own words are for the log; the user gets what to do.
-      if (mounted) showError(context, l.delayTestFailed);
-    } on CoreUnavailable catch (e) {
-      if (mounted) showError(context, describeProblem(l, e));
-    } finally {
-      if (mounted) setState(() => _testing = false);
+        _finish();
+      case 'error':
+        _finish();
+        showError(context, l.delayTestFailed);
     }
+  }
+
+  void _replace(Map<String, Location> tested) {
+    _locations = [
+      for (final loc in _locations ?? const <Location>[])
+        tested[loc.code] ?? loc,
+    ];
+  }
+
+  void _finish() {
+    _testing = false;
+    _pending = {};
+  }
+
+  void _stop() {
+    _runId++;
+    unawaited(_run?.cancel());
+    _run = null;
+    setState(_finish);
   }
 
   /// Every country, without Mozilla's recommended location (the choice
@@ -131,6 +250,7 @@ class _ServersPageState extends State<ServersPage> {
     final list = [
       for (final loc in _locations ?? const <Location>[])
         if (!isRecommendedPlace(loc.code)) loc,
+      if (_warpAvailable) _warpLocation(),
     ];
     list.sort((a, b) {
       final da = a.answered ? a.pingMs : 1 << 30;
@@ -144,6 +264,16 @@ class _ServersPageState extends State<ServersPage> {
     return list;
   }
 
+  Location _warpLocation() {
+    final test = _warpActive ? _lastWarpTest : null;
+    return Location.fromJson({
+      'code': _warpChoice,
+      'name': 'WARP',
+      'ping_ms': test != null && test.ok ? test.ms : 0,
+      'ping_error': test != null && !test.ok ? 'failed' : '',
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -151,7 +281,7 @@ class _ServersPageState extends State<ServersPage> {
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    final chosen = _country.toLowerCase();
+    final chosen = _warpOnly ? _warpChoice : _country.toLowerCase();
     final countries = _countries(l);
     final recommended = (_locations ?? const <Location>[])
         .where((loc) => isRecommendedPlace(loc.code))
@@ -203,23 +333,40 @@ class _ServersPageState extends State<ServersPage> {
             ),
           ],
         ),
-        const SizedBox(height: 20),
+const SizedBox(height: 20),
         _SectionHeader(
           title: l.locationsSection,
           action: TextButton.icon(
-            onPressed: !_testing && _locations != null && !noAccounts
-                ? _test
+            onPressed: _testing
+                ? _stop
+                : _locations != null && !noAccounts
+                ? () => _test(fresh: true)
                 : null,
             icon: _testing
-                ? const SizedBox.square(
-                    dimension: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
+                ? const Icon(Icons.stop_rounded, size: 18)
                 : const Icon(Icons.speed_rounded, size: 18),
-            label: Text(_testing ? l.testingDelay : l.testDelay),
+            label: Text(_testing ? l.stopDelayTest : l.testDelay),
           ),
         ),
-        if (delayLine != null)
+        if (_testing)
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _total == 0 ? l.testingDelay : l.delayProgress(_done, _total),
+                  style: muted,
+                ),
+                const SizedBox(height: 6),
+                LinearProgressIndicator(
+                  value: _total == 0 ? null : _done / _total,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+              ],
+            ),
+          )
+        else if (delayLine != null)
           Padding(
             padding: const EdgeInsetsDirectional.fromSTEB(4, 0, 4, 8),
             child: Text(delayLine, style: muted),
@@ -235,15 +382,25 @@ class _ServersPageState extends State<ServersPage> {
           _ChoiceCard(
             children: [
               for (final loc in countries)
-                _ChoiceRow(
-                  leading: CountryFlag(code: loc.code, width: 36),
-                  title: locationName(l, loc.code, loc.name),
-                  subtitle: _subtitle(loc),
-                  delay: _Delay(location: loc, testing: _testing),
-                  selected: chosen == loc.code.toLowerCase(),
-                  busy: _busy?.toLowerCase() == loc.code.toLowerCase(),
-                  onTap: () => _choose(loc.code),
-                ),
+                if (loc.code == _warpChoice)
+                  _ChoiceRow(
+                    leading: const CountryFlag(code: warpPlace, width: 36),
+                    title: 'WARP',
+                    delay: _Delay(location: loc, testing: _warpTesting),
+                    selected: chosen == _warpChoice,
+                    busy: _busy == _warpChoice,
+                    onTap: () => _choose(_warpChoice),
+                  )
+                else
+                  _ChoiceRow(
+                    leading: CountryFlag(code: loc.code, width: 36),
+                    title: locationName(l, loc.code, loc.name),
+                    subtitle: _subtitle(loc),
+                    delay: _Delay(location: loc, testing: _pending.contains(loc.code)),
+                    selected: chosen == loc.code.toLowerCase(),
+                    busy: _busy?.toLowerCase() == loc.code.toLowerCase(),
+                    onTap: () => _choose(loc.code),
+                  ),
             ],
           ),
       ],
@@ -252,8 +409,12 @@ class _ServersPageState extends State<ServersPage> {
 
   /// A location's second line: its city when it says more than the
   /// country.
-  String? _subtitle(Location loc) =>
-      loc.city.isNotEmpty && loc.city != loc.name ? loc.city : null;
+  String? _subtitle(Location loc) {
+    final parts = <String>[];
+    if (loc.city.isNotEmpty && loc.city != loc.name) parts.add(loc.city);
+    if (loc.cached) parts.add(AppLocalizations.of(context).cachedPing);
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
 }
 
 class _SectionHeader extends StatelessWidget {

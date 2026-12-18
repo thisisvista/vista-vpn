@@ -136,6 +136,10 @@ type udpH2Packet struct {
 // dialUDPH2 connects to the proxy and waits for its SETTINGS, which must
 // offer extended CONNECT.
 func dialUDPH2(proxyURL *url.URL, timeout time.Duration) (*udpH2Conn, error) {
+	return dialUDPH2WithDialer(proxyURL, timeout, nil)
+}
+
+func dialUDPH2WithDialer(proxyURL *url.URL, timeout time.Duration, dialer UpstreamDialer) (*udpH2Conn, error) {
 	proxyHost := proxyURL.Host
 	if proxyURL.Port() == "" {
 		proxyHost = proxyURL.Hostname() + ":443"
@@ -146,7 +150,7 @@ func dialUDPH2(proxyURL *url.URL, timeout time.Duration) (*udpH2Conn, error) {
 		ctx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
 	}
-	conn, watched, err := dialUpstreamTLS(ctx, proxyURL, proxyHost)
+	conn, watched, err := dialUpstreamTLSWithDialer(ctx, proxyURL, proxyHost, dialer)
 	if err != nil {
 		return nil, err
 	}

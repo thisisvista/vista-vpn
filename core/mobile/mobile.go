@@ -30,6 +30,9 @@ var (
 	mu      sync.Mutex
 	running *service.Daemon
 	done    chan struct{}
+	// aetherBinaryPath is supplied by the Android host from nativeLibraryDir.
+	// It is only a runtime path; it is never persisted in user configuration.
+	aetherBinaryPath string
 	// tunConfigFile is hev-socks5-tunnel's configuration (TunConfig).
 	tunConfigFile string
 	// stopErr and stoppedAt are why and when the daemon last stopped by
@@ -64,6 +67,15 @@ const (
 // many peers would otherwise fill them.
 const tunMaxSessions = 3000
 
+// SetAetherBinaryPath supplies Android's extracted Aether executable path.
+// The path is optional so builds without the sidecar keep the existing behavior.
+// It must be set before Start; the daemon copies it into its runtime options.
+func SetAetherBinaryPath(path string) {
+	mu.Lock()
+	aetherBinaryPath = strings.TrimSpace(path)
+	mu.Unlock()
+}
+
 // Start runs the daemon with its data in dataDir (created when missing),
 // with the proxy on or off (SetOn). It returns once the daemon is started;
 // Run continues in the background.
@@ -95,10 +107,13 @@ func Start(dataDir string, on bool) error {
 	if err := neverSleep(paths.Config); err != nil {
 		return err
 	}
+	// Probe pidfd support before WARP/Aether can start a child process.
+	// Older Android releases may reject pidfd_open via seccomp (SIGSYS).
+	checkPidfd()
 	if err := useAndroidDashboardPort(paths.Config); err != nil {
 		return err
 	}
-	d, err := service.NewDaemon(paths, false)
+	d, err := service.NewDaemonWithAetherBinaryPath(paths, false, aetherBinaryPath)
 	if err != nil {
 		return err
 	}
@@ -192,6 +207,19 @@ func NetworkChanged(connected bool) {
 	mu.Unlock()
 	if d != nil {
 		d.NetworkChanged(connected)
+		return
+	}
+	netstate.Report(connected)
+}
+
+// NetworkChangedWithIdentity reports a one-way Android network fingerprint.
+// The fingerprint is generated locally; raw network details are not sent.
+func NetworkChangedWithIdentity(connected bool, identity string) {
+	mu.Lock()
+	d := running
+	mu.Unlock()
+	if d != nil {
+		d.NetworkChangedWithIdentity(connected, identity)
 		return
 	}
 	netstate.Report(connected)

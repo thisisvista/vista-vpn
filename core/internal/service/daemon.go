@@ -24,6 +24,7 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/serverlist"
 	"github.com/thisisvista/vista-vpn/core/internal/update"
 	"github.com/thisisvista/vista-vpn/core/internal/version"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 // engineStartRetry spaces attempts to start the proxy after an error that
@@ -94,6 +95,9 @@ type engineState struct {
 // stopped, waiting for an account, or restarting after a settings change.
 type Daemon struct {
 	paths DataPaths
+	// aetherBinaryPath is an optional Android-packaged sidecar path. It is
+	// runtime-only and deliberately not written to config.json.
+	aetherBinaryPath string
 	// notices outlives engine restarts, so the dashboard can still explain
 	// a refused request after the proxy restarted.
 	notices *proxy.Notices
@@ -115,6 +119,7 @@ type Daemon struct {
 	devicesOnce  sync.Once
 	forceVerbose bool
 	store        *accounts.Store
+	usage        *usageRecorder
 	mgr          *accounts.Manager
 	pool         *proxy.AccountPool
 	// failover moves the upstream to another server of the location when
@@ -185,6 +190,17 @@ type Daemon struct {
 	// program's system proxy, nil while this program's is in place.
 	systemProxyTaken atomic.Pointer[SystemProxyTaken]
 
+	networkIdentityMu sync.RWMutex
+	networkIdentity   string
+	networkMemoryMu   sync.Mutex
+	warpChosen        atomic.Bool // WARP selected temporarily from the Servers page.
+	pathWatch         pathWatch
+	// warpDirectRecovered remembers that Direct recovered while WARP carried traffic.
+	// The next fallback reconnect gets an immediate WARP prewarm, matching Arman's policy.
+	warpDirectRecovered atomic.Pointer[string]
+	edgeScan          edgeScan
+	warpProvision     warpProvision
+
 	mu  sync.Mutex
 	cfg config.Config
 	// off keeps the proxy engine stopped (SetOn); Off sets it before Run.
@@ -197,6 +213,8 @@ type Daemon struct {
 	connectAttempt *connectAttempt
 	connectFailure string
 	engine         *proxyEngine
+	warpStartupCancel context.CancelFunc
+	warpStartupDone chan struct{}
 	state          engineState
 	countries      []serverlist.Country
 	exit           *proxy.ExitProbeResult
@@ -226,9 +244,19 @@ type Daemon struct {
 	// pingPass is the pass of measurements while the proxy is off, reused
 	// until shortly before it expires; pingMu guards it.
 	pingPass *guardian.ProxyPassInfo
+	// pingSkip keeps slow or unanswered locations out of automatic tests
+	// briefly. pingMu guards both fields.
+	pingSkip        map[string]time.Time
+	pingSkipNetwork string
 }
 
 func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
+	return NewDaemonWithAetherBinaryPath(paths, forceVerbose, "")
+}
+
+// NewDaemonWithAetherBinaryPath is the mobile entry point for a packaged
+// Aether sidecar. Desktop callers keep using NewDaemon and remain unchanged.
+func NewDaemonWithAetherBinaryPath(paths DataPaths, forceVerbose bool, aetherBinaryPath string) (*Daemon, error) {
 	cfg, err := LoadConfig(paths, forceVerbose)
 	if err != nil {
 		return nil, err
@@ -248,12 +276,14 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 	}
 	d := &Daemon{
 		paths:        paths,
+		aetherBinaryPath: strings.TrimSpace(aetherBinaryPath),
 		sessionKey:   sessionKey,
 		notices:      &proxy.Notices{},
 		conns:        &proxy.Connections{},
 		routing:      routingState{wake: make(chan struct{}, 1)},
 		forceVerbose: forceVerbose,
 		store:        store,
+		usage:        newUsageRecorder(paths.Usage),
 		mgr:          mgr,
 		pool:         proxy.NewAccountPool(store, mgr),
 		failover:     proxy.NewServerFailover(paths.Selection),
@@ -263,6 +293,9 @@ func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
 		cfg:          cfg,
 		state:        engineState{Phase: PhaseStarting, Message: "Starting", Since: time.Now()},
 	}
+	d.failover.SetBlame(d.blameServer)
+	proxy.OnSpareEdgesNeeded(d.spareEdgesNeeded)
+	d.loadSpareEdgesForCurrentNetwork()
 	d.signins = newSignInRegistry(d)
 	d.loadSavedLocations()
 	return d, nil
@@ -309,6 +342,7 @@ func (d *Daemon) Run() error {
 	d.applyRouting(d.config().Routing)
 	go d.runRoutingUpdates()
 	go d.watchNetwork()
+	go d.recordUsage()
 	d.superviseEngine()
 	d.CloseTunListener()
 	d.signInProxy.close()
@@ -328,6 +362,10 @@ func (d *Daemon) Shutdown() {
 	case <-time.After(15 * time.Second):
 		logx.Warn("service shutdown timed out")
 	}
+	// A successful Mozilla connection may have launched asynchronous WARP
+	// identity provisioning. Stop and join it before callers remove the
+	// service data directory (notably temporary directories in tests).
+	d.stopWarpProvision()
 }
 
 // superviseEngine keeps the proxy engine running: it starts the engine,
@@ -337,14 +375,36 @@ func (d *Daemon) Shutdown() {
 // starts as soon as one connects.
 func (d *Daemon) superviseEngine() {
 	var connectedAt time.Time
+	// Keep a ready WARP sidecar across location-only proxy restarts. The
+	// sidecar is tied to Network/Warp settings, not to the selected Mozilla
+	// location, so restarting it for a country change creates an avoidable
+	// outage on networks that require WARP.
+	var reusableWarp *warp.Manager
 	for {
 		select {
 		case <-d.stop:
+			// The proxy may already be off while its five-minute WARP
+			// grace-period hold is still running. Do not leave that sidecar
+			// alive when the service is stopped during this outer select.
+			if reusableWarp != nil {
+				if err := reusableWarp.Stop(); err != nil && !errors.Is(err, warp.ErrNotRunning) {
+					logx.Warn("stopping reusable WARP engine during shutdown failed: %s", logx.Err(err))
+				}
+				reusableWarp = nil
+			}
 			return
 		default:
 		}
 		if d.isOff() {
-			if !d.waitWhileOff() {
+			if reusableWarp != nil {
+				restart, keep := d.waitWhileOffWithWarp(reusableWarp)
+				if !keep {
+					reusableWarp = nil
+				}
+				if !restart {
+					return
+				}
+			} else if !d.waitWhileOff() {
 				return
 			}
 			continue
@@ -357,8 +417,9 @@ func (d *Daemon) superviseEngine() {
 			continue
 		}
 		d.setState(PhaseStarting, "Starting the proxy", time.Time{})
-		engine, err := d.startEngine()
+		engine, err := d.startEngine(reusableWarp)
 		if err == nil {
+			reusableWarp = nil
 			d.mu.Lock()
 			d.engine = engine
 			// The public IP is found again once the new engine connects.
@@ -378,7 +439,12 @@ func (d *Daemon) superviseEngine() {
 			d.engine = nil
 			d.mu.Unlock()
 			close(engineStopped)
-			engine.stop()
+			current := d.config()
+			preserveWarp := !stopping &&
+				current.Warp.Mode != config.WarpModeOff &&
+				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
+			reusableWarp = engine.stop(preserveWarp)
+			d.noteEngineUsage(engine)
 			if stopping {
 				return
 			}
@@ -476,7 +542,35 @@ func (d *Daemon) waitForNetwork() bool {
 func (d *Daemon) SetOn(on bool) {
 	d.endAutoConnect()
 	d.endConnect()
+	if !on {
+		// Cancel Aether immediately on an explicit Disconnect. Waiting for the
+		// supervisor to process RequestRestart can leave a Gateway scan or
+		// detached WARP prewarm running after the user has turned the proxy off.
+		d.cancelWarpStartup()
+	}
 	d.setOn(on)
+}
+
+// cancelWarpStartup interrupts an in-flight Aether prewarm before the
+// supervisor reaches proxyEngine.stop. The startup context is independent
+// of the Connect attempt so it can warm up in parallel with Guardian; an
+// explicit Disconnect must therefore cancel it directly.
+func (d *Daemon) cancelWarpStartup() {
+	d.mu.Lock()
+	cancel := d.warpStartupCancel
+	d.mu.Unlock()
+	if cancel == nil {
+		engine := d.currentEngine()
+		if engine != nil {
+			engine.warpMu.Lock()
+			cancel = engine.warpStartCancel
+			engine.warpMu.Unlock()
+		}
+	}
+	if cancel != nil {
+		logx.Info("WARP: Disconnect requested; cancelling Gateway scan and engine startup")
+		cancel()
+	}
 }
 
 func (d *Daemon) setOn(on bool) {
@@ -488,6 +582,9 @@ func (d *Daemon) setOn(on bool) {
 	}
 	d.mu.Unlock()
 	if changed {
+		if !on {
+			d.warpChosen.Store(false)
+		}
 		logx.Info("proxy turned on=%t", on)
 		d.RequestRestart()
 	}
@@ -527,21 +624,59 @@ func (d *Daemon) ProxyEndpoint() (addr, user, password string) {
 // (network.wait_for_network). Either way the last connection test no longer
 // says anything about the connection (StatusView.NetworkChangedAt).
 func (d *Daemon) NetworkChanged(up bool) {
+	if !up {
+		d.networkIdentityMu.Lock()
+		d.networkIdentity = ""
+		d.networkIdentityMu.Unlock()
+	}
 	netstate.Report(up)
 	d.networkChange(up)
+}
+
+// NetworkChangedWithIdentity reports Android's current network using a
+// one-way local fingerprint. Raw gateway and DNS values never leave Android.
+func (d *Daemon) NetworkChangedWithIdentity(up bool, identity string) {
+	if !validNetworkIdentity(identity) {
+		identity = ""
+	}
+	d.networkIdentityMu.Lock()
+	changed := d.networkIdentity != identity
+	d.networkIdentity = identity
+	d.networkIdentityMu.Unlock()
+	netstate.Report(up)
+	if changed || !up {
+		d.networkChange(up)
+	}
 }
 
 // networkChange acts on a network change, reported by the phone or seen by
 // watchNetwork.
 func (d *Daemon) networkChange(up bool) {
 	change := d.networkChanges.Add(1)
+	// Keep the WARP supervisor informed about the underlying physical network.
+	// It must not rotate methods or burn restart attempts while the device is offline.
+	if engine := d.currentEngine(); engine != nil {
+		engine.warpMu.Lock()
+		if engine.warpManager != nil {
+			engine.warpManager.SetNetworkAvailable(up)
+		}
+		engine.warpMu.Unlock()
+	}
 	d.mu.Lock()
 	d.networkChangedAt = time.Now()
+	// Measurements belong to the network that produced them. Keep the old
+	// rows visible, but force Fastest to measure again after a network change.
+	d.pingedAt = time.Time{}
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
+	// Transport failures belong to the old network; start the next network
+	// with the user's configured preference, not the previous fallback.
+	if engine := d.currentEngine(); engine != nil { engine.resetTransport() }
 	if !up {
 		return
 	}
+	proxy.ForgetEdgeFailures()
+	d.loadSpareEdgesForCurrentNetwork()
 	engine := d.currentEngine()
 	if engine == nil {
 		d.RequestRestart() // a start waiting for the network goes on
@@ -616,6 +751,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 			return
 		}
 		if err = controller.Reconnect(); err == nil {
+			d.updateWarpUDP(engine, controller)
 			logx.Info("reconnected to Mozilla on the new network")
 			d.autoTest(engine, "network changed")
 			return
@@ -1011,7 +1147,7 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 	logx.Verbose.Store(next.Logging.Verbose || d.forceVerbose)
 	d.mgr.SetPolicy(accounts.Policy{ThresholdPercent: next.Accounts.SwitchThresholdPercent})
 	change := settingsChange{
-		restartEngine:    next.Proxy != prev.Proxy || next.Network != prev.Network,
+		restartEngine:    next.Proxy != prev.Proxy || next.Network != prev.Network || next.Warp != prev.Warp,
 		restartDashboard: next.Dashboard.Listen != prev.Dashboard.Listen,
 	}
 	logx.Info("settings saved restart_proxy=%v restart_dashboard=%v", change.restartEngine, change.restartDashboard)

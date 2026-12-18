@@ -26,6 +26,13 @@ func SetRegionRecovery(retry func(*http.Request) (*http.Response, error)) {
 }
 
 func do(req *http.Request) (*http.Response, error) {
+	return doWithTransport(req, nil)
+}
+
+// doWithTransport bypasses global renewal-tunnel routing and uses the supplied
+// request-scoped route. Recovery callbacks are not used because they may escape it.
+func doWithTransport(req *http.Request, transport http.RoundTripper) (*http.Response, error) {
+	if transport != nil { return controlplane.DoWithTransport(req, transport) }
 	// The existing upstream session can carry Guardian renewal traffic when
 	// it is healthy. Other API requests retain their configured control-plane
 	// transport and the existing region-recovery behavior.

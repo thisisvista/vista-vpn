@@ -234,12 +234,21 @@ class _SettingsList extends StatelessWidget {
           section(SettingsSection.routing, Icons.alt_route_rounded, l.sectionRouting),
           section(SettingsSection.dns, Icons.dns_rounded, l.sectionDns),
         ]),
+        if (Platform.isAndroid)
+          group('WARP', [
+            section(SettingsSection.warp, Icons.public_rounded, 'WARP'),
+          ]),
         group(l.sectionBypass, [
           section(SettingsSection.relay, Icons.cloud_outlined, l.apiRelay),
           section(SettingsSection.fragment, Icons.content_cut_rounded, l.tlsFragment),
           section(SettingsSection.upstreamProxy, Icons.lan_outlined, l.upstreamProxy),
         ]),
         group(l.groupApp, [
+          section(
+            SettingsSection.usage,
+            Icons.data_usage_rounded,
+            l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage',
+          ),
           if (!Platform.isAndroid)
             section(SettingsSection.advanced, Icons.build_outlined, l.sectionAdvanced),
           tile(Icons.receipt_long_outlined, l.navLogs,

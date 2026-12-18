@@ -40,6 +40,7 @@ flutter:
     # Country flags from flag-icons (MIT, assets/flags/LICENSE), the same
     # SVG files as the core's web dashboard.
     - assets/flags/
+    - assets/brand/
     - assets/fonts/Inter/OFL.txt
 
   fonts:

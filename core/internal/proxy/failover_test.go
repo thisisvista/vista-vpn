@@ -548,3 +548,70 @@ func TestRecommendedLocationFailsOverWithinItself(t *testing.T) {
 		t.Fatalf("next %q, want the other recommended server", next.Addr)
 	}
 }
+
+func TestPathReclassificationClearsEarlierServerStrikes(t *testing.T) {
+	f := newFailoverFixture(t, map[string]error{serverA: errServerReset})
+	server := f.location[0]
+	if _, ok := f.failover.Failed(f.location, nil, server, errServerReset); ok {
+		t.Fatal("first failure must not rotate")
+	}
+	if _, ok := f.failover.Failed(f.location, nil, server, errServerReset); ok {
+		t.Fatal("second failure must not rotate")
+	}
+	f.failover.SetBlame(func(error) bool { return false })
+	if _, ok := f.failover.Failed(f.location, nil, server, errServerReset); ok {
+		t.Fatal("path-reclassified failure must not rotate")
+	}
+	f.failover.SetBlame(nil)
+	for i := 1; i < serverFailoverStrikes; i++ {
+		if _, ok := f.failover.Failed(f.location, nil, server, errServerReset); ok {
+			t.Fatalf("failure %d after reclassification rotated too early", i)
+		}
+	}
+	if next, ok := f.failover.Failed(f.location, nil, server, errServerReset); !ok || next.Addr != serverB {
+		t.Fatalf("fresh third server failure should rotate to B; got %q, switched=%v", next.Addr, ok)
+	}
+}
+
+
+func TestControllerPathFailureChecksBlameOnlyOnce(t *testing.T) {
+	f := newFailoverFixture(t, map[string]error{serverA: errServerReset})
+	server := f.location[0]
+	if _, ok := f.failover.Failed(f.location, nil, server, errServerReset); ok {
+		t.Fatal("first failure must not rotate")
+	}
+	if _, ok := f.failover.Failed(f.location, nil, server, errServerReset); ok {
+		t.Fatal("second failure must not rotate")
+	}
+	calls := 0
+	f.failover.SetBlame(func(error) bool {
+		calls++
+		return false
+	})
+	if f.c.failOver(server, errServerReset) {
+		t.Fatal("network-path failure must not rotate or switch transport")
+	}
+	if calls != 1 {
+		t.Fatalf("path-health callback called %d times, want exactly once", calls)
+	}
+	f.failover.SetBlame(nil)
+	for i := 1; i < serverFailoverStrikes; i++ {
+		if _, ok := f.failover.Failed(f.location, nil, server, errServerReset); ok {
+			t.Fatalf("failure %d after path reset rotated too early", i)
+		}
+	}
+	if next, ok := f.failover.Failed(f.location, nil, server, errServerReset); !ok || next.Addr != serverB {
+		t.Fatalf("fresh third server failure should rotate to B; got %q, switched=%v", next.Addr, ok)
+	}
+}
+
+func TestServerFailoverDoesNotRotateWhenPathIsNotToBlame(t *testing.T) {
+	f := newFailoverFixture(t, map[string]error{serverA: errServerReset})
+	called := false
+	f.failover.SetBlame(func(error) bool { called = true; return false })
+	if _, ok := f.failover.Failed(f.location, nil, f.location[0], errServerReset); ok {
+		t.Fatal("server failover must not rotate when the path is not to blame")
+	}
+	if !called { t.Fatal("path blame callback was not called") }
+	if f.failover.Avoided(serverA) { t.Fatal("server was incorrectly marked avoided") }
+}

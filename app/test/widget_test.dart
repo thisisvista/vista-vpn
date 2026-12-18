@@ -236,21 +236,22 @@ class FakeApi implements CoreApi {
     'region_rules': ['geosite:ir', 'geoip:ir', 'geoip:private'],
   });
 
+  List<Map<String, Object?>> get _locationData => [
+    {
+      'code': 'NL',
+      'name': 'Netherlands',
+      'city': 'Amsterdam',
+      'recommended': true,
+      'ping_ms': 180,
+    },
+    {'code': 'DE', 'name': 'Germany', 'city': 'Frankfurt', 'ping_ms': 650},
+    // Marked locked in Mozilla's list; listed like any other.
+    {'code': 'JP', 'name': 'Japan', 'locked': true, 'ping_error': 'timeout'},
+  ];
+
   @override
-  Future<LocationList> locations() async => LocationList.fromJson({
-    'locations': [
-      {
-        'code': 'NL',
-        'name': 'Netherlands',
-        'city': 'Amsterdam',
-        'recommended': true,
-        'ping_ms': 180,
-      },
-      {'code': 'DE', 'name': 'Germany', 'city': 'Frankfurt', 'ping_ms': 650},
-      // Marked locked in Mozilla's list; listed like any other.
-      {'code': 'JP', 'name': 'Japan', 'locked': true, 'ping_error': 'timeout'},
-    ],
-  });
+  Future<LocationList> locations() async =>
+      LocationList.fromJson({'locations': _locationData});
 
   @override
   Future<void> setLocation(String country) async => location = country;
@@ -259,9 +260,38 @@ class FakeApi implements CoreApi {
   int pings = 0;
 
   @override
-  Future<LocationList> pingLocations(List<String> codes) async {
+  Future<LocationList> pingLocations(
+    List<String> codes, {
+    bool fresh = false,
+  }) async {
     pings++;
     return locations();
+  }
+
+  @override
+  Stream<PingEvent> pingLocationsLive(
+    List<String> codes, {
+    bool fresh = false,
+  }) async* {
+    pings++;
+    final selected = [
+      for (final loc in _locationData)
+        if (codes.isEmpty || codes.contains(loc['code'])) loc,
+    ];
+    final selectedCodes = [
+      for (final loc in selected) loc['code']! as String,
+    ];
+    yield PingEvent.fromJson({'type': 'start', 'codes': selectedCodes});
+    for (final loc in selected) {
+      yield PingEvent.fromJson({'type': 'location', 'location': loc});
+    }
+    yield PingEvent.fromJson({
+      'type': 'result',
+      'result': {
+        'locations': selected,
+        'pinged_at': DateTime.now().toIso8601String(),
+      },
+    });
   }
 
   /// The proxy's connections, in the order they started; clearing keeps
@@ -1444,7 +1474,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final list = find.byType(SettingsGroup);
-    expect(list, findsNWidgets(3));
+    expect(list, findsNWidgets(4));
     String texts(int i) => tester
         .widgetList<Text>(
           find.descendant(of: list.at(i), matching: find.byType(Text)),
@@ -1455,13 +1485,14 @@ void main() {
     expect(
       texts(1),
       'If Mozilla is blocked, Relay server, TLS fragmentation, '
-      'Upstream proxy',
+      'Upstream proxy, Custom Edge',
     );
-    expect(texts(2), 'App, Advanced, Logs');
+    expect(texts(2), 'App, Data usage');
+    expect(texts(3), 'App, Advanced, Logs');
 
     // Logs, in the side menu too, open that same page.
     await tester.tap(
-      find.descendant(of: list.at(2), matching: find.text('Logs')),
+      find.descendant(of: list.at(3), matching: find.text('Logs')),
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('proxy started'), findsOneWidget);
@@ -1903,10 +1934,11 @@ void main() {
     await tester.tap(find.text('Upstream proxy'));
     await tester.pumpAndSettle();
 
-    final address = find.widgetWithText(TextField, 'SOCKS5 proxy address');
-    final port = find.widgetWithText(TextField, 'Port');
-    final username = find.widgetWithText(TextField, 'Proxy username');
-    final password = find.widgetWithText(TextField, 'Proxy password');
+    final fields = find.byType(TextField);
+    final address = fields.at(0);
+    final port = fields.at(1);
+    final username = fields.at(2);
+    final password = fields.at(3);
     final save = find.widgetWithText(FilledButton, 'Save');
     Future<void> enter(Finder field, String text) async {
       await tester.enterText(field, text);
@@ -2055,8 +2087,9 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('پروکسی بالادستی'));
       await tester.pumpAndSettle();
-      final address = find.widgetWithText(TextField, 'آدرس پروکسی SOCKS5');
-      final port = find.widgetWithText(TextField, 'پورت');
+      final fields = find.byType(TextField);
+      final address = fields.at(0);
+      final port = fields.at(1);
       expect(tester.getCenter(address).dx, lessThan(tester.getCenter(port).dx));
       for (final field in [address, port]) {
         final widget = tester.widget<TextField>(field);
@@ -2133,7 +2166,7 @@ void main() {
     await tester.tap(mark);
     await tester.pumpAndSettle();
     expect(
-      find.widgetWithText(TextField, 'SOCKS5 proxy address'),
+      find.byType(TextField).first,
       findsOneWidget,
     );
 
@@ -2637,8 +2670,8 @@ void main() {
     expect(find.text('Recommended location'), findsOneWidget);
     expect(find.text('Belgium'), findsOneWidget);
     expect(find.textContaining('Brussels'), findsNothing);
-    // No public IP on the phone's home.
-    expect(find.textContaining('192.0.2.7'), findsNothing);
+    // The public IP is shown by default on the phone's home.
+    expect(find.textContaining('192.0.2.7'), findsOneWidget);
     // The data used, in the ring and in large type; the email is not on
     // the phone's home.
     final quotaBar = tester.widget<LinearProgressIndicator>(
@@ -2889,10 +2922,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Connected'), findsOneWidget);
 
-    // The public IP shows only when asked for (Settings, Advanced); the
-    // exit's country shows either way.
+    // The public IP is shown by default; the exit's country shows either way.
     expect(find.text('Belgium'), findsWidgets);
-    expect(find.textContaining('192.0.2.7'), findsNothing);
+    expect(find.textContaining('192.0.2.7'), findsOneWidget);
     settings.update(showPublicIp: true);
     await tester.pumpAndSettle();
     expect(find.textContaining('192.0.2.7'), findsOneWidget);

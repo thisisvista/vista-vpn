@@ -20,6 +20,7 @@ import android.os.Looper
 import android.util.Log
 import android.widget.Toast
 import java.io.File
+import java.security.MessageDigest
 import java.util.Locale
 
 /**
@@ -132,6 +133,31 @@ class CoreService : VpnService() {
      * mobile data reached no one, the VPN stayed on the Wi-Fi that was gone,
      * and apps said "Waiting for network".
      */
+    /**
+     * Makes a local, one-way fingerprint of the active physical network.
+     * Only transport, interface, default gateway and DNS are hashed; raw
+     * values are never passed to Go or persisted. An unavailable/unknown
+     * network returns an empty identity and is never remembered.
+     */
+    private fun networkIdentity(network: Network): String {
+        val connectivity = getSystemService(ConnectivityManager::class.java)
+        val caps = connectivity.getNetworkCapabilities(network) ?: return ""
+        val link = connectivity.getLinkProperties(network) ?: return ""
+        val transport = when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> return ""
+        }
+        val gateway = link.routes.firstOrNull { it.isDefaultRoute }?.gateway?.hostAddress.orEmpty()
+        val dns = link.dnsServers.mapNotNull { it.hostAddress }.sorted().joinToString(",")
+        if (gateway.isBlank() && dns.isBlank()) return ""
+        val material = listOf("vista-network-v1", transport, link.interfaceName.orEmpty(), gateway, dns)
+            .joinToString("|")
+        val digest = MessageDigest.getInstance("SHA-256").digest(material.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
+    }
+
     private fun watchNetwork() {
         if (networkCallback != null) return
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -148,10 +174,8 @@ class CoreService : VpnService() {
                 current = network
                 lost = false
                 setUnderlyingNetworks(arrayOf(network))
-                if (changed) {
-                    mobile.Mobile.networkChanged(true)
-                    reportedDown = false
-                }
+                if (changed) reportedDown = false
+                mobile.Mobile.networkChangedWithIdentity(true, networkIdentity(network))
                 if (offline) {
                     offline = false
                     refreshNotification()
@@ -163,7 +187,7 @@ class CoreService : VpnService() {
                 current = null
                 lost = true
                 setUnderlyingNetworks(null)
-                mobile.Mobile.networkChanged(false)
+                mobile.Mobile.networkChangedWithIdentity(false, "")
                 reportedDown = true
                 offline = true
                 refreshNotification()
@@ -587,6 +611,7 @@ class CoreService : VpnService() {
          * not let the service start now (from the background on Android 12
          * and later).
          */
+        @Synchronized
         fun turnOn(context: Context) {
             val intent = Intent(context, CoreService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -610,11 +635,15 @@ class CoreService : VpnService() {
         }
 
         /** Turns the VPN and the proxy off; the core keeps its API. */
+        @Synchronized
         fun turnOff(context: Context) {
-            stopTunnel()
-            if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
+            // Publish the off state before stopping Tun2Socks. Otherwise the
+            // periodic watchCountry task can see the core as still on while
+            // the packet processor is stopping and start it again.
             on = false
             connected = false
+            stopTunnel()
+            if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
             context.stopService(Intent(context, CoreService::class.java))
             QuickTile.refresh(context)
             ConnectWidget.updateAll(context)
@@ -632,6 +661,10 @@ class CoreService : VpnService() {
                 File(context.getExternalFilesDir(null), "import").takeIf { it.exists() }?.deleteRecursively()
             }
             try {
+                // Android extracts libaether.so into this app-private native library directory.
+                // The Go core receives the exact path; it does not search shared storage.
+                val aetherBinary = File(context.applicationInfo.nativeLibraryDir, "libaether.so")
+                mobile.Mobile.setAetherBinaryPath(if (aetherBinary.isFile) aetherBinary.absolutePath else "")
                 mobile.Mobile.start(dataDir(context).absolutePath, on)
             } catch (e: Exception) {
                 Log.e(TAG, "the core did not start", e)

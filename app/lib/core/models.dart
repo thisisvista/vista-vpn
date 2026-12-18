@@ -427,6 +427,62 @@ class ConnectionTest {
   final String exitError;
 }
 
+/// Sanitized WARP/Aether runtime state from `GET /api/status`.
+class WarpState {
+  WarpState.fromJson(Map<String, Object?> j)
+    : mode = _str(j['mode']),
+      state = _str(j['state']),
+      ready = _bool(j['ready']),
+      active = _bool(j['active']),
+      only = _str(j['mode']) == 'only',
+      sni = _str(j['sni']),
+      gateway = _str(j['gateway']),
+      exit = _str(j['exit']),
+      colo = _str(j['colo']),
+      latency = _str(j['latency']),
+      sniNames = [
+        for (final name in (j['sni_names'] as List<Object?>? ?? const []))
+          _str(name),
+      ];
+
+  final String mode;
+  final String state;
+  final bool ready;
+  final bool active;
+  /// WARP is selected as the sole route, without Mozilla locations.
+  final bool only;
+  final String sni;
+  /// The Aether gateway and WARP exit reported by the running engine.
+  final String gateway;
+  final String exit;
+  /// Cloudflare data-center code and measured tunnel latency.
+  final String colo;
+  final String latency;
+  final List<String> sniNames;
+}
+
+/// Result of a live Cloudflare trace through the active WARP tunnel.
+class WarpTest {
+  WarpTest.fromJson(Map<String, Object?> j)
+    : ok = _bool(j['ok']),
+      ms = _int(j['ms']),
+      ip = _str(j['ip']),
+      colo = _str(j['colo']),
+      country = _str(j['country']),
+      networkOperator = _str(j['network']),
+      networkCountry = _str(j['network_country']),
+      error = _str(j['error']);
+
+  final bool ok;
+  final int ms;
+  final String ip;
+  final String colo;
+  final String country;
+  final String networkOperator;
+  final String networkCountry;
+  final String error;
+}
+
 /// `GET /api/status`.
 class CoreStatus {
   CoreStatus.fromJson(Map<String, Object?> j)
@@ -480,6 +536,11 @@ class CoreStatus {
         final m? => TunState.fromJson(m),
         null => null,
       },
+      warp = switch (_mapOrNull(j['warp'])) {
+        final m? => WarpState.fromJson(m),
+        null => null,
+      },
+      warpAvailable = _bool(j['warp_available']),
       update = switch (_mapOrNull(j['update'])) {
         final m? => UpdateState.fromJson(m),
         null => null,
@@ -527,6 +588,8 @@ class CoreStatus {
   /// then its state.
   final bool tunSupported;
   final TunState? tun;
+  final WarpState? warp;
+  final bool warpAvailable;
 
   bool get tunMode => systemProxy == 'tun';
 
@@ -714,4 +777,33 @@ class BackupImported {
 
   final int added;
   final int updated;
+}
+
+
+/// Daily traffic history, separated into VPN and direct routing.
+class TrafficUsageBytes {
+  TrafficUsageBytes.fromJson(Map<String, Object?> j)
+    : up = _int(j['up']), down = _int(j['down']);
+  final int up;
+  final int down;
+  int get total => up + down;
+}
+
+class TrafficUsageDay {
+  TrafficUsageDay.fromJson(Map<String, Object?> j)
+    : date = _str(j['date']),
+      vpn = TrafficUsageBytes.fromJson(_map(j['vpn'])),
+      direct = TrafficUsageBytes.fromJson(_map(j['direct']));
+  final String date;
+  final TrafficUsageBytes vpn;
+  final TrafficUsageBytes direct;
+}
+
+class DataUsageHistory {
+  DataUsageHistory.fromJson(Map<String, Object?> j)
+    : days = [
+        for (final d in (j['days'] as List<Object?>? ?? const []))
+          if (d is Map<String, Object?>) TrafficUsageDay.fromJson(d),
+      ];
+  final List<TrafficUsageDay> days;
 }

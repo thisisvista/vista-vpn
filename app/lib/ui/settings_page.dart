@@ -14,11 +14,14 @@ import '../desktop/desktop_bridge.dart';
 import '../l10n/app_localizations.dart';
 import '../platform.dart';
 import 'bypass_apps_page.dart';
+import 'data_usage.dart';
 import 'connection_mode.dart';
 import 'format.dart';
 import 'port_dialog.dart';
 import 'relay_test_dialog.dart';
+import 'reset_settings.dart';
 import 'widgets.dart';
+import 'warp_logs_page.dart';
 
 /// The program file the user picks in the system's open dialog (title, the
 /// kind of file); tests replace it.
@@ -75,12 +78,15 @@ class SettingsPage extends StatefulWidget {
 enum SettingsSection {
   general,
   network,
+  warp,
   connection,
   relay,
   upstreamProxy,
+  edge,
   fragment,
   dns,
   routing,
+  usage,
   tun,
   advanced,
 }
@@ -111,12 +117,24 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       l.localeName.startsWith('fa') ? 'شبکه' : 'Network',
       [(SettingsSection.network, Icons.shield_outlined, 'Kill Switch')],
     ),
+  if (Platform.isAndroid)
+    (
+      'WARP',
+      [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
+    ),
   (
     l.sectionBypass,
     [
       (SettingsSection.relay, Icons.cloud_outlined, l.apiRelay),
       (SettingsSection.fragment, Icons.content_cut_rounded, l.tlsFragment),
       (SettingsSection.upstreamProxy, Icons.lan_outlined, l.upstreamProxy),
+      (SettingsSection.edge, Icons.alt_route_rounded, l.localeName.startsWith('fa') ? 'Edge سفارشی' : 'Custom Edge'),
+    ],
+  ),
+  (
+    l.groupApp,
+    [
+      (SettingsSection.usage, Icons.data_usage_rounded, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage'),
     ],
   ),
   // The app's port and the web dashboard: computers only.
@@ -412,11 +430,14 @@ class _SettingsPageState extends State<SettingsPage> {
               const LinearProgressIndicator()
             else
               switch (open) {
+                SettingsSection.warp => _warp(l),
                 SettingsSection.connection => _connection(l),
                 SettingsSection.relay => _bypass(l),
                 SettingsSection.upstreamProxy => _upstreamProxy(l),
+                SettingsSection.edge => _edge(l),
                 SettingsSection.fragment => _fragment(l),
                 SettingsSection.routing => _routing(l),
+                SettingsSection.usage => DataUsageView(core: _core),
                 SettingsSection.tun => _tun(l),
                 SettingsSection.dns => _dns(l),
                 _ => _advanced(l),
@@ -470,6 +491,366 @@ class _SettingsPageState extends State<SettingsPage> {
       ],
     ),
   );
+
+  Widget _warp(AppLocalizations l) {
+    return Panel(
+      title: 'WARP',
+      icon: Icons.public_rounded,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 8),
+            child: Text(
+              l.localeName.startsWith('fa')
+                  ? 'حالت اتصال WARP را انتخاب کن. حالت خودکار اول اتصال مستقیم را امتحان می‌کند و در صورت نیاز سراغ WARP می‌رود.'
+                  : 'Choose how WARP is used. Automatic tries Direct first and switches to WARP when needed.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: _Choice<String>(
+              icon: Icons.route_rounded,
+              title: l.localeName.startsWith('fa') ? 'حالت WARP' : 'WARP mode',
+              value: _str(['warp', 'mode']).isEmpty ? 'fallback' : _str(['warp', 'mode']),
+              onChanged: _saving
+                  ? null
+                  : (v) async {
+                      if (v == 'only') {
+                        final fa = l.localeName.startsWith('fa');
+                        final yes = await showDialog<bool>(
+                          context: context,
+                          builder: (context) => AlertDialog(
+                            icon: const Icon(Icons.warning_amber_rounded),
+                            title: Text(fa ? 'WARP فقط' : 'WARP only'),
+                            content: Text(
+                              fa
+                                  ? 'در این حالت، ترافیک TCP و UDP به‌طور پیش‌فرض از WARP عبور می‌کند و موزیلا استفاده نمی‌شود؛ قوانین Direct و Block همچنان اعمال می‌شوند. فقط وقتی فعالش کن که سرویس موزیلا در دسترس نیست.'
+                                  : 'By default, TCP and UDP traffic use WARP without Mozilla. Direct and Block rules still apply. Use it only when Mozilla is unreachable.',
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                child: Text(fa ? 'انصراف' : 'Cancel'),
+                              ),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(context, true),
+                                child: Text(fa ? 'فعال کن' : 'Enable'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (yes != true || !mounted) return;
+                      }
+                      await _save({['warp', 'mode']: v});
+                    },
+              options: [
+                ('fallback', l.localeName.startsWith('fa') ? 'خودکار (فقط هنگام نیاز)' : 'Automatic (only when needed)', null),
+                ('always', l.localeName.startsWith('fa') ? 'همیشه از طریق WARP' : 'Always through WARP', null),
+                ('only', l.localeName.startsWith('fa') ? 'فقط WARP (بدون موزیلا)' : 'WARP only (no Mozilla)', null),
+                ('off', l.localeName.startsWith('fa') ? 'خاموش' : 'Off', null),
+              ],
+            ),
+          ),
+          ExpansionTile(
+            tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+            title: Text(
+              l.localeName.startsWith('fa') ? 'تنظیمات پیشرفته WARP' : 'Advanced WARP settings',
+            ),
+            subtitle: Text(
+              l.localeName.startsWith('fa')
+                  ? 'اختیاری؛ حالت خودکار برای بیشتر شبکه‌ها مناسب است.'
+                  : 'Optional; automatic settings are recommended for most networks.',
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              _TextSetting(
+                label: 'SNI',
+                hint: l.localeName.startsWith('fa')
+                    ? 'نام میزبان برای اتصال TLS؛ خالی = خودکار'
+                    : 'TLS server name; empty = automatic',
+                value: _str(['warp', 'sni']),
+                onSave: (v) => _save({['warp', 'sni']: v.trim()}),
+              ),
+              // Arman's Auto mode is an empty override: the engine probes
+              // its ordered SNI candidates and remembers a working choice.
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ChoiceChip(
+                    label: Text(l.localeName.startsWith('fa') ? 'خودکار (Auto)' : 'Automatic (Auto)'),
+                    selected: _str(['warp', 'sni']).isEmpty,
+                    onSelected: _saving || _str(['warp', 'sni']).isEmpty
+                        ? null
+                        : (_) => _save({['warp', 'sni']: ''}),
+                  ),
+                  if ((_core.status?.warp?.sni ?? '').isNotEmpty)
+                    Chip(
+                      avatar: const Icon(Icons.check_circle, size: 16),
+                      label: Text(
+                        '${l.localeName.startsWith('fa') ? 'در حال استفاده' : 'In use'}: ${_core.status!.warp!.sni}',
+                      ),
+                    ),
+                ],
+              ),
+              if (_core.status?.warp?.sniNames case final names? when names.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: Text(
+                    l.localeName.startsWith('fa') ? 'SNIهای پیشنهادی آرمان' : 'Arman suggested SNI names',
+                    style: Theme.of(context).textTheme.labelMedium,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final name in names)
+                      FilterChip(
+                        label: Text(name),
+                        selected: _str(['warp', 'sni']) == name,
+                        onSelected: _saving ? null : (_) => _save({['warp', 'sni']: name}),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 12),
+              _TextSetting(
+                label: l.localeName.startsWith('fa') ? 'Endpoint (IP:Port)' : 'Endpoint (IP:Port)',
+                hint: l.localeName.startsWith('fa')
+                    ? 'دروازه مشخص؛ خالی = جست‌وجوی خودکار'
+                    : 'Specific gateway; empty = automatic discovery',
+                value: _str(['warp', 'endpoint']),
+                onSave: (v) => _save({['warp', 'endpoint']: v.trim()}),
+              ),
+              const SizedBox(height: 8),
+              _Choice<String>(
+                icon: Icons.swap_horiz_rounded,
+                title: l.localeName.startsWith('fa') ? 'نسخه IP' : 'IP version',
+                value: _str(['warp', 'ip']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'ip']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'خودکار' : 'Automatic', null),
+                  ('v4', 'IPv4', null),
+                  ('v6', 'IPv6', null),
+                  ('both', l.localeName.startsWith('fa') ? 'هر دو' : 'Both', null),
+                ],
+              ),
+              _Choice<String>(
+                icon: Icons.fingerprint_rounded,
+                title: l.localeName.startsWith('fa') ? 'اثر انگشت TLS' : 'TLS fingerprint',
+                value: _str(['warp', 'fingerprint']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'fingerprint']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'پیش‌فرض موتور' : 'Engine default', null),
+                  ('chrome', 'Chrome', null),
+                  ('firefox', 'Firefox', null),
+                ],
+              ),
+              _Choice<String>(
+                icon: Icons.alt_route_rounded,
+                title: l.localeName.startsWith('fa') ? 'روش اتصال به دروازه' : 'Gateway connection way',
+                value: _str(['warp', 'way']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'way']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'خودکار' : 'Auto', null),
+                  ('sni', 'SNI', null),
+                  ('plain', 'Plain', null),
+                  ('fragment', 'Fragment', null),
+                  ('fragment-fine', l.localeName.startsWith('fa') ? 'Fragment دقیق (کند)' : 'Fine fragment (slow)', null),
+                ],
+              ),
+              _Choice<String>(
+                icon: Icons.speed_rounded,
+                title: l.localeName.startsWith('fa') ? 'روش جست‌وجو' : 'Gateway scan',
+                value: _str(['warp', 'scan']),
+                onChanged: _saving ? null : (v) => _save({['warp', 'scan']: v}),
+                options: [
+                  ('', l.localeName.startsWith('fa') ? 'پیش‌فرض' : 'Default', null),
+                  ('turbo', 'Turbo', null),
+                  ('balanced', 'Balanced', null),
+                  ('thorough', 'Thorough', null),
+                  ('verified', 'Verified', null),
+                  ('ironclad', 'Ironclad', null),
+                ],
+              ),
+              _TextSetting(
+                label: 'MTU',
+                hint: l.localeName.startsWith('fa') ? 'پیش‌فرض ۱۲۸۰؛ مقدار خالی یا صفر = ۱۲۸۰' : 'Default 1280; empty or 0 = 1280',
+                value: (_get(['warp', 'mtu'])?.toString() ?? '1280'),
+                validator: (v) {
+                  if (v.trim().isEmpty || v.trim() == '0') return null;
+                  final n = int.tryParse(v.trim());
+                  return n != null && n >= 576 && n <= 1500
+                      ? null
+                      : (l.localeName.startsWith('fa')
+                          ? 'مقدار باید بین ۵۷۶ تا ۱۵۰۰ باشد.'
+                          : 'Enter a value from 576 to 1500.');
+                },
+                onSave: (v) => _save({['warp', 'mtu']: int.tryParse(v.trim()) ?? 0}),
+              ),
+              _Choice<String>(
+                icon: Icons.network_check_rounded,
+                title: l.localeName.startsWith('fa') ? 'انتقال WARP' : 'WARP transport',
+                value: _str(['warp', 'transport']),
+                onChanged: _saving
+                    ? null
+                    : (v) => _save({
+                        ['warp', 'transport']: v,
+                        ['warp', 'noize']: v == 'h3' ? _str(['warp', 'noize']) : '',
+                      }),
+                options: [
+                  ('', 'Default (HTTP/2)', null),
+                  ('h2', 'HTTP/2', null),
+                  ('h3', 'HTTP/3', null),
+                ],
+              ),
+              if (_str(['warp', 'transport']) == 'h3')
+                _Choice<String>(
+                  icon: Icons.tune_rounded,
+                  title: 'QUIC Noize',
+                  value: _str(['warp', 'noize']),
+                  onChanged: _saving ? null : (v) => _save({['warp', 'noize']: v}),
+                  options: [
+                    ('', 'Default', null),
+                    ('off', 'Off', null),
+                    ('light', 'Light', null),
+                    ('firewall', 'Firewall', null),
+                    ('balanced', 'Balanced', null),
+                    ('gfw', 'GFW', null),
+                    ('aggressive', 'Aggressive', null),
+                  ],
+                ),
+            ],
+          ),
+          if (_core.status?.warp case final warp?) ...[
+            Padding(
+              padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 8),
+              child: Row(
+                children: [
+                  Icon(
+                    warp.state == 'active'
+                        ? Icons.check_circle_rounded
+                        : warp.state == 'error'
+                        ? Icons.error_outline_rounded
+                        : (warp.state == 'starting' || warp.state == 'connecting')
+                        ? Icons.sync_rounded
+                        : Icons.info_outline_rounded,
+                    size: 18,
+                    color: warp.state == 'error'
+                        ? Theme.of(context).colorScheme.error
+                        : warp.state == 'active'
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      l.localeName.startsWith('fa')
+                          ? switch (warp.state) {
+                              'starting' => 'در حال آماده‌سازی WARP…',
+                              'connecting' => 'تونل WARP در حال برقراری اتصاله…',
+                              'ready' => warp.mode == 'only'
+                                  ? 'WARP آماده است؛ ترافیک پیش‌فرض TCP و UDP از این مسیر عبور می‌کند.'
+                                  : warp.mode == 'always'
+                                  ? 'WARP آماده است؛ اتصال موزیلا از مسیر WARP انجام می‌شود.'
+                                  : 'WARP آماده است؛ اتصال مستقیم هنوز در اولویته.',
+                              'active' => warp.mode == 'only'
+                                  ? 'اتصال فقط از مسیر WARP فعاله؛ ترافیک پیش‌فرض TCP و UDP از این مسیر عبور می‌کنه.'
+                                  : warp.mode == 'always'
+                                  ? 'اتصال موزیلا از مسیر WARP فعاله.'
+                                  : 'اتصال از مسیر WARP فعاله.',
+                              'error' => warp.mode == 'fallback'
+                                  ? 'آماده‌سازی WARP ناموفق بود؛ اتصال مستقیم همچنان امتحان می‌شه.'
+                                  : 'آماده‌سازی WARP ناموفق بود؛ اتصال برقرار نمی‌شود.',
+                              _ => 'WARP هنوز شروع نشده است.',
+                            }
+                          : switch (warp.state) {
+                              'starting' => 'Preparing WARP…',
+                              'connecting' => 'WARP tunnel is connecting…',
+                              'ready' => warp.mode == 'only'
+                                  ? 'WARP is ready; default TCP and UDP traffic use this route.'
+                                  : warp.mode == 'always'
+                                  ? 'WARP is ready; Mozilla connections use WARP.'
+                                  : 'WARP is ready; Direct remains preferred.',
+                              'active' => warp.mode == 'only'
+                                  ? 'WARP-only is active; default TCP and UDP traffic use WARP.'
+                                  : warp.mode == 'always'
+                                  ? 'Mozilla connections are using WARP.'
+                                  : 'WARP route is active.',
+                              'error' => warp.mode == 'fallback'
+                                  ? 'WARP could not start; Direct is still attempted.'
+                                  : 'WARP could not start; the connection is unavailable.',
+                              _ => 'WARP has not started yet.',
+                            },
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            for (final (label, value) in <(String, String)>[
+              ('SNI', warp.sni),
+              (
+                l.localeName.startsWith('fa') ? 'درگاه WARP' : 'WARP gateway',
+                warp.gateway,
+              ),
+              (
+                l.localeName.startsWith('fa') ? 'خروجی WARP' : 'WARP exit',
+                warp.exit,
+              ),
+              (
+                l.localeName.startsWith('fa') ? 'مرکز دادهٔ Cloudflare' : 'Cloudflare colo',
+                warp.colo,
+              ),
+              (
+                l.localeName.startsWith('fa') ? 'تأخیر تونل' : 'Tunnel latency',
+                warp.latency,
+              ),
+            ])
+              if (value.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 6),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      '$label: $value',
+                      textDirection: TextDirection.ltr,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ),
+                ),
+          ],
+          if (_core.status?.warp case final warp? when warp.ready || warp.active)
+            _WarpTest(core: _core),
+          const Divider(height: 1),
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            leading: const Icon(Icons.receipt_long_rounded),
+            title: Text(
+              l.localeName.startsWith('fa') ? 'لاگ زندهٔ WARP' : 'Live WARP logs',
+            ),
+            subtitle: Text(
+              l.localeName.startsWith('fa')
+                  ? 'مشاهدهٔ تلاش‌های اتصال، اسکن دروازه‌ها و خطاهای Aether'
+                  : 'Gateway scans, connection attempts and Aether errors',
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => WarpLogsPage(core: _core),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _general(AppLocalizations l, AppSettings s) => Panel(
     title: l.sectionGeneral,
@@ -566,6 +947,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
             ),
           ),
+        const Divider(height: 1),
+        ResetSettingsTile(core: _core, onReset: _load),
       ],
     ),
   );
@@ -825,6 +1208,13 @@ class _SettingsPageState extends State<SettingsPage> {
     username: _str(['network', 'upstream_proxy_username']),
     password: _str(['network', 'upstream_proxy_password']),
     ownListen: _str(['proxy', 'listen']),
+    onTest: (address, username, password) => _core.call(
+      (api) => api.upstreamProxyTest(
+        address: address,
+        username: username,
+        password: password,
+      ),
+    ),
     onSave: (enabled, address, username, password) => _save({
       ['network', 'upstream_proxy_enabled']: enabled,
       ['network', 'upstream_proxy']: address,
@@ -835,6 +1225,73 @@ class _SettingsPageState extends State<SettingsPage> {
       ['network', 'upstream_proxy_enabled']: false,
     }),
   );
+
+  /// Custom routing to a known edge, plus automatic per-network spare discovery.
+  Widget _edge(AppLocalizations l) {
+    final fa = l.localeName.startsWith('fa');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Panel(
+          title: fa ? 'Edge سفارشی' : 'Custom Edge',
+          icon: Icons.alt_route_rounded,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 12),
+                child: Text(
+                  fa
+                      ? 'اگر یک IP یا بازهٔ CIDR مشخص برای سرور پیشنهادی موزیلا داری، اینجا وارد کن. نام اصلی سرور برای SNI و بررسی گواهی TLS حفظ می‌شود.'
+                      : 'Enter a known IP address or CIDR range for Mozilla’s recommended server. The original hostname remains in use for TLS SNI and certificate verification.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 16),
+                child: _TextSetting(
+                  label: fa ? 'IP یا CIDR' : 'IP address or CIDR',
+                  hint: '23.235.42.141  •  23.235.42.0/24',
+                  value: _str(['network', 'edge']),
+                  validator: (raw) {
+                    final value = raw.trim();
+                    if (value.isEmpty) return null;
+                    final parts = value.split('/');
+                    if (parts.length > 2) return fa ? 'IP یا CIDR معتبر نیست' : 'Enter a valid IP or CIDR range';
+                    final address = InternetAddress.tryParse(parts.first);
+                    if (address == null) return fa ? 'IP معتبر نیست' : 'Enter a valid IP address';
+                    if (parts.length == 1) return null;
+                    final prefix = int.tryParse(parts.last);
+                    final maxBits = address.type == InternetAddressType.IPv4 ? 32 : 128;
+                    return prefix != null && prefix >= 0 && prefix <= maxBits
+                        ? null
+                        : (fa ? 'طول پیشوند CIDR معتبر نیست' : 'Invalid CIDR prefix length');
+                  },
+                  onSave: (value) => _save({
+                    ['network', 'edge']: value.trim(),
+                  }),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Panel(
+          title: fa ? 'Spare Edge خودکار' : 'Automatic Spare Edge',
+          icon: Icons.autorenew_rounded,
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(16, 8, 16, 16),
+            child: Text(
+              fa
+                  ? 'اگر آدرس اصلی سرور پاسخ ندهد، ویستا در پس‌زمینه چند آدرس جایگزین را بررسی می‌کند. فقط آدرس‌هایی ذخیره می‌شوند که هم TLS معتبر و هم تبادل واقعی HTTP/2 را با موفقیت بگذرانند. نتیجه‌ها جداگانه برای هر شبکه نگهداری می‌شوند.'
+                  : 'When the server’s own address fails, Vista checks a bounded set of spare addresses in the background. It saves only addresses that pass both verified TLS and a real HTTP/2 data round trip. Results are kept separately for each network.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 
   /// How the TLS connections to Mozilla and the relay start, for a network
   /// that filters by server name (network.hello_split).
@@ -994,6 +1451,8 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ),
         const SizedBox(height: 16),
+        _routingWarp(l),
+        const SizedBox(height: 16),
         Panel(
           title: l.routingLists,
           icon: Icons.public_rounded,
@@ -1012,6 +1471,99 @@ class _SettingsPageState extends State<SettingsPage> {
           title: l.testDestination,
           icon: Icons.science_outlined,
           child: _DestinationTest(core: _core),
+        ),
+      ],
+    );
+  }
+
+
+  /// Service and custom destination routing through WARP alone, and
+  /// destinations that must always stay on Mozilla's proxy.
+  Widget _routingWarp(AppLocalizations l) {
+    final fa = l.localeName.startsWith('fa');
+    const serviceIds = ['telegram', 'instagram', 'whatsapp', 'youtube'];
+    final services = _list(['routing', 'warp_services']);
+    String serviceName(String id) => switch (id) {
+      'telegram' => 'Telegram',
+      'instagram' => 'Instagram',
+      'whatsapp' => 'WhatsApp',
+      _ => 'YouTube',
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Panel(
+          title: fa ? 'مسیردهی از طریق WARP' : 'Route through WARP',
+          icon: Icons.public_rounded,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                fa
+                    ? 'این سرویس‌ها هنگام فعال بودن تونل WARP مستقیماً از خروجی WARP عبور می‌کنند و از پراکسی موزیلا رد نمی‌شوند.'
+                    : 'When the WARP tunnel is active, selected services use WARP directly instead of Mozilla.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final id in serviceIds)
+                    FilterChip(
+                      label: Text(serviceName(id)),
+                      selected: services.contains(id),
+                      onSelected: _saving
+                          ? null
+                          : (on) => _save({
+                              ['routing', 'warp_services']: [
+                                for (final service in serviceIds)
+                                  if (service == id ? on : services.contains(service)) service,
+                              ],
+                            }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              _TextSetting(
+                label: fa ? 'قوانین سفارشی WARP' : 'Custom WARP rules',
+                hint: fa
+                    ? 'هر دامنه یا IP در یک خط؛ نمونه: domain:example.com'
+                    : 'One domain or IP rule per line; e.g. domain:example.com',
+                value: _list(['routing', 'warp']).join('\n'),
+                multiline: true,
+                onSave: (v) => _save({['routing', 'warp']: _lines(v)}),
+              ),
+              const Divider(height: 24),
+              _Row(
+                icon: Icons.swap_horiz_rounded,
+                label: fa ? 'پورت‌های خارج از پوشش موزیلا' : 'Other ports through WARP',
+                value: fa
+                    ? 'تماس، بازی، ایمیل و پورت‌های دیگر'
+                    : 'Calls, games, email and other non-Mozilla ports',
+                child: Switch(
+                  value: _get(['routing', 'warp_other_ports']) != false,
+                  onChanged: _saving
+                      ? null
+                      : (v) => _save({['routing', 'warp_other_ports']: v}),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 16),
+        Panel(
+          title: fa ? 'همیشه از پراکسی موزیلا' : 'Always through Mozilla proxy',
+          icon: Icons.lock_outline_rounded,
+          child: _TextSetting(
+            label: fa ? 'قوانین پراکسی' : 'Always-proxy rules',
+            hint: fa
+                ? 'این قوانین بر قوانین مستقیم و WARP اولویت دارند.'
+                : 'These rules take priority over Direct and WARP rules.',
+            value: _list(['routing', 'proxy']).join('\n'),
+            multiline: true,
+            onSave: (v) => _save({['routing', 'proxy']: _lines(v)}),
+          ),
         ),
       ],
     );
@@ -2150,6 +2702,7 @@ class _UpstreamProxy extends StatefulWidget {
     required this.ownListen,
     required this.onSave,
     required this.onTurnOff,
+    required this.onTest,
   });
 
   /// network.upstream_proxy_enabled.
@@ -2171,6 +2724,14 @@ class _UpstreamProxy extends StatefulWidget {
   onSave;
   final Future<void> Function() onTurnOff;
 
+  /// Tests the proxy as the form holds it.
+  final Future<UpstreamTest> Function(
+    String address,
+    String username,
+    String password,
+  )
+  onTest;
+
   @override
   State<_UpstreamProxy> createState() => _UpstreamProxyState();
 }
@@ -2186,6 +2747,10 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
   late final _pass = TextEditingController(text: widget.password);
   bool _show = false;
   bool _saving = false;
+  bool _testing = false;
+  UpstreamTest? _test;
+  String _testError = '';
+
   String? _hostError;
   String? _portError;
   String? _loginError;
@@ -2271,6 +2836,38 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
     if (mounted) setState(() => _saving = false);
   }
 
+  /// Tests the proxy as the fields hold it, saved or not.
+  Future<void> _runTest() async {
+    final l = AppLocalizations.of(context);
+    final (host, withHost) = splitAddress(_host.text);
+    final port = withHost.isNotEmpty ? withHost : _port.text;
+    final number = int.tryParse(port);
+    if (host.isEmpty || number == null || number < 1 || number > 65535) {
+      setState(() {
+        _hostError = host.isEmpty ? l.upstreamProxyInvalid : null;
+        _portError = host.isEmpty ? null : l.upstreamProxyInvalidPort;
+      });
+      return;
+    }
+    setState(() {
+      _testing = true;
+      _test = null;
+      _testError = '';
+    });
+    try {
+      final result = await widget.onTest(
+        joinAddress(host, port),
+        _user.text.trim(),
+        _pass.text.trim(),
+      );
+      if (mounted) setState(() => _test = result);
+    } catch (e) {
+      if (mounted) setState(() => _testError = '$e');
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+  }
+
   Future<void> _toggle(bool on) async {
     if (on) return _submit(turnOn: true);
     setState(() {
@@ -2335,7 +2932,7 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
                       FilteringTextInputFormatter.deny(RegExp(r'\s')),
                     ],
                     decoration: InputDecoration(
-                      labelText: l.upstreamProxyAddress,
+                      labelText: (l.localeName.startsWith('fa') ? 'آدرس پروکسی' : 'Proxy address'),
                       hintText: '127.0.0.1',
                       hintStyle: example,
                       floatingLabelBehavior: FloatingLabelBehavior.always,
@@ -2410,20 +3007,157 @@ class _UpstreamProxyState extends State<_UpstreamProxy> {
               onSubmitted: (_) => _submit(),
             ),
             const SizedBox(height: 12),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: _saving
-                  ? const SizedBox.square(
-                      dimension: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : FilledButton(
-                      onPressed: _dirty ? _submit : null,
-                      child: Text(l.save),
-                    ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _testing ? null : _runTest,
+                  icon: _testing
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.network_check_rounded, size: 18),
+                  label: Text((l.localeName.startsWith('fa') ? 'آزمایش پروکسی' : 'Test proxy')),
+                ),
+                const SizedBox(width: 8),
+                _saving
+                    ? const SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : FilledButton(
+                        onPressed: _dirty ? _submit : null,
+                        child: Text(l.save),
+                      ),
+              ],
             ),
+            if (_test case final test?) ...[
+              const SizedBox(height: 12),
+              _UpstreamTestCard(test: test),
+            ] else if (_testError.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                _testError,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// The upstream proxy test's result: what the proxy speaks, where its
+/// traffic leaves (flag, country, address), and how fast; or that nothing
+/// came back, with why in a few words.
+class _UpstreamTestCard extends StatelessWidget {
+  const _UpstreamTestCard({required this.test});
+
+  final UpstreamTest test;
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final color = test.ok ? Colors.green.shade600 : scheme.error;
+    final title = test.ok
+        ? (l.localeName.startsWith('fa') ? 'پروکسی با موفقیت کار می‌کند' : 'Proxy is working')
+        : test.stage == 'address'
+        ? l.upstreamProxyInvalid
+        : (l.localeName.startsWith('fa') ? 'پروکسی پاسخ نداد' : 'Proxy did not respond');
+    // The protocols' own names, the same in every language.
+    final kinds = [
+      for (final k in test.kinds) k == 'http' ? 'HTTP' : 'SOCKS5',
+    ].join(' · ');
+    final facts = <(IconData, String)>[
+      if (kinds.isNotEmpty) (Icons.lan_outlined, kinds),
+      if (test.ip.isNotEmpty) (Icons.public_rounded, ltr(test.ip)),
+      if (test.ms > 0) (Icons.speed_rounded, l.milliseconds(test.ms)),
+    ];
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (test.ok && test.country.length == 2) ...[
+            CountryFlag(code: test.country, width: 40),
+            const SizedBox(width: 12),
+          ],
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      test.ok
+                          ? Icons.check_circle_rounded
+                          : Icons.error_outline_rounded,
+                      size: 18,
+                      color: color,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: color,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (test.ok && test.country.length == 2) ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    countryName(l, test.country),
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+                if (test.ok && facts.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 12,
+                    runSpacing: 4,
+                    children: [
+                      for (final (icon, text) in facts)
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(icon, size: 14, color: scheme.onSurfaceVariant),
+                            const SizedBox(width: 4),
+                            Text(text, style: theme.textTheme.bodySmall),
+                          ],
+                        ),
+                    ],
+                  ),
+                ],
+                // Why, in the core's few English words.
+                if (!test.ok && test.error.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    test.error,
+                    textDirection: TextDirection.ltr,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2991,6 +3725,110 @@ class _DnsResultRow extends StatelessWidget {
                 color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// A one-tap live check that verifies traffic really exits through WARP.
+class _WarpTest extends StatefulWidget {
+  const _WarpTest({required this.core});
+
+  final CoreController core;
+
+  @override
+  State<_WarpTest> createState() => _WarpTestState();
+}
+
+class _WarpTestState extends State<_WarpTest> {
+  bool _testing = false;
+  WarpTest? _result;
+  String _error = '';
+
+  Future<void> _run() async {
+    setState(() {
+      _testing = true;
+      _result = null;
+      _error = '';
+    });
+    try {
+      final result = await widget.core.call((api) => api.warpTest());
+      if (!mounted) return;
+      setState(() {
+        _result = result.ok ? result : null;
+        _error = result.ok ? '' : result.error;
+      });
+    } catch (error) {
+      if (mounted) setState(() => _error = '$error');
+    } finally {
+      if (mounted) setState(() => _testing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fa = AppLocalizations.of(context).localeName.startsWith('fa');
+    final result = _result;
+    return Padding(
+      padding: const EdgeInsetsDirectional.fromSTEB(16, 4, 16, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OutlinedButton.icon(
+            onPressed: _testing ? null : _run,
+            icon: _testing
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.speed_rounded),
+            label: Text(
+              _testing
+                  ? (fa ? 'در حال تست مسیر WARP…' : 'Testing WARP route…')
+                  : (fa ? 'تست واقعی اتصال WARP' : 'Test WARP connection'),
+            ),
+          ),
+          if (result != null || _error.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: result != null
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          fa ? 'اتصال WARP تأیید شد' : 'WARP connection verified',
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Text([
+                          if (result.networkOperator.isNotEmpty)
+                            "${fa ? 'شبکه' : 'Network'}: ${result.networkOperator}${result.networkCountry.isNotEmpty ? ' · ${result.networkCountry}' : ''}",
+                          if (result.ms > 0) '${result.ms} ms',
+                          if (result.country.isNotEmpty) result.country,
+                          if (result.colo.isNotEmpty) 'Cloudflare ${result.colo}',
+                          if (result.ip.isNotEmpty) result.ip,
+                        ].join(' · ')),
+                      ],
+                    )
+                  : Text(
+                      _error.isEmpty
+                          ? (fa ? 'تست WARP ناموفق بود.' : 'WARP test failed.')
+                          : _error,
+                      style: TextStyle(color: Theme.of(context).colorScheme.error),
+                    ),
+            ),
+          ],
         ],
       ),
     );

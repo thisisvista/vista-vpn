@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -113,6 +114,8 @@ type AccountView struct {
 	DeviceRegistered bool `json:"device_registered"`
 }
 
+const WarpLocation = "warp"
+
 type StatusView struct {
 	State engineState `json:"state"`
 	Proxy *proxyView  `json:"proxy,omitempty"`
@@ -162,7 +165,9 @@ type StatusView struct {
 	// TunSupported: system_proxy.mode can be "tun" (the desktop app's
 	// core on Windows); Tun is then the TUN mode's state.
 	TunSupported bool       `json:"tun_supported,omitempty"`
-	Tun          *TunStatus `json:"tun,omitempty"`
+	Tun          *TunStatus  `json:"tun,omitempty"`
+	Warp         *WarpStatus `json:"warp,omitempty"`
+	WarpAvailable bool       `json:"warp_available"`
 	// Update is the desktop app's update (update.go), when this copy
 	// updates itself.
 	Update *update.Status `json:"update,omitempty"`
@@ -212,6 +217,10 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	view.ConnectPending = d.connectAttempt != nil
 	view.ConnectFailure = d.connectFailure
 	view.Selection = cfg.Proxy.Country
+	view.WarpAvailable = d.aetherBinaryPath != ""
+	if d.warpChosen.Load() || cfg.Warp.Mode == config.WarpModeOnly || (d.engine != nil && d.engine.warpOnly) {
+		view.Selection = WarpLocation
+	}
 	view.NetworkChangedAt = d.networkChangedAt
 	view.NoNetwork = netstate.ReportedDown()
 	view.UpstreamProxy = cfg.Network.UpstreamProxyInUse()
@@ -239,6 +248,7 @@ func (d *Daemon) StatusView() (StatusView, error) {
 	}
 	d.mu.Unlock()
 
+	view.Warp = d.warpStatus(cfg.Warp.Mode, engine)
 	if engine != nil {
 		if controller := engine.currentController(); controller != nil {
 			status := controller.CurrentStatus("")
@@ -493,6 +503,18 @@ func (s *dashboardServer) handleSettingsGet(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusOK, settingsView{Config: cfg, LoginRequired: required, DataDir: s.d.paths.Dir, ProgramDir: config.ProgramDir()})
 }
 
+// handleSettingsReset restores connection-related settings while preserving
+// accounts, location, user routing rules, local proxy credentials, and app setup.
+func (s *dashboardServer) handleSettingsReset(w http.ResponseWriter, _ *http.Request) {
+	change, err := s.d.updateSettings(config.ResetConnection(s.d.config()), nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	logx.Info("connection settings reset to defaults")
+	writeJSON(w, http.StatusOK, map[string]bool{"saved": true, "proxy_restarted": change.restartEngine})
+}
+
 func (s *dashboardServer) handleSettingsPut(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Config            config.Config `json:"config"`
@@ -562,22 +584,61 @@ func (s *dashboardServer) handleLocations(w http.ResponseWriter, r *http.Request
 	writeJSON(w, http.StatusOK, map[string]any{"locations": out, "pinged_at": pingedAt, "firefox_version": s.d.knownFirefoxVersion()})
 }
 
-// handleLocationPing measures every location's latency; the result is
-// sorted by latency and kept for GET /locations.
+// handleLocationPing measures location latency. With stream=true it sends
+// newline-delimited JSON progress records and cancels the probes if the client
+// closes the connection.
 func (s *dashboardServer) handleLocationPing(w http.ResponseWriter, r *http.Request) {
 	var in struct {
-		// Codes limits the test to these locations (the dashboard's tab).
-		Codes []string `json:"codes"`
+		Codes  []string `json:"codes"`
+		Fresh  bool     `json:"fresh"`
+		Stream bool     `json:"stream"`
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	pings, pingedAt, err := s.d.PingAll(r.Context(), in.Codes)
-	if err != nil {
-		writeError(w, http.StatusConflict, err.Error())
-		return
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
+
+	var (
+		progress PingProgress
+		started  bool
+	)
+	encoder := json.NewEncoder(w)
+	emit := func(v any) {
+		if !started {
+			w.Header().Set("Content-Type", "application/x-ndjson")
+			w.Header().Set("Cache-Control", "no-store")
+			w.Header().Set("X-Accel-Buffering", "no")
+			started = true
+		}
+		if encoder.Encode(v) != nil {
+			cancel()
+			return
+		}
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"locations": pings, "pinged_at": pingedAt, "target": proxy.PingTarget})
+	if in.Stream {
+		progress.Start = func(codes []string) {
+			emit(map[string]any{"type": "start", "codes": codes})
+		}
+		progress.Update = func(p proxy.LocationPing) {
+			emit(map[string]any{"type": "location", "location": p})
+		}
+	}
+	pings, pingedAt, err := s.d.PingAllWithProgress(ctx, in.Codes, in.Fresh, progress)
+	result := map[string]any{"locations": pings, "pinged_at": pingedAt, "target": proxy.PingTarget}
+	switch {
+	case err != nil && !started:
+		writeError(w, http.StatusConflict, err.Error())
+	case err != nil:
+		emit(map[string]any{"type": "error", "error": err.Error()})
+	case in.Stream:
+		emit(map[string]any{"type": "result", "result": result})
+	default:
+		writeJSON(w, http.StatusOK, result)
+	}
 }
 
 func (s *dashboardServer) handleConnectionTest(w http.ResponseWriter, r *http.Request) {
@@ -723,6 +784,7 @@ func (d *Daemon) runConnectionTest(engine *proxyEngine, controller *proxy.Contro
 		return result
 	}
 	logx.Info("connection test passed reason=%s total_ms=%d tunnel_ms=%d ipv4=%s ipv6=%s place=%q", why, result.TotalMS, result.TunnelMS, result.ExitIPv4, result.ExitIPv6, exit.Place())
+	go d.provisionWarp()
 	if selected, _ := engine.selection(); selected.CountryCode != "" && exit.CountryCode != "" && !strings.EqualFold(selected.CountryCode, exit.CountryCode) && !selected.IsRecommended() {
 		code := selected.CountryCode
 		logx.Warn("public IP country differs from the selected location configured_country_code=%s public_ip_country_code=%s", code, exit.CountryCode)
@@ -873,20 +935,41 @@ func (s *dashboardServer) handleSetLocation(w http.ResponseWriter, r *http.Reque
 // A given-up connect's failure (connect_failure) was about the location
 // before, so another location clears it.
 func (d *Daemon) SetLocation(country string) error {
+	country = strings.TrimSpace(country)
+	if strings.EqualFold(country, WarpLocation) {
+		if d.aetherBinaryPath == "" {
+			return errors.New("the WARP engine is not part of this build")
+		}
+		if !d.warpChosen.Swap(true) {
+			d.mu.Lock()
+			d.connectFailure = ""
+			d.mu.Unlock()
+			d.RequestRestart()
+		}
+		return nil
+	}
+
+	wasWarpChosen := d.warpChosen.Swap(false)
 	prev := d.config()
 	cfg := prev
-	cfg.Proxy.Country = strings.TrimSpace(country)
+	cfg.Proxy.Country = country
 	if strings.EqualFold(cfg.Proxy.Country, serverlist.RecommendedCountryCode) {
 		cfg.Proxy.Country = ""
 	}
 	cfg.Proxy.Server = ""
 	if _, err := d.updateSettings(cfg, nil); err != nil {
+		if wasWarpChosen {
+			d.warpChosen.Store(true)
+		}
 		return err
 	}
-	if cfg.Proxy != prev.Proxy {
+	if cfg.Proxy != prev.Proxy || wasWarpChosen {
 		d.mu.Lock()
 		d.connectFailure = ""
 		d.mu.Unlock()
+		if wasWarpChosen && cfg.Proxy == prev.Proxy {
+			d.RequestRestart()
+		}
 	}
 	return nil
 }

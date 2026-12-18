@@ -26,7 +26,7 @@ import (
 )
 
 // CurrentVersion is the config schema version written by this build.
-const CurrentVersion = 2
+const CurrentVersion = 3
 
 // FileName is the config file name inside the data directory.
 const FileName = "config.json"
@@ -68,6 +68,7 @@ type Config struct {
 	Accounts  Accounts  `json:"accounts"`
 	Dashboard Dashboard `json:"dashboard"`
 	Network   Network   `json:"network"`
+	Warp      Warp      `json:"warp"`
 	DNS       DNS       `json:"dns"`
 	Routing   Routing   `json:"routing"`
 	// SystemProxy is separate from Proxy so that switching it does not
@@ -178,6 +179,16 @@ type Routing struct {
 	// Block wins. Direct holds the region's presets and the user's rules.
 	Direct []string `json:"direct"`
 	Block  []string `json:"block"`
+	// Proxy rules always stay on Mozilla's proxy and take precedence over
+	// Direct, Block, and WARP rules.
+	Proxy []string `json:"proxy,omitempty"`
+	// WarpServices selects built-in services routed through WARP alone.
+	WarpServices []string `json:"warp_services,omitempty"`
+	// Warp contains additional user-defined WARP-only rules.
+	Warp []string `json:"warp,omitempty"`
+	// WarpOtherPorts sends destinations on ports Mozilla does not carry
+	// through WARP while its route is active.
+	WarpOtherPorts bool `json:"warp_other_ports,omitempty"`
 	// ResolveDomains looks up names that no domain rule matched to apply
 	// the IP rules to them (a DNS query per new name, outside the proxy).
 	ResolveDomains bool `json:"resolve_domains"`
@@ -186,6 +197,26 @@ type Routing struct {
 	GeoSiteURL     string   `json:"geosite_url"`
 	GeoIPURL       string   `json:"geoip_url"`
 	UpdateInterval Duration `json:"update_interval"`
+}
+
+// WarpServiceRules are the routing rules for built-in services sent through WARP alone.
+var WarpServiceRules = map[string][]string{
+	"telegram":  {"geosite:telegram", "geoip:telegram"},
+	"instagram": {"geosite:instagram", "domain:fbcdn.net", "domain:fbsbx.com"},
+	"whatsapp":  {"geosite:whatsapp"},
+	"youtube":   {"geosite:youtube"},
+}
+
+// DefaultWarpServices are the built-in services offered for WARP-only routing.
+var DefaultWarpServices = []string{"telegram", "instagram", "whatsapp", "youtube"}
+
+// WarpRules combines the selected service presets and user-defined WARP rules.
+func (r Routing) WarpRules() []string {
+	var rules []string
+	for _, name := range r.WarpServices {
+		rules = append(rules, WarpServiceRules[name]...)
+	}
+	return append(rules, r.Warp...)
 }
 
 // Proxy configures the local SOCKS5 listener and the upstream location.
@@ -281,6 +312,8 @@ type Network struct {
 	// "off" (or empty: whole), "first-byte", "sni" (cut inside the name), or
 	// "record" (two TLS records, cut inside the name).
 	HelloSplit string `json:"hello_split"`
+	// Edge replaces the recommended Mozilla server address with an IP or CIDR; TLS still verifies the original hostname.
+	Edge string `json:"edge,omitempty"`
 	// UpstreamProxy, when set, is the host:port of the user's own SOCKS5 proxy,
 	// such as a v2ray client on this device: every connection to Mozilla and to
 	// the control plane goes through it, with the names resolved there, for a
@@ -299,6 +332,89 @@ type Network struct {
 // itself: Mozilla's Fastly proxy servers and the account, Guardian, and
 // server-list APIs. Names that SOCKS clients send are resolved by Mozilla's
 // exit, not here.
+// Warp selects the Aether-backed upstream mode. Android defaults to Direct-first automatic fallback.
+type Warp struct {
+	Mode        string `json:"mode"`
+	SNI         string `json:"sni,omitempty"`
+	IP          string `json:"ip,omitempty"`
+	Endpoint    string `json:"endpoint,omitempty"`
+	Scan        string `json:"scan,omitempty"`
+	MTU         int    `json:"mtu,omitempty"`
+	Transport   string `json:"transport,omitempty"`
+	Noize       string `json:"noize,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	Way         string `json:"way,omitempty"`
+}
+
+const (
+	WarpModeOff      = "off"
+	WarpModeFallback = "fallback"
+	WarpModeAlways   = "always"
+	WarpModeOnly     = "only"
+)
+
+// ValidateWarpOptions checks the Aether settings that can be safely
+// applied to Vista's WARP sidecar. Empty values leave the engine defaults.
+func ValidateWarpOptions(w Warp) error {
+	if w.SNI != "" {
+		if len(w.SNI) > 253 || strings.ContainsAny(w.SNI, " /\\:\t\r\n\x00") {
+			return errors.New("sni must be a DNS name without a scheme or port")
+		}
+		for _, label := range strings.Split(strings.TrimSuffix(strings.ToLower(w.SNI), "."), ".") {
+			if label == "" || len(label) > 63 || strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+				return fmt.Errorf("sni %q is not a valid DNS name", w.SNI)
+			}
+		}
+	}
+	switch w.IP {
+	case "", "v4", "v6", "both":
+	default:
+		return fmt.Errorf("ip %q must be v4, v6, or both", w.IP)
+	}
+	if w.Endpoint != "" {
+		host, port, err := net.SplitHostPort(w.Endpoint)
+		if err != nil || net.ParseIP(host) == nil {
+			return errors.New("endpoint must be an IP address and port")
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return errors.New("endpoint port must be from 1 to 65535")
+		}
+	}
+	switch w.Scan {
+	case "", "turbo", "balanced", "thorough", "verified", "ironclad":
+	default:
+		return fmt.Errorf("scan %q is not a supported scan mode", w.Scan)
+	}
+	if w.MTU != 0 && (w.MTU < 576 || w.MTU > 1500) {
+		return fmt.Errorf("mtu must be 0 (automatic) or from 576 to 1500, not %d", w.MTU)
+	}
+	switch w.Transport {
+	case "", "h2", "h3":
+	default:
+		return fmt.Errorf("transport %q must be h2 or h3", w.Transport)
+	}
+	switch w.Noize {
+	case "", "off", "light", "firewall", "balanced", "gfw", "aggressive":
+	default:
+		return fmt.Errorf("noize %q is not supported", w.Noize)
+	}
+	if w.Noize != "" && w.Transport != "h3" {
+		return errors.New("noize is only used with HTTP/3; set warp.transport to h3")
+	}
+	switch w.Fingerprint {
+	case "", "chrome", "firefox":
+	default:
+		return fmt.Errorf("fingerprint %q must be chrome or firefox", w.Fingerprint)
+	}
+	switch w.Way {
+	case "", "sni", "plain", "fragment", "fragment-fine":
+	default:
+		return fmt.Errorf("way %q is not a supported WARP connection way", w.Way)
+	}
+	return nil
+}
+
 type DNS struct {
 	// Servers are queried at the same time and the first answer wins:
 	// https:// URLs (DNS over HTTPS), tls://host (DNS over TLS), or
@@ -344,6 +460,7 @@ func Default() Config {
 			Enabled: true,
 			Listen:  DefaultDashboardListen,
 		},
+		Warp: Warp{Mode: WarpModeFallback},
 		Network: Network{
 			APIRelayEnabled:    true,
 			SharedRelayEnabled: false,
@@ -363,11 +480,49 @@ func Default() Config {
 			Region:         routing.RegionIran,
 			Direct:         routing.RegionRules(routing.RegionIran),
 			Block:          []string{},
+			Proxy:          []string{},
+			WarpServices:   append([]string(nil), DefaultWarpServices...),
+			Warp:           []string{},
+			WarpOtherPorts: true,
 			GeoSiteURL:     routing.DefaultGeoSiteURL,
 			GeoIPURL:       routing.DefaultGeoIPURL,
 			UpdateInterval: Duration(DefaultRoutingUpdateInterval),
 		},
 	}
+}
+
+// ResetConnection restores connection-related settings to their defaults.
+// It deliberately preserves the user's location, routing region and rules,
+// local proxy address and login, idle sleep, accounts, dashboard, system
+// proxy mode, TUN program exclusions, and log detail. Personal relay and
+// upstream proxy addresses and credentials remain saved but are disabled.
+func ResetConnection(cfg Config) Config {
+	def := Default()
+	cfg.Proxy.Transport = def.Proxy.Transport
+	cfg.Proxy.IPVersion = def.Proxy.IPVersion
+	cfg.Proxy.UpstreamConnections = def.Proxy.UpstreamConnections
+	cfg.Proxy.MaxConnections = def.Proxy.MaxConnections
+
+	n := def.Network
+	n.APIRelay = cfg.Network.APIRelay
+	n.UpstreamProxy = cfg.Network.UpstreamProxy
+	n.UpstreamProxyUsername = cfg.Network.UpstreamProxyUsername
+	n.UpstreamProxyPassword = cfg.Network.UpstreamProxyPassword
+	n.APIRelayEnabled = false
+	n.UpstreamProxyEnabled = false
+	cfg.Network = n
+	cfg.Warp = def.Warp
+	cfg.DNS = def.DNS
+	cfg.Tun.MTU = def.Tun.MTU
+	cfg.Tun.QUIC = def.Tun.QUIC
+
+	// Keep the chosen region and custom routing rules, but restore the
+	// region's standard list sources and refresh interval.
+	src := routing.RegionSource(cfg.Routing.Region)
+	cfg.Routing.GeoSiteURL = src.GeoSiteURL
+	cfg.Routing.GeoIPURL = src.GeoIPURL
+	cfg.Routing.UpdateInterval = def.Routing.UpdateInterval
+	return cfg
 }
 
 // DefaultIdleSleep is how long the proxy waits without a connection
@@ -450,6 +605,19 @@ func Load(path string) (cfg Config, created bool, err error) {
 	}
 	if cfg.Version > CurrentVersion {
 		return Config{}, false, fmt.Errorf("%s has config version %d; this build supports up to %d", path, cfg.Version, CurrentVersion)
+	}
+	// WARP fallback is automatic by default. Older releases persisted
+	// "off" as their default, so migrate that legacy value instead of
+	// leaving existing Android installs in manual-off mode.
+	if cfg.Warp.Mode == "" {
+		cfg.Warp.Mode = WarpModeFallback
+		rewrite = true
+	}
+	// Before schema v3, "off" was written as the default. Migrate only
+	// those old files; schema v3 uses "off" as an intentional user choice.
+	if cfg.Version < 3 && cfg.Warp.Mode == WarpModeOff {
+		cfg.Warp.Mode = WarpModeFallback
+		rewrite = true
 	}
 	// The recommended location is the empty country; "REC" (its server-list
 	// code) and "recommended" mean the same.
@@ -713,6 +881,14 @@ func (c Config) Validate() error {
 	if err := ValidateUpstreamProxy(c.Network, c.Proxy.Listen); err != nil {
 		return fmt.Errorf("network.upstream_proxy: %w", err)
 	}
+	switch c.Warp.Mode {
+	case "", WarpModeOff, WarpModeFallback, WarpModeAlways, WarpModeOnly:
+	default:
+		return fmt.Errorf("warp.mode %q is not supported; it must be %q, %q, %q, or %q", c.Warp.Mode, WarpModeOff, WarpModeFallback, WarpModeAlways, WarpModeOnly)
+	}
+	if err := ValidateWarpOptions(c.Warp); err != nil {
+		return fmt.Errorf("warp: %w", err)
+	}
 	r := c.Routing
 	if err := routing.ValidateRegion(r.Region); err != nil {
 		return fmt.Errorf("routing.region: %w", err)
@@ -722,6 +898,17 @@ func (c Config) Validate() error {
 	}
 	if err := routing.Validate(r.Block); err != nil {
 		return fmt.Errorf("routing.block: %w", err)
+	}
+	if err := routing.Validate(r.Proxy); err != nil {
+		return fmt.Errorf("routing.proxy: %w", err)
+	}
+	if err := routing.Validate(r.Warp); err != nil {
+		return fmt.Errorf("routing.warp: %w", err)
+	}
+	for _, name := range r.WarpServices {
+		if WarpServiceRules[name] == nil {
+			return fmt.Errorf("routing.warp_services: unsupported service %q", name)
+		}
 	}
 	for field, u := range map[string]string{"routing.geosite_url": r.GeoSiteURL, "routing.geoip_url": r.GeoIPURL} {
 		if !strings.HasPrefix(strings.ToLower(u), "https://") {

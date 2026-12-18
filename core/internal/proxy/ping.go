@@ -48,6 +48,9 @@ type LocationPing struct {
 	Recommended bool   `json:"recommended"`
 	PingMS      int64  `json:"ping_ms,omitempty"`
 	Error       string `json:"error,omitempty"`
+	// Cached marks a previous measurement kept because this location was slow
+	// or did not answer during the current automatic test.
+	Cached bool `json:"cached,omitempty"`
 }
 
 func (p LocationPing) OK() bool { return p.Error == "" && p.PingMS > 0 }
@@ -75,15 +78,33 @@ var pingSessionDialer = func(proxyURL *url.URL, token string, timeout time.Durat
 	return dialH2ProxySession(proxyURL, token, timeout)
 }
 
+// pingSessionDialerWithDialer is the scoped-route equivalent used when a
+// network has already selected WARP. Tests replace it to verify that the
+// location probe uses the requested route without opening a real tunnel.
+var pingSessionDialerWithDialer = func(proxyURL *url.URL, token string, timeout time.Duration, dialer func(context.Context, string, string) (net.Conn, error)) (proxySession, error) {
+	return dialH2ProxySessionWithDialer(proxyURL, token, timeout, dialer)
+}
+
 // TunnelMeter measures through a fresh HTTP/2 session per location, using
-// the given proxy pass. Only the CONNECT round trips are timed.
-func TunnelMeter(token string) pingMeter {
+// the given proxy pass. Only the CONNECT round trips are timed. When a
+// scoped dialer is supplied, the connection to each location uses that
+// route (for example, Aether/WARP) rather than the phone's direct network.
+func TunnelMeter(token string, scopedDialers ...func(context.Context, string, string) (net.Conn, error)) pingMeter {
+	var scopedDialer func(context.Context, string, string) (net.Conn, error)
+	if len(scopedDialers) > 0 {
+		scopedDialer = scopedDialers[0]
+	}
 	return func(ctx context.Context, target Candidate) (time.Duration, error) {
 		proxyURL, err := NormalizeURL(target.Addr)
 		if err != nil {
 			return 0, err
 		}
-		session, err := pingSessionDialer(proxyURL, token, pingSessionTimeout)
+		var session proxySession
+		if scopedDialer != nil {
+			session, err = pingSessionDialerWithDialer(proxyURL, token, pingSessionTimeout, scopedDialer)
+		} else {
+			session, err = pingSessionDialer(proxyURL, token, pingSessionTimeout)
+		}
 		if err != nil {
 			return 0, err
 		}
@@ -117,14 +138,25 @@ func TunnelMeter(token string) pingMeter {
 	}
 }
 
-// PingLocations measures every target concurrently and returns the results
-// sorted by latency, failed locations last.
+// PingRun describes a location measurement and optional live progress.
+type PingRun struct {
+	Meter pingMeter
+	// OnUpdate receives each location as soon as its result is known.
+	OnUpdate func(LocationPing)
+}
+
+// PingLocations keeps the simple batch API used by existing callers and tests.
 func PingLocations(ctx context.Context, targets []Candidate, meter pingMeter) []LocationPing {
+	return PingLocationsWithRun(ctx, targets, PingRun{Meter: meter})
+}
+
+// PingLocationsWithRun measures locations concurrently and reports results
+// as they arrive. A cancelled request stops queued probes; active probes
+// observe the same context and finish within their own timeout.
+func PingLocationsWithRun(ctx context.Context, targets []Candidate, run PingRun) []LocationPing {
 	ctx, cancel := context.WithTimeout(ctx, pingTotalLimit)
 	defer cancel()
 	results := make([]LocationPing, len(targets))
-	limit := make(chan struct{}, pingParallel)
-	var wg sync.WaitGroup
 	for i, target := range targets {
 		results[i] = LocationPing{
 			Code:        strings.ToUpper(target.CountryCode),
@@ -133,24 +165,44 @@ func PingLocations(ctx context.Context, targets []Candidate, meter pingMeter) []
 			Server:      target.Addr,
 			Recommended: target.IsRecommended(),
 		}
-		wg.Add(1)
-		go func(i int, target Candidate) {
-			defer wg.Done()
-			select {
-			case limit <- struct{}{}:
-			case <-ctx.Done():
-				results[i].Error = "timeout"
-				return
-			}
-			defer func() { <-limit }()
-			latency, err := meter(ctx, target)
-			if err != nil {
-				results[i].Error = pingErrorText(err)
-				return
-			}
-			results[i].PingMS = max(1, latency.Milliseconds())
-		}(i, target)
 	}
+	var updateMu sync.Mutex
+	next := make(chan int)
+	var wg sync.WaitGroup
+	for range min(pingParallel, len(targets)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				if ctx.Err() != nil {
+					results[i].Error = pingErrorText(context.DeadlineExceeded)
+				} else if latency, err := run.Meter(ctx, targets[i]); err != nil {
+					results[i].Error = pingErrorText(err)
+				} else {
+					results[i].PingMS = max(1, latency.Milliseconds())
+				}
+				if run.OnUpdate != nil {
+					updateMu.Lock()
+					run.OnUpdate(results[i])
+					updateMu.Unlock()
+				}
+			}
+		}()
+	}
+	for i := range targets {
+		select {
+		case next <- i:
+		case <-ctx.Done():
+			// Mark the locations that never started, then report them too.
+			results[i].Error = pingErrorText(context.DeadlineExceeded)
+			if run.OnUpdate != nil {
+				updateMu.Lock()
+				run.OnUpdate(results[i])
+				updateMu.Unlock()
+			}
+		}
+	}
+	close(next)
 	wg.Wait()
 	sortPings(results)
 	return results

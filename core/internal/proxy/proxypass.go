@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"time"
+	"net/http"
 
 	"github.com/thisisvista/vista-vpn/core/internal/fxa"
 	"github.com/thisisvista/vista-vpn/core/internal/guardian"
@@ -35,13 +36,19 @@ var (
 // guardianRetryBudget, like Firefox's pass rotation. A Retry-After that does
 // not fit the remaining budget ends the retries. Every other answer is
 // returned at once.
-func fetchProxyPassCtx(ctx context.Context, endpoint, accessToken string) (*guardian.ProxyPassInfo, error) {
+func fetchProxyPassCtx(ctx context.Context, endpoint, accessToken string, transports ...http.RoundTripper) (*guardian.ProxyPassInfo, error) {
 	budgetCtx, cancelBudget := context.WithTimeout(ctx, guardianRetryBudget)
 	defer cancelBudget()
 	delay := GuardianRetryInitialDelay
 	for attempt := 1; ; attempt++ {
 		attemptCtx, cancel := context.WithTimeout(budgetCtx, APIRequestTimeout)
-		pass, err := guardian.FetchProxyPass(attemptCtx, endpoint, accessToken)
+		var pass *guardian.ProxyPassInfo
+		var err error
+		if len(transports) > 0 && transports[0] != nil {
+			pass, err = guardian.FetchProxyPassWithTransport(attemptCtx, endpoint, accessToken, transports[0])
+		} else {
+			pass, err = guardian.FetchProxyPass(attemptCtx, endpoint, accessToken)
+		}
 		cancel()
 		if err == nil || !guardian.IsTransient(err) || ctx.Err() != nil {
 			return pass, err
@@ -105,7 +112,13 @@ func isQuotaExhausted(pass *guardian.ProxyPassInfo) bool {
 // the proxy entitlement, so it is activated. It returns the auth now in use
 // and the outcome of the last pass request. onRefresh, when set, receives a
 // refreshed auth as soon as it exists.
-func recoverGuardianRejection(ctx context.Context, endpoint string, auth *runtimeAuth, fetchErr error, onRefresh func(*runtimeAuth)) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
+func recoverGuardianRejection(ctx context.Context, endpoint string, auth *runtimeAuth, fetchErr error, onRefresh func(*runtimeAuth), transports ...http.RoundTripper) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
+	var transport http.RoundTripper
+	if len(transports) > 0 { transport = transports[0] }
+	fetch := func(ctx context.Context, token string) (*guardian.ProxyPassInfo, error) {
+		if transport != nil { return fetchProxyPassCtx(ctx, endpoint, token, transport) }
+		return fetchProxyPassCtx(ctx, endpoint, token)
+	}
 	var pass *guardian.ProxyPassInfo
 	if !errors.Is(fetchErr, guardian.ErrNotEntitled) {
 		logx.Info("OAuth access was rejected by Guardian; refreshing token")
@@ -121,7 +134,7 @@ func recoverGuardianRejection(ctx context.Context, endpoint string, auth *runtim
 		if onRefresh != nil {
 			onRefresh(refreshed)
 		}
-		pass, fetchErr = fetchProxyPassCtx(ctx, endpoint, auth.Token.AccessToken)
+		pass, fetchErr = fetch(ctx, auth.Token.AccessToken)
 		if !errors.Is(fetchErr, guardian.ErrNotEntitled) {
 			return auth, pass, fetchErr
 		}
@@ -129,7 +142,12 @@ func recoverGuardianRejection(ctx context.Context, endpoint string, auth *runtim
 
 	logx.Info("Guardian reports no proxy entitlement for this account; activating")
 	activateCtx, cancel := context.WithTimeout(ctx, APIRequestTimeout)
-	_, activateErr := guardian.Activate(activateCtx, endpoint, auth.Token.AccessToken)
+	var activateErr error
+	if transport != nil {
+		_, activateErr = guardian.ActivateWithTransport(activateCtx, endpoint, auth.Token.AccessToken, transport)
+	} else {
+		_, activateErr = guardian.Activate(activateCtx, endpoint, auth.Token.AccessToken)
+	}
 	cancel()
 	if activateErr != nil {
 		logx.Warn("activating Guardian account failed: %s", logx.Err(activateErr))
@@ -139,7 +157,7 @@ func recoverGuardianRejection(ctx context.Context, endpoint string, auth *runtim
 		return auth, nil, fetchErr
 	}
 	logx.Info("Guardian account activated")
-	pass, fetchErr = fetchProxyPassCtx(ctx, endpoint, auth.Token.AccessToken)
+	pass, fetchErr = fetch(ctx, auth.Token.AccessToken)
 	return auth, pass, fetchErr
 }
 

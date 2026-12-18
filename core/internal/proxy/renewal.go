@@ -561,20 +561,50 @@ func (c *Controller) redialLocked(token string, expiresAt time.Time) error {
 // is held. A failure that is the server's counts against it (failOver),
 // and when that moves the controller to another server of the location,
 // the new server is dialed at once.
+// dialCurrentTransport skips HTTP/3 immediately when a scoped TCP-only
+// route (such as a newly activated WARP fallback) becomes active.
+func (c *Controller) dialCurrentTransport(token string) (proxySession, error) {
+	session, err := c.sessionFactory(token)
+	for errors.Is(err, errH3ThroughProxy) && c.transports.advance(err) {
+		session, err = c.sessionFactory(token)
+	}
+	return session, err
+}
+
 func (c *Controller) dialSession(token string) (proxySession, error) {
 	from := c.currentServer()
-	session, err := c.sessionFactory(token)
-	if err == nil || !c.failOver(from, err) {
-		return session, err
+	session, err := c.dialCurrentTransport(token)
+	if err == nil {
+		return session, nil
 	}
-	next := c.currentServer()
-	session, err = c.sessionFactory(token)
-	if err != nil {
+	if c.failOver(from, err) {
+		next := c.currentServer()
+		session, err = c.dialCurrentTransport(token)
+		if err == nil {
+			logx.Info("upstream proxy session opened on the next server of the location proxy=%s", next.Addr)
+			return session, nil
+		}
 		c.failOver(next, err)
-		return nil, err
 	}
-	logx.Info("upstream proxy session opened on the next server of the location proxy=%s", next.Addr)
-	return session, nil
+
+	// A direct route can fail after a session was already established. Ask
+	// the service for its prewarmed fallback, atomically switch the shared
+	// TCP/UDP dialer, and retry this session on the same controller.
+	if switched, fallbackErr := c.switchUpstreamToFallback(err); fallbackErr != nil {
+		if errors.Is(fallbackErr, ErrNoUsableSession) {
+			return nil, fallbackErr
+		}
+		logx.Warn("direct upstream failed and its fallback is unavailable err=%s fallback_err=%s", logx.Err(err), logx.Err(fallbackErr))
+	} else if switched {
+		fallbackSession, warpErr := c.dialCurrentTransport(token)
+		if warpErr == nil {
+			logx.Info("upstream session recovered through the fallback route")
+			return fallbackSession, nil
+		}
+		err = fmt.Errorf("direct upstream failed: %w; fallback session failed: %v", err, warpErr)
+		logx.Warn("upstream fallback session failed err=%s", logx.Err(warpErr))
+	}
+	return nil, err
 }
 
 func (c *Controller) renewLocked(ctx context.Context) error {

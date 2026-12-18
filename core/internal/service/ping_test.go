@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
@@ -40,5 +41,70 @@ func TestSetLocationEndpoint(t *testing.T) {
 	d.mu.Unlock()
 	if got := d.config().Proxy.Country; got != "" || failure != "" {
 		t.Fatalf("country = %q, connect_failure = %q", got, failure)
+	}
+}
+
+func TestPingSkipActive(t *testing.T) {
+	now := time.Now()
+	until := now.Add(time.Minute)
+	if !pingSkipActive(false, now, until, true) {
+		t.Fatal("automatic run should reuse a still-fresh slow result")
+	}
+	if pingSkipActive(true, now, until, true) {
+		t.Fatal("manual fresh run must retest the location")
+	}
+	if pingSkipActive(false, now, now, true) {
+		t.Fatal("expired skip must not hide a location")
+	}
+	if pingSkipActive(false, now, until, false) {
+		t.Fatal("a location without a skip record must be measured")
+	}
+}
+
+func TestPingNetworkKeyUsesPhysicalIdentityOrGeneration(t *testing.T) {
+	d := &Daemon{}
+	d.networkIdentity = "wifi-fingerprint"
+	if got := d.pingNetworkKey(); got != "wifi-fingerprint" {
+		t.Fatalf("network key = %q", got)
+	}
+	if got := d.currentPingNetworkKey(); got != "wifi-fingerprint" {
+		t.Fatalf("current route key = %q", got)
+	}
+	d.networkIdentity = ""
+	d.networkChanges.Store(7)
+	if got := d.pingNetworkKey(); got != "generation:7" {
+		t.Fatalf("fallback network key = %q", got)
+	}
+	if got := d.currentPingNetworkKey(); got != "generation:7" {
+		t.Fatalf("current fallback route key = %q", got)
+	}
+}
+
+func TestLocationPingStreamWithoutAccountReturnsConflict(t *testing.T) {
+	d := newTestDaemon(t)
+	rec := newDashboardClient(t, d).do(
+		http.MethodPost,
+		"/api/locations/ping",
+		map[string]any{"stream": true},
+	)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "no enabled accounts") {
+		t.Fatalf("got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestNetworkChangeInvalidatesLocationPingAge(t *testing.T) {
+	d := newTestDaemon(t)
+	d.mu.Lock()
+	d.pings = []proxy.LocationPing{{Code: "NL", PingMS: 40}}
+	d.pingedAt = time.Now()
+	d.mu.Unlock()
+
+	d.networkChange(false)
+
+	d.mu.Lock()
+	at := d.pingedAt
+	d.mu.Unlock()
+	if !at.IsZero() {
+		t.Fatalf("ping timestamp survived network change: %s", at)
 	}
 }
