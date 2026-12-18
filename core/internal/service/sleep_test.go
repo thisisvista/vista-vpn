@@ -140,3 +140,36 @@ func TestReleasingConnKeepsHalfClose(t *testing.T) {
 		t.Fatalf("released %d", released)
 	}
 }
+
+
+func TestDropControllerWaitsForActiveUsers(t *testing.T) {
+	e := &proxyEngine{controller: &proxy.Controller{}}
+	e.idle.sleeping = time.Time{}
+	e.idle.inUse = 1
+
+	if e.dropController() {
+		t.Fatal("must not close a controller while a connection still owns it")
+	}
+	if e.currentController() == nil {
+		t.Fatal("controller was removed while in use")
+	}
+
+	e.releaseFunc()()
+	if !e.dropController() {
+		t.Fatal("controller should be dropped after the last user releases it")
+	}
+	if e.currentController() != nil || e.asleepSince().IsZero() {
+		t.Fatal("dropped controller must leave the engine asleep")
+	}
+}
+
+func TestDropControllerRefusesStoppedEngine(t *testing.T) {
+	e := &proxyEngine{controller: &proxy.Controller{}}
+	e.idle.stopped = true
+	if e.dropController() {
+		t.Fatal("must not drop a stopped engine's controller")
+	}
+	if e.currentController() == nil {
+		t.Fatal("stopped engine controller should remain untouched")
+	}
+}
