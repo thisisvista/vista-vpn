@@ -476,16 +476,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		manager := e.warpManager
 		e.warpMu.Unlock()
 		if manager != nil && manager.TunnelReady() {
-			codes := recommendedFallbackCountries
-			if colo, ok := warp.ColoOf(manager.Info().Colo); ok {
-				codes = append([]string{colo.Country}, codes...)
-			}
-			for _, code := range codes {
-				if servers := proxy.LocationCandidates(countries, code); len(servers) > 0 {
-					logx.Info("WARP: replacing recommended anycast location with a fixed nearby location colo=%s country=%s", manager.Info().Colo, code)
-					selected, fromState, standIn = servers[0], false, true
-					break
-				}
+			if candidate, _, code, ok := warpNearbyLocation(countries, manager.Info().Colo); ok {
+				logx.Info("WARP: replacing recommended anycast location with a fixed nearby location colo=%s country=%s", manager.Info().Colo, code)
+				selected, fromState, standIn = candidate, false, true
 			}
 		}
 	}
@@ -598,6 +591,23 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			e.warpMu.Unlock()
 			warpConfig := withPass
 			warpConfig.DialUpstream = manager.DialContext
+			// Arman's connectWithWarp runs the connection path again after WARP
+			// becomes ready. Reproduce its location decision here: the original
+			// Direct attempt may have selected Mozilla's anycast endpoint before
+			// Aether had a colo, which can resolve to a distant Fastly site.
+			if server == "" && country == "" && !standIn {
+				if candidate, location, code, ok := warpNearbyLocation(countries, manager.Info().Colo); ok {
+					if proxyURL, urlErr := proxy.NormalizeURL(candidate.Addr); urlErr == nil {
+						warpConfig.Server, warpConfig.ProxyURL = candidate, proxyURL
+						warpConfig.Location, warpConfig.Failover, warpConfig.Fallback = location, d.failover, fallback
+						upstream.Server, upstream.ProxyURL = candidate, proxyURL
+						upstream.Location, upstream.Failover, upstream.Fallback = location, d.failover, fallback
+						selected, fromState, standIn = candidate, false, true
+						selectionSource = "server_failover"
+						logx.Info("WARP: retrying Mozilla through a fixed nearby location after Direct failed colo=%s country=%s proxy=%s", manager.Info().Colo, code, candidate.Addr)
+					}
+				}
+			}
 			// The controller skips QUIC on this TCP-only scoped route and
 			// continues through the configured TCP transport fallbacks.
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
@@ -809,6 +819,30 @@ func fallbackList(fallback func() []proxy.Candidate) []proxy.Candidate {
 // recommended location after those of recommendedFallback's measurements:
 // near the exits the recommended location gives from Iran and Europe.
 var recommendedFallbackCountries = []string{"NL", "DE", "BE", "FR", "GB", "AT"}
+
+// warpNearbyLocation chooses a fixed Mozilla location near WARP's
+// Cloudflare colo. It deliberately falls back to the established European
+// order when the colo is unknown or has no Mozilla location.
+func warpNearbyLocation(countries []serverlist.Country, coloCode string) (proxy.Candidate, []proxy.Candidate, string, bool) {
+	codes := make([]string, 0, len(recommendedFallbackCountries)+1)
+	if colo, ok := warp.ColoOf(coloCode); ok {
+		codes = append(codes, colo.Country)
+	}
+	codes = append(codes, recommendedFallbackCountries...)
+	seen := make(map[string]bool, len(codes))
+	for _, code := range codes {
+		code = strings.ToUpper(strings.TrimSpace(code))
+		if code == "" || seen[code] {
+			continue
+		}
+		seen[code] = true
+		location := proxy.LocationCandidates(countries, code)
+		if len(location) > 0 {
+			return location[0], location, code, true
+		}
+	}
+	return proxy.Candidate{}, nil, "", false
+}
 
 // recommendedFallbackLocations is how many locations stand in for the
 // recommended one: a network that cuts every server's connection should
