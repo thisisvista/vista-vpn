@@ -110,18 +110,21 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 		return nil, fmt.Errorf("WARP cannot use the configured upstream proxy: %w", err)
 	}
 
-	e.warpMu.Lock()
-	defer e.warpMu.Unlock()
 	e.idle.mu.Lock()
 	stopped := e.idle.stopped
 	e.idle.mu.Unlock()
 	if stopped {
 		return nil, errors.New("cannot start WARP-only mode after the proxy engine stopped")
 	}
+	e.warpMu.Lock()
 	if e.warpManager == nil {
 		e.warpManager = warp.New(d.aetherBinaryPath, filepath.Join(d.paths.Dir, "warp"))
 	}
 	manager := e.warpManager
+	e.warpMu.Unlock()
+	// Never hold warpMu while scanning gateways or waiting for Aether. An
+	// explicit Disconnect must be able to cancel the connect context without
+	// waiting for this potentially long startup operation.
 	manager.SetNetworkAvailable(netstate.Connected())
 	if !manager.Running() {
 		options := warpOptions(e.cfg.Warp, upstreamURL)
@@ -155,17 +158,24 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 			_, registerErr := warp.RegisterWithFallback(registerCtx, d.aetherBinaryPath, warpDir, "")
 			cancel()
 			if registerErr != nil {
-				e.warpStartErr = fmt.Errorf("registering WARP identity for WARP-only mode: %w", registerErr)
-				return nil, e.warpStartErr
+				startErr := fmt.Errorf("registering WARP identity for WARP-only mode: %w", registerErr)
+				e.warpMu.Lock()
+				e.warpStartErr = startErr
+				e.warpMu.Unlock()
+				return nil, startErr
 			}
 			logx.Info("WARP: MASQUE identity registered directly for WARP-only startup")
 		}
 		if _, err := manager.Start(ctx, options); err != nil {
+			e.warpMu.Lock()
 			e.warpStartErr = err
+			e.warpMu.Unlock()
 			return nil, fmt.Errorf("starting WARP-only engine: %w", err)
 		}
 	}
+	e.warpMu.Lock()
 	e.warpStartErr = nil
+	e.warpMu.Unlock()
 
 	target, _ := url.Parse("https://warp.invalid:443")
 	server := proxy.Candidate{Addr: "warp", CountryName: "WARP"}
@@ -256,18 +266,20 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 	if err != nil {
 		return fmt.Errorf("WARP cannot use the configured upstream proxy: %w", err)
 	}
-	e.warpMu.Lock()
-	defer e.warpMu.Unlock()
 	e.idle.mu.Lock()
 	stopped := e.idle.stopped
 	e.idle.mu.Unlock()
 	if stopped {
 		return errors.New("cannot start WARP engine after proxy engine stopped")
 	}
+	e.warpMu.Lock()
 	if e.warpManager == nil {
 		e.warpManager = warp.New(d.aetherBinaryPath, filepath.Join(d.paths.Dir, "warp"))
 	}
 	warpManager := e.warpManager
+	e.warpMu.Unlock()
+	// Startup can include network probes and Aether readiness waits. Keep
+	// warpMu free so Disconnect and status readers remain responsive.
 	warpManager.SetNetworkAvailable(netstate.Connected())
 	if !warpManager.Running() {
 		options := warpOptions(e.cfg.Warp, upstreamURL)
@@ -292,11 +304,15 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 		}
 		d.stopWarpProvision()
 		if _, err := warpManager.Start(ctx, options); err != nil {
+			e.warpMu.Lock()
 			e.warpStartErr = err
+			e.warpMu.Unlock()
 			return fmt.Errorf("starting WARP engine: %w", err)
 		}
 	}
+	e.warpMu.Lock()
 	e.warpStartErr = nil
+	e.warpMu.Unlock()
 	upstream.DialUpstream = warpManager.DialContext
 	// The scoped TCP dialer is TCP-only, so Mozilla's TCP sessions use H2.
 	// UDP uses the separate local SOCKS5 UDP ASSOCIATE route below.
