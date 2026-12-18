@@ -94,10 +94,10 @@ func (d *Daemon) rebuildAfterDirectPathStrikes(engine *proxyEngine) {
 		return
 	}
 
-	// These strikes describe the Direct network path, not one Mozilla
-	// endpoint. Remember that this network needs WARP before dropping the
-	// controller, so the next connection retries Guardian through WARP.
-	d.rememberEngineNeedsWarp(engine)
+	// Match Arman's changeWay(false): restart the connection decision
+	// without inventing a WARP preference from failures alone. An existing
+	// confirmed WARP preference is retained; otherwise Direct gets its normal
+	// head start and WARP is prewarmed beside it before fallback.
 
 	// A browser may still have active tunnels holding references to the
 	// Direct controller when the third strike arrives. Do not silently lose
