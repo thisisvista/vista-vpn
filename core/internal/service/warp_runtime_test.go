@@ -25,6 +25,22 @@ func TestDisconnectCancelsWarpStartupImmediately(t *testing.T) {
 	}
 }
 
+func TestDisconnectCancelsWARPOnlyStartupBeforeEnginePublication(t *testing.T) {
+	d := &Daemon{}
+	engine := &proxyEngine{}
+	startupCtx, finish := d.beginWarpStartup(engine, context.Background())
+	defer finish()
+
+	// superviseEngine does not publish d.engine until startEngine returns.
+	// Disconnect must still find and cancel this in-flight startup.
+	d.SetOn(false)
+	select {
+	case <-startupCtx.Done():
+	default:
+		t.Fatal("Disconnect did not cancel WARP startup before engine publication")
+	}
+}
+
 func TestWarpStatusState(t *testing.T) {
 	tests := []struct {
 		name     string
