@@ -466,6 +466,10 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			selected, fromState, standIn = next, false, true
 		}
 	}
+	// Keep the failover pool aligned with the actual selected location.
+	// It starts as the configured/recommended location and changes together
+	// with the candidate when WARP selects a fixed nearby country.
+	selectedLocation := proxy.LocationCandidates(countries, country)
 	// When Automatic has already brought WARP up, do not use Mozilla's
 	// recommended anycast endpoint: it can land far from the WARP egress.
 	// Prefer a fixed Mozilla location in the Cloudflare colo country, then
@@ -476,9 +480,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		manager := e.warpManager
 		e.warpMu.Unlock()
 		if manager != nil && manager.TunnelReady() {
-			if candidate, _, code, ok := warpNearbyLocation(countries, manager.Info().Colo); ok {
+			if candidate, location, code, ok := warpNearbyLocation(countries, manager.Info().Colo); ok {
 				logx.Info("WARP: replacing recommended anycast location with a fixed nearby location colo=%s country=%s", manager.Info().Colo, code)
-				selected, fromState, standIn = candidate, false, true
+				selected, selectedLocation, fromState, standIn = candidate, location, false, true
 			}
 		}
 	}
@@ -512,7 +516,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	if server == "" {
 		// A server set by hand stays; a selected one may move within its
 		// location when it keeps failing.
-		upstream.Location = proxy.LocationCandidates(countries, country)
+		upstream.Location = selectedLocation
 		upstream.Failover = d.failover
 		upstream.Fallback = fallback
 	}
