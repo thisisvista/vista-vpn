@@ -99,45 +99,22 @@ func (d *Daemon) rebuildAfterDirectPathStrikes(engine *proxyEngine) {
 	// confirmed WARP preference is retained; otherwise Direct gets its normal
 	// head start and WARP is prewarmed beside it before fallback.
 
-	// A browser may still have active tunnels holding references to the
-	// Direct controller when the third strike arrives. Do not silently lose
-	// the route switch in that case: wait briefly for those references to
-	// drain, while allowing new connections to finish using the old route.
-	deadline := time.NewTimer(30 * time.Second)
-	defer deadline.Stop()
-	ticker := time.NewTicker(200 * time.Millisecond)
-	defer ticker.Stop()
-	for {
-		if d.currentEngine() != engine {
-			return
-		}
-		current := engine.currentController()
-		if current == nil || current.UsesScopedUpstream() {
-			return
-		}
-
-		// Serialize with wakes while removing the controller and clearing
-		// connected. The next wake must run connectEngine for a fresh server
-		// selection rather than reconnectEngine on the old Mozilla endpoint.
-		engine.idle.wakeMu.Lock()
-		dropped := engine.dropController()
-		if dropped {
-			engine.connected = false
-			engine.wakeAgainNow()
-		}
-		engine.idle.wakeMu.Unlock()
-		if dropped {
-			break
-		}
-
-		select {
-		case <-d.stop:
-			return
-		case <-deadline.C:
-			logx.Warn("Direct-path recovery deferred: active Mozilla connections did not drain within 30s")
-			return
-		case <-ticker.C:
-		}
+	if d.currentEngine() != engine {
+		return
+	}
+	// Match Arman's route-change behavior: close the failed upstream even
+	// when browser tunnels still hold references. Those tunnels must end so
+	// the next request can wake a fresh Direct/WARP decision; waiting for
+	// every long-lived connection can otherwise leave Automatic stuck.
+	engine.idle.wakeMu.Lock()
+	dropped := engine.dropController()
+	if dropped {
+		engine.connected = false
+		engine.wakeAgainNow()
+	}
+	engine.idle.wakeMu.Unlock()
+	if !dropped {
+		return
 	}
 
 	_, release, err := d.useController(engine, wakeForTest)
