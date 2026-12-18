@@ -22,6 +22,7 @@ import android.widget.Toast
 import java.io.File
 import java.security.MessageDigest
 import java.util.Locale
+import java.util.concurrent.Executors
 
 /**
  * The Go core (core/mobile, built into libs/core.aar by gomobile) runs in
@@ -480,6 +481,16 @@ class CoreService : VpnService() {
         private const val SHOW_SPEED = "show_speed"
         private const val KILL_SWITCH = "kill_switch"
 
+        // Native tun2socks shutdown joins its worker thread and may take
+        // several seconds while active sessions are being torn down. Never
+        // run that join on Android's main thread.
+        @Volatile
+        private var disconnecting = false
+        private val disconnectExecutor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "vista-vpn-disconnect").apply { isDaemon = true }
+        }
+        private val disconnectMain = Handler(Looper.getMainLooper())
+
         /** Off by default; when enabled, an unexpected tunnel exit keeps the VPN route and drops packets. */
         fun killSwitchEnabled(context: Context): Boolean =
             prefs(context).getBoolean(KILL_SWITCH, true)
@@ -613,6 +624,7 @@ class CoreService : VpnService() {
          */
         @Synchronized
         fun turnOn(context: Context) {
+            check(!disconnecting) { "VPN is still disconnecting; try again in a moment" }
             val intent = Intent(context, CoreService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -629,6 +641,7 @@ class CoreService : VpnService() {
         }
 
         /** Ends the VPN's tunnel and its device, and the core's side of it. */
+        @Synchronized
         private fun stopTunnel() {
             Tun2Socks.stop()
             mobile.Mobile.stopTun()
@@ -637,14 +650,39 @@ class CoreService : VpnService() {
         /** Turns the VPN and the proxy off; the core keeps its API. */
         @Synchronized
         fun turnOff(context: Context) {
-            // Publish the off state before stopping Tun2Socks. Otherwise the
-            // periodic watchCountry task can see the core as still on while
-            // the packet processor is stopping and start it again.
+            if (disconnecting) return
+
+            // Publish the off state and stop the proxy engine first. SetOn
+            // cancels Aether startup and tells the supervisor to close the
+            // proxy listener immediately; do not make that wait for the
+            // native tun2socks worker to finish joining its sessions.
             on = false
             connected = false
-            stopTunnel()
             if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
-            context.stopService(Intent(context, CoreService::class.java))
+            disconnecting = true
+            val app = context.applicationContext
+
+            // TProxyStopService joins a native worker. Running it on the
+            // main thread kept Flutter's MethodChannel call pending and left
+            // the button stuck on "Disconnecting" for the whole join.
+            disconnectExecutor.execute {
+                try {
+                    stopTunnel()
+                } catch (e: Throwable) {
+                    Log.e(TAG, "stopping the VPN tunnel failed", e)
+                } finally {
+                    disconnectMain.post {
+                        if (!on) app.stopService(Intent(app, CoreService::class.java))
+                        disconnecting = false
+                        QuickTile.refresh(app)
+                        ConnectWidget.updateAll(app)
+                    }
+                }
+            }
+
+            // The UI and system surfaces reflect the off state without
+            // waiting for native cleanup; traffic is already fail-closed
+            // because the core was switched off above.
             QuickTile.refresh(context)
             ConnectWidget.updateAll(context)
         }
