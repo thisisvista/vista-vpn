@@ -86,10 +86,30 @@ func (d *Daemon) blameServer(err error) bool {
 }
 
 func (d *Daemon) rebuildAfterDirectPathStrikes(engine *proxyEngine) {
-	if engine == nil || d.currentEngine() != engine { return }
+	if engine == nil || d.currentEngine() != engine {
+		return
+	}
 	controller := engine.currentController()
-	if controller == nil || controller.UsesScopedUpstream() { return }
-	if err := controller.Reconnect(); err != nil { logx.Warn("rebuilding after direct-path strikes failed: %s", logx.Err(err)) }
+	if controller == nil || controller.UsesScopedUpstream() {
+		return
+	}
+
+	// These strikes describe the Direct network path, not one Mozilla
+	// endpoint. Remember that this network needs WARP before dropping the
+	// controller, so reconnectEngine prepares WARP and retries Guardian
+	// through it instead of rebuilding the same failing Direct session.
+	d.rememberEngineNeedsWarp(engine)
+	if !engine.dropController() {
+		return
+	}
+	engine.wakeAgainNow()
+	_, release, err := d.useController(engine, wakeForTest)
+	if err != nil {
+		logx.Warn("rebuilding after Direct-path strikes through WARP failed: %s", logx.Err(err))
+		return
+	}
+	release()
+	d.autoTest(engine, "Direct path failed; switched to WARP")
 }
 
 func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
