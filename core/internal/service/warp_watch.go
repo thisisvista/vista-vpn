@@ -96,20 +96,50 @@ func (d *Daemon) rebuildAfterDirectPathStrikes(engine *proxyEngine) {
 
 	// These strikes describe the Direct network path, not one Mozilla
 	// endpoint. Remember that this network needs WARP before dropping the
-	// controller, so reconnectEngine prepares WARP and retries Guardian
-	// through it instead of rebuilding the same failing Direct session.
+	// controller, so the next connection retries Guardian through WARP.
 	d.rememberEngineNeedsWarp(engine)
-	// Serialize with other wakes while removing the old controller and
-	// clearing connected: the next wake must run connectEngine (fresh
-	// selection), not reconnectEngine (which reuses the old Mozilla server).
-	engine.idle.wakeMu.Lock()
-	if !engine.dropController() {
+
+	// A browser may still have active tunnels holding references to the
+	// Direct controller when the third strike arrives. Do not silently lose
+	// the route switch in that case: wait briefly for those references to
+	// drain, while allowing new connections to finish using the old route.
+	deadline := time.NewTimer(30 * time.Second)
+	defer deadline.Stop()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if d.currentEngine() != engine {
+			return
+		}
+		current := engine.currentController()
+		if current == nil || current.UsesScopedUpstream() {
+			return
+		}
+
+		// Serialize with wakes while removing the controller and clearing
+		// connected. The next wake must run connectEngine for a fresh server
+		// selection rather than reconnectEngine on the old Mozilla endpoint.
+		engine.idle.wakeMu.Lock()
+		dropped := engine.dropController()
+		if dropped {
+			engine.connected = false
+			engine.wakeAgainNow()
+		}
 		engine.idle.wakeMu.Unlock()
-		return
+		if dropped {
+			break
+		}
+
+		select {
+		case <-d.stop:
+			return
+		case <-deadline.C:
+			logx.Warn("Direct-path recovery deferred: active Mozilla connections did not drain within 30s")
+			return
+		case <-ticker.C:
+		}
 	}
-	engine.connected = false
-	engine.wakeAgainNow()
-	engine.idle.wakeMu.Unlock()
+
 	_, release, err := d.useController(engine, wakeForTest)
 	if err != nil {
 		logx.Warn("rebuilding after Direct-path strikes through WARP failed: %s", logx.Err(err))
