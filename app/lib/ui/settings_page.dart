@@ -760,17 +760,37 @@ class _SettingsPageState extends State<SettingsPage> {
                 ],
               ),
             ),
-            if (warp.sni.isNotEmpty)
-              Padding(
-                padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 8),
-                child: Align(
-                  alignment: AlignmentDirectional.centerStart,
-                  child: Text(
-                    'SNI: ${warp.sni}',
-                    style: Theme.of(context).textTheme.bodySmall,
+            for (final (label, value) in <(String, String)>[
+              ('SNI', warp.sni),
+              (
+                l.localeName.startsWith('fa') ? 'درگاه WARP' : 'WARP gateway',
+                warp.gateway,
+              ),
+              (
+                l.localeName.startsWith('fa') ? 'خروجی WARP' : 'WARP exit',
+                warp.exit,
+              ),
+              (
+                l.localeName.startsWith('fa') ? 'مرکز دادهٔ Cloudflare' : 'Cloudflare colo',
+                warp.colo,
+              ),
+              (
+                l.localeName.startsWith('fa') ? 'تأخیر تونل' : 'Tunnel latency',
+                warp.latency,
+              ),
+            ])
+              if (value.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsetsDirectional.fromSTEB(16, 0, 16, 6),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(
+                      '$label: $value',
+                      textDirection: TextDirection.ltr,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ),
                 ),
-              ),
           ],
           if (_core.status?.warp case final warp? when warp.ready || warp.active)
             _WarpTest(core: _core),
