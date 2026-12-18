@@ -149,18 +149,13 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 			if manager == nil || !manager.Running() {
 				continue
 			}
-			if err := controller.Reconnect(); err != nil {
-				controller.SetUpstreamDialer(manager.DialContext)
-				logx.Warn("direct Mozilla path recovered, but switching back from WARP failed: %s", logx.Err(err))
-				continue
-			}
-			if d.currentEngine() != e || e.currentController() != controller {
-				return
-			}
+			// Match Arman's recovery policy: keep the current WARP session
+			// intact, clear the remembered WARP requirement, and mark the next
+			// connection as Direct-first with an immediate WARP prewarm.
 			d.forgetEngineNeedsWarp(e)
-			d.updateWarpUDP(e, controller)
+			d.noteDirectWarpRecovery(e)
 			warpFailures = 0
-			logx.Info("Mozilla is reachable directly again; restored the Direct route")
+			logx.Info("Mozilla is reachable directly again; keeping WARP for this session and preparing immediate WARP prewarm on the next Direct-first connection")
 			continue
 		}
 
