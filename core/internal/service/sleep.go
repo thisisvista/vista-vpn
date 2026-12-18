@@ -282,11 +282,12 @@ func (d *Daemon) registerDevices() {
 }
 
 // dropController closes the current upstream and returns the engine to its
-// asleep state so the next wake performs a fresh route decision. It refuses
-// while an existing client/test still owns the controller.
+// asleep state so the next wake performs a fresh route decision. Unlike idle
+// sleep, route recovery deliberately closes active tunnels: keeping a failed
+// path alive can prevent recovery indefinitely.
 func (e *proxyEngine) dropController() bool {
 	e.idle.mu.Lock()
-	if e.controller == nil || e.idle.inUse != 0 || e.idle.stopped {
+	if e.controller == nil || e.idle.stopped {
 		e.idle.mu.Unlock()
 		return false
 	}
