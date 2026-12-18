@@ -108,8 +108,18 @@ func (d *Daemon) beginWarpStartup(e *proxyEngine, parent context.Context) (conte
 	e.warpStartCancel = cancel
 	e.warpStartDone = done
 	e.warpMu.Unlock()
+	d.mu.Lock()
+	d.warpStartupCancel = cancel
+	d.warpStartupDone = done
+	d.mu.Unlock()
 	return ctx, func() {
 		cancel()
+		d.mu.Lock()
+		if d.warpStartupDone == done {
+			d.warpStartupCancel = nil
+			d.warpStartupDone = nil
+		}
+		d.mu.Unlock()
 		e.warpMu.Lock()
 		if e.warpStartDone == done {
 			e.warpStartCancel = nil
