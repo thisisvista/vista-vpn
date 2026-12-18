@@ -63,3 +63,18 @@ func TestDirectRecoveryHintDoesNotCrossOperators(t *testing.T) {
 		t.Fatalf("different operator head start = %s, want 5s", got)
 	}
 }
+
+func TestWarpOnlyWatchDetectsLostTunnelAndUsesConsecutiveFailures(t *testing.T) {
+	if warpOnlyPathCheckEvery >= warpPathCheckEvery {
+		t.Fatalf("WARP-only check interval %s should be shorter than shared interval %s", warpOnlyPathCheckEvery, warpPathCheckEvery)
+	}
+	if warpOnlyPathCheckLimit >= warpPathCheckLimit {
+		t.Fatalf("WARP-only timeout %s should be bounded below shared timeout %s", warpOnlyPathCheckLimit, warpPathCheckLimit)
+	}
+	if warpOnlyRestartRequired(1) {
+		t.Fatal("one failed check must be tolerated")
+	}
+	if !warpOnlyRestartRequired(2) {
+		t.Fatal("two consecutive failed checks must request supervised restart")
+	}
+}
