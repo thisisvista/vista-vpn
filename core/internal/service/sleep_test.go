@@ -173,3 +173,13 @@ func TestDropControllerRefusesStoppedEngine(t *testing.T) {
 		t.Fatal("stopped engine controller should remain untouched")
 	}
 }
+
+func TestDropControllerRefusesMissingController(t *testing.T) {
+	e := &proxyEngine{}
+	if e.dropController() {
+		t.Fatal("must not report a drop when there is no controller")
+	}
+	if !e.asleepSince().IsZero() {
+		t.Fatal("missing controller must not change the sleeping timestamp")
+	}
+}
