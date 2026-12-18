@@ -99,10 +99,17 @@ func (d *Daemon) rebuildAfterDirectPathStrikes(engine *proxyEngine) {
 	// controller, so reconnectEngine prepares WARP and retries Guardian
 	// through it instead of rebuilding the same failing Direct session.
 	d.rememberEngineNeedsWarp(engine)
+	// Serialize with other wakes while removing the old controller and
+	// clearing connected: the next wake must run connectEngine (fresh
+	// selection), not reconnectEngine (which reuses the old Mozilla server).
+	engine.idle.wakeMu.Lock()
 	if !engine.dropController() {
+		engine.idle.wakeMu.Unlock()
 		return
 	}
+	engine.connected = false
 	engine.wakeAgainNow()
+	engine.idle.wakeMu.Unlock()
 	_, release, err := d.useController(engine, wakeForTest)
 	if err != nil {
 		logx.Warn("rebuilding after Direct-path strikes through WARP failed: %s", logx.Err(err))
