@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +43,7 @@ type proxyEngine struct {
 	warpStartErr    error
 	warpSNICandidates []string
 	warpOperatorKey string // opaque ASN digest; guarded by warpMu
+	warpOperatorCountry string // transient country code used for startup timing; guarded by warpMu
 	warpOperatorNetwork string // network fingerprint associated with the operator key
 	// cfg is the configuration the engine was started with.
 	cfg config.Config
@@ -82,10 +82,11 @@ func (e *proxyEngine) selection() (proxy.Candidate, string) {
 	return e.selected, e.selectionSource
 }
 
-func (d *Daemon) setEngineWarpOperatorKey(e *proxyEngine, key string) {
+func (d *Daemon) setEngineWarpOperatorKey(e *proxyEngine, key, country string) {
 	if e == nil { return }
 	e.warpMu.Lock()
 	e.warpOperatorKey = key
+	e.warpOperatorCountry = country
 	e.warpOperatorNetwork = d.currentNetworkIdentity()
 	e.warpMu.Unlock()
 }
@@ -102,11 +103,12 @@ func (d *Daemon) engineWarpOperatorKey(ctx context.Context, e *proxyEngine) stri
 		return key
 	}
 	e.warpOperatorKey = ""
+	e.warpOperatorCountry = ""
 	e.warpOperatorNetwork = identity
 	e.warpMu.Unlock()
-	key, err := detectNetworkOperatorKey(ctx)
+	key, country, err := detectNetworkOperator(ctx)
 	if err != nil { return "" }
-	d.setEngineWarpOperatorKey(e, key)
+	d.setEngineWarpOperatorKey(e, key, country)
 	return key
 }
 
@@ -114,6 +116,12 @@ func (e *proxyEngine) getWarpOperatorKey() string {
 	e.warpMu.Lock()
 	defer e.warpMu.Unlock()
 	return e.warpOperatorKey
+}
+
+func (e *proxyEngine) getWarpOperatorCountry() string {
+	e.warpMu.Lock()
+	defer e.warpMu.Unlock()
+	return e.warpOperatorCountry
 }
 
 func (d *Daemon) rememberEngineNeedsWarp(e *proxyEngine) {
@@ -257,8 +265,10 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 // window before Aether starts in parallel. This follows Arman's 2-second
 // mobile-network head start while retaining the more conservative desktop
 // delay. WARP is still only selected after the direct upstream fails.
-func warpFallbackHeadStart() time.Duration {
-	if runtime.GOOS == "android" {
+func warpFallbackHeadStart(country string) time.Duration {
+	// Arman gives Iranian networks a shorter Direct-first window; all other
+	// networks retain the five-second head start, independent of platform.
+	if strings.EqualFold(strings.TrimSpace(country), "IR") {
 		return 2 * time.Second
 	}
 	return 5 * time.Second
@@ -469,7 +479,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
 	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
-		headStartTimer = time.AfterFunc(warpFallbackHeadStart(), func() {
+		headStartTimer = time.AfterFunc(warpFallbackHeadStart(e.getWarpOperatorCountry()), func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
 		})
@@ -578,7 +588,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	var warpReady <-chan struct{}
 	knownWarp := e.cfg.Warp.Mode == config.WarpModeFallback && d.networkNeedsWarp()
 	if e.cfg.Warp.Mode == config.WarpModeFallback {
-		if key, err := detectNetworkOperatorKey(ctx); err == nil { d.setEngineWarpOperatorKey(e, key) }
+		d.engineWarpOperatorKey(ctx, e)
 		knownWarp = knownWarp || d.operatorNeedsWarp(e.getWarpOperatorKey())
 	}
 	if knownWarp {
@@ -656,7 +666,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
 	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
-		headStartTimer = time.AfterFunc(warpFallbackHeadStart(), func() {
+		headStartTimer = time.AfterFunc(warpFallbackHeadStart(e.getWarpOperatorCountry()), func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
 		})
