@@ -300,7 +300,11 @@ class CoreService : VpnService() {
         // A notification posted at the last moment goes too.
         getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID)
         stopWatchingNetwork()
-        stopTunnel()
+        // turnOff() owns tunnel shutdown on the disconnect executor. Calling
+        // stopTunnel() again here would make Android's main thread wait on
+        // Tun2Socks' synchronized native join, defeating the non-blocking
+        // disconnect path. Other service-destruction paths still clean up.
+        if (!disconnecting) stopTunnel()
         on = false
         connected = false
         QuickTile.refresh(this)
