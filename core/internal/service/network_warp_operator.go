@@ -23,17 +23,21 @@ const operatorResponseLimit = 64 << 10
 // Cloudflare's metadata endpoint is unavailable. Only a one-way digest is
 // returned, so raw ASN, ISP name, and public IP are never persisted.
 func detectNetworkOperatorKey(parent context.Context) (string, error) {
+	key, _, err := detectNetworkOperator(parent)
+	return key, err
+}
+
+// detectNetworkOperator reads the opaque ASN key and a transient country code
+// from the same Cloudflare metadata request. Country is never persisted.
+func detectNetworkOperator(parent context.Context) (string, string, error) {
 	ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 	defer cancel()
-
-	if asn, err := fetchCloudflareASN(ctx); err == nil {
-		return operatorKeyFromASN(asn), nil
+	if asn, country, err := fetchCloudflareNetworkMetadata(ctx); err == nil {
+		return operatorKeyFromASN(asn), country, nil
 	}
 	asn, err := fetchIPWhoASN(ctx)
-	if err != nil {
-		return "", fmt.Errorf("operator metadata unavailable from Cloudflare and ipwho.is: %w", err)
-	}
-	return operatorKeyFromASN(asn), nil
+	if err != nil { return "", "", fmt.Errorf("operator metadata unavailable from Cloudflare and ipwho.is: %w", err) }
+	return operatorKeyFromASN(asn), "", nil
 }
 
 func operatorHTTPClient() *http.Client {
@@ -106,38 +110,33 @@ func parseCloudflareOperatorDisplay(body []byte) (string, string, error) {
 }
 
 func fetchCloudflareASN(parent context.Context) (string, error) {
+	asn, _, err := fetchCloudflareNetworkMetadata(parent)
+	return asn, err
+}
+
+func fetchCloudflareNetworkMetadata(parent context.Context) (string, string, error) {
 	ctx, cancel := context.WithTimeout(parent, operatorLookupTimeout)
 	defer cancel()
 	client := operatorHTTPClient()
 	defer client.CloseIdleConnections()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://speed.cloudflare.com/meta", nil)
-	if err != nil {
-		return "", err
-	}
+	if err != nil { return "", "", err }
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Referer", "https://speed.cloudflare.com/")
 	resp, err := client.Do(req)
-	if err != nil {
-		return "", err
-	}
+	if err != nil { return "", "", err }
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("Cloudflare metadata returned HTTP %d", resp.StatusCode)
-	}
+	if resp.StatusCode != http.StatusOK { return "", "", fmt.Errorf("Cloudflare metadata returned HTTP %d", resp.StatusCode) }
 	body, err := io.ReadAll(io.LimitReader(resp.Body, operatorResponseLimit+1))
-	if err != nil {
-		return "", err
-	}
-	if len(body) > operatorResponseLimit {
-		return "", fmt.Errorf("Cloudflare metadata response is too large")
-	}
-	var payload struct {
-		ASN json.RawMessage `json:"asn"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return "", err
-	}
-	return parseOperatorASN(payload.ASN)
+	if err != nil { return "", "", err }
+	if len(body) > operatorResponseLimit { return "", "", fmt.Errorf("Cloudflare metadata response is too large") }
+	var payload struct { ASN json.RawMessage `json:"asn"`; Country string `json:"country"` }
+	if err := json.Unmarshal(body, &payload); err != nil { return "", "", err }
+	asn, err := parseOperatorASN(payload.ASN)
+	if err != nil { return "", "", err }
+	country := strings.ToUpper(strings.TrimSpace(payload.Country))
+	if len(country) != 2 || country == "XX" || country == "T1" { country = "" }
+	return asn, country, nil
 }
 
 func fetchIPWhoASN(parent context.Context) (string, error) {
