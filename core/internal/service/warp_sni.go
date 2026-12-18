@@ -118,9 +118,12 @@ func (d *Daemon) enrichAutomaticWarpOptions(ctx context.Context, e *proxyEngine,
 				if options.PreferredWay == "" {
 					options.PreferredWay = d.rememberedOperatorWarpWay(result.key)
 				}
-				if len(options.PreferredGateways) == 0 {
-					options.PreferredGateways = d.rememberedOperatorWarpGateways(result.key)
-				}
+				// Do not let a stale gateway remembered for this exact
+				// network hide a working gateway learned on the same operator.
+				options.PreferredGateways = mergePreferredWarpGateways(
+					options.PreferredGateways,
+					d.rememberedOperatorWarpGateways(result.key),
+				)
 				if options.PreferredProfile == "" || options.PreferredCarrier == "" {
 					profile, carrier := d.rememberedOperatorWarpGatewayProfile(result.key)
 					if options.PreferredProfile == "" { options.PreferredProfile = profile }
