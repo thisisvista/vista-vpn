@@ -324,7 +324,7 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 			options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
 			options.PreferredProfile, options.PreferredCarrier = d.rememberedCurrentNetworkWarpGatewayProfile()
 			d.enrichAutomaticWarpOptions(startupCtx, &options)
-			d.setEngineWarpOperatorKey(e, options.OperatorKey)
+			d.setEngineWarpOperatorKey(e, options.OperatorKey, e.getWarpOperatorCountry())
 		}
 		e.warpSNICandidates = append([]string(nil), options.SNICandidates...)
 		options.OnGatewayCheck = func(answered, silent []string) {
@@ -407,7 +407,7 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 				options.PreferredWay = d.rememberedCurrentNetworkWarpWay()
 				options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
 				options.PreferredProfile, options.PreferredCarrier = d.rememberedCurrentNetworkWarpGatewayProfile()
-				d.enrichAutomaticWarpOptions(startCtx, &options)
+				d.enrichAutomaticWarpOptions(startCtx, e, &options)
 				d.setEngineWarpOperatorKey(e, options.OperatorKey)
 			}
 			e.warpMu.Lock()
