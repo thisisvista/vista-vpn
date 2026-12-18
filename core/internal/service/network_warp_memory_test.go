@@ -420,3 +420,77 @@ func TestEngineWarpNeedIsRememberedForNetworkAndOperator(t *testing.T) {
 		t.Fatal("Direct recovery did not clear the operator preference")
 	}
 }
+
+func TestMergePreferredWarpGatewaysIncludesOperatorHistory(t *testing.T) {
+	current := []string{
+		"162.159.192.1:443",
+		"162.159.192.2:443",
+		"162.159.192.3:443",
+		"162.159.192.4:443",
+		"162.159.192.5:443",
+		"162.159.192.6:443",
+	}
+	operator := []string{
+		"162.159.192.5:443", // duplicate of current-network history
+		"162.159.192.7:443",
+		"162.159.192.8:443",
+		"162.159.192.9:443",
+		"162.159.192.10:443",
+	}
+
+	got := mergePreferredWarpGateways(current, operator)
+	want := []string{
+		"162.159.192.1:443",
+		"162.159.192.2:443",
+		"162.159.192.3:443",
+		"162.159.192.4:443",
+		"162.159.192.5:443",
+		"162.159.192.7:443",
+		"162.159.192.8:443",
+		"162.159.192.9:443",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("merged gateways = %#v, want %#v", got, want)
+	}
+}
+
+func TestMergePreferredWarpGatewaysFillsUnusedSlotsFromCurrentNetwork(t *testing.T) {
+	current := []string{
+		"162.159.192.1:443",
+		"162.159.192.2:443",
+		"162.159.192.3:443",
+		"162.159.192.4:443",
+		"162.159.192.5:443",
+	}
+	operator := []string{"162.159.192.7:443"}
+
+	got := mergePreferredWarpGateways(current, operator)
+	want := []string{
+		"162.159.192.1:443",
+		"162.159.192.2:443",
+		"162.159.192.3:443",
+		"162.159.192.4:443",
+		"162.159.192.7:443",
+		"162.159.192.5:443",
+	}
+	if fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("merged gateways = %#v, want %#v", got, want)
+	}
+}
+
+func TestMergePreferredWarpGatewaysRejectsInvalidAndBoundsResults(t *testing.T) {
+	current := []string{"not-an-endpoint", "162.159.192.1:443"}
+	operator := make([]string, 0, 12)
+	for i := 2; i <= 12; i++ {
+		operator = append(operator, fmt.Sprintf("162.159.192.%d:443", i))
+	}
+	got := mergePreferredWarpGateways(current, operator)
+	if len(got) != 8 {
+		t.Fatalf("merged gateway count = %d, want 8: %#v", len(got), got)
+	}
+	for _, address := range got {
+		if !validRememberedGateway(address) {
+			t.Fatalf("invalid gateway reached Aether: %q", address)
+		}
+	}
+}
