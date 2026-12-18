@@ -142,24 +142,23 @@ func TestReleasingConnKeepsHalfClose(t *testing.T) {
 }
 
 
-func TestDropControllerWaitsForActiveUsers(t *testing.T) {
+func TestDropControllerClosesFailedRouteWithActiveUsers(t *testing.T) {
 	e := &proxyEngine{controller: &proxy.Controller{}}
 	e.idle.sleeping = time.Time{}
 	e.idle.inUse = 1
 
-	if e.dropController() {
-		t.Fatal("must not close a controller while a connection still owns it")
-	}
-	if e.currentController() == nil {
-		t.Fatal("controller was removed while in use")
-	}
-
-	e.releaseFunc()()
 	if !e.dropController() {
-		t.Fatal("controller should be dropped after the last user releases it")
+		t.Fatal("route recovery must close the failed controller even while tunnels hold references")
 	}
 	if e.currentController() != nil || e.asleepSince().IsZero() {
 		t.Fatal("dropped controller must leave the engine asleep")
+	}
+
+	// Closing the old controller does not discard its release callback:
+	// active tunnels still decrement the shared reference count on close.
+	e.releaseFunc()()
+	if e.idle.inUse != 0 {
+		t.Fatalf("active references after release = %d, want 0", e.idle.inUse)
 	}
 }
 
