@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"testing"
 	"time"
 )
@@ -61,5 +62,35 @@ func TestDirectRecoveryHintDoesNotCrossOperators(t *testing.T) {
 	e := &proxyEngine{warpOperatorKey: "AS456", warpOperatorCountry: "NL"}
 	if got := d.warpFallbackHeadStartFor(e); got != 5*time.Second {
 		t.Fatalf("different operator head start = %s, want 5s", got)
+	}
+}
+
+func TestWarpOnlyWatchDetectsLostTunnelAndUsesConsecutiveFailures(t *testing.T) {
+	if warpOnlyPathCheckEvery >= warpPathCheckEvery {
+		t.Fatalf("WARP-only check interval %s should be shorter than shared interval %s", warpOnlyPathCheckEvery, warpPathCheckEvery)
+	}
+	if warpOnlyPathCheckLimit >= warpPathCheckLimit {
+		t.Fatalf("WARP-only timeout %s should be bounded below shared timeout %s", warpOnlyPathCheckLimit, warpPathCheckLimit)
+	}
+
+	// Aether may remain alive while its MASQUE tunnel is not ready. That
+	// state must count as a failed health check even without an HTTP probe.
+	failures, restart := nextWarpOnlyHealthFailure(false, nil, 0)
+	if failures != 1 || restart {
+		t.Fatalf("first lost-tunnel check = (%d, %v), want (1, false)", failures, restart)
+	}
+	failures, restart = nextWarpOnlyHealthFailure(false, nil, failures)
+	if failures != 2 || !restart {
+		t.Fatalf("second lost-tunnel check = (%d, %v), want (2, true)", failures, restart)
+	}
+
+	// A successful probe clears the consecutive-failure streak.
+	failures, restart = nextWarpOnlyHealthFailure(true, nil, 1)
+	if failures != 0 || restart {
+		t.Fatalf("healthy tunnel result = (%d, %v), want (0, false)", failures, restart)
+	}
+	failures, restart = nextWarpOnlyHealthFailure(true, errors.New("probe failed"), 0)
+	if failures != 1 || restart {
+		t.Fatalf("first failed probe = (%d, %v), want (1, false)", failures, restart)
 	}
 }
