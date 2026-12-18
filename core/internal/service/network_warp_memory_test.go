@@ -494,3 +494,71 @@ func TestMergePreferredWarpGatewaysRejectsInvalidAndBoundsResults(t *testing.T) 
 		}
 	}
 }
+
+
+func TestDirectPreferenceIsRememberedPerNetworkAndOperator(t *testing.T) {
+	dir := t.TempDir()
+	operator := strings.Repeat("a", 64)
+	firstID, secondID := strings.Repeat("b", 64), strings.Repeat("c", 64)
+	first := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: firstID}
+	second := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: secondID}
+
+	first.rememberDirectRoute(operator)
+	if !first.networkPrefersDirect() || !first.operatorPrefersDirect(operator) {
+		t.Fatal("successful Direct route was not remembered")
+	}
+	if second.networkPrefersDirect() {
+		t.Fatal("network-specific Direct preference leaked to another network")
+	}
+	if !second.operatorPrefersDirect(operator) {
+		t.Fatal("same operator did not inherit its proven Direct preference")
+	}
+	if second.operatorPrefersDirect(strings.Repeat("d", 64)) {
+		t.Fatal("Direct preference leaked to another operator")
+	}
+}
+
+func TestWARPPreferenceReplacesDirectPreference(t *testing.T) {
+	dir := t.TempDir()
+	identity, operator := strings.Repeat("e", 64), strings.Repeat("f", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: identity}
+	d.rememberDirectRoute(operator)
+	if !d.networkPrefersDirect() || !d.operatorPrefersDirect(operator) {
+		t.Fatal("expected Direct preference before WARP fallback")
+	}
+	d.rememberEngineNeedsWarp(&proxyEngine{warpOperatorKey: operator})
+	if d.networkPrefersDirect() || d.operatorPrefersDirect(operator) {
+		t.Fatal("successful WARP fallback did not clear Direct preference")
+	}
+	if !d.networkNeedsWarp() || !d.operatorNeedsWarp(operator) {
+		t.Fatal("successful WARP fallback was not remembered")
+	}
+}
+
+func TestDirectRecoveryReplacesWARPPreference(t *testing.T) {
+	dir := t.TempDir()
+	identity, operator := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: identity}
+	d.rememberEngineNeedsWarp(&proxyEngine{warpOperatorKey: operator})
+	d.forgetEngineNeedsWarp(&proxyEngine{warpOperatorKey: operator})
+	if d.networkNeedsWarp() || d.operatorNeedsWarp(operator) {
+		t.Fatal("Direct recovery did not clear WARP-first preference")
+	}
+	if !d.networkPrefersDirect() || !d.operatorPrefersDirect(operator) {
+		t.Fatal("Direct recovery was not remembered")
+	}
+}
+
+func TestDirectPreferenceExpiresAfterTwentyFourHours(t *testing.T) {
+	dir := t.TempDir()
+	identity, operator := strings.Repeat("3", 64), strings.Repeat("4", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: identity}
+	d.rememberDirectRoute(operator)
+	memory := d.readNetworkWarpMemory()
+	memory.DirectNetworks[identity] = time.Now().Add(-rememberedWarpNeedAge - time.Minute)
+	memory.OperatorDirect[operator] = time.Now().Add(-rememberedWarpNeedAge - time.Minute)
+	d.writeNetworkWarpMemory(memory)
+	if d.networkPrefersDirect() || d.operatorPrefersDirect(operator) {
+		t.Fatal("expired Direct preference was still applied")
+	}
+}

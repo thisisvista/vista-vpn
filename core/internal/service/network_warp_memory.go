@@ -54,6 +54,8 @@ type networkWarpMemory struct {
 	OperatorMethods map[string]networkWarpMethod `json:"operator_methods,omitempty"`
 	OperatorGateways map[string][]networkWarpGateway `json:"operator_gateways,omitempty"`
 	OperatorNeeds    map[string]networkWarpNeed       `json:"operator_needs,omitempty"`
+	DirectNetworks    map[string]time.Time             `json:"direct_networks,omitempty"`
+	OperatorDirect    map[string]time.Time             `json:"operator_direct,omitempty"`
 }
 
 func validNetworkIdentity(identity string) bool {
@@ -89,6 +91,8 @@ func (d *Daemon) readNetworkWarpMemory() networkWarpMemory {
 		OperatorMethods: make(map[string]networkWarpMethod),
 		OperatorGateways: make(map[string][]networkWarpGateway),
 		OperatorNeeds: make(map[string]networkWarpNeed),
+		DirectNetworks: make(map[string]time.Time),
+		OperatorDirect: make(map[string]time.Time),
 }
 	data, err := os.ReadFile(filepath.Join(d.paths.Dir, networkWarpMemoryFile))
 	if err != nil {
@@ -111,6 +115,8 @@ func (d *Daemon) readNetworkWarpMemory() networkWarpMemory {
 	if saved.OperatorMethods != nil { memory.OperatorMethods = saved.OperatorMethods }
 	if saved.OperatorGateways != nil { memory.OperatorGateways = saved.OperatorGateways }
 	if saved.OperatorNeeds != nil { memory.OperatorNeeds = saved.OperatorNeeds }
+	if saved.DirectNetworks != nil { memory.DirectNetworks = saved.DirectNetworks }
+	if saved.OperatorDirect != nil { memory.OperatorDirect = saved.OperatorDirect }
 	return memory
 }
 
@@ -552,6 +558,7 @@ func (d *Daemon) pruneOperatorWarpMemory(memory *networkWarpMemory) {
 	latest := make(map[string]time.Time)
 	for key, entry := range memory.OperatorSNIs { latest[key] = entry.UpdatedAt }
 	for key, entry := range memory.OperatorNeeds { if entry.UpdatedAt.After(latest[key]) { latest[key] = entry.UpdatedAt } }
+	for key, at := range memory.OperatorDirect { if at.After(latest[key]) { latest[key] = at } }
 	for key, entry := range memory.OperatorMethods { if entry.UpdatedAt.After(latest[key]) { latest[key] = entry.UpdatedAt } }
 	for key, entries := range memory.OperatorGateways {
 		for _, entry := range entries { if entry.WorkedAt.After(latest[key]) { latest[key] = entry.WorkedAt } }
@@ -628,4 +635,83 @@ func (d *Daemon) forgetOperatorNeedsWarp(operatorKey string) {
 	if _, ok := memory.OperatorNeeds[operatorKey]; !ok { return }
 	delete(memory.OperatorNeeds, operatorKey)
 	d.writeNetworkWarpMemory(memory)
+}
+
+
+// Direct-route memory mirrors Arman's operator-aware WARP preference in the
+// opposite direction: networks that repeatedly connect directly should not
+// pay the cost of speculative WARP startup on every connection.
+func (d *Daemon) networkPrefersDirect() bool {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) { return false }
+	at := d.readNetworkWarpMemory().DirectNetworks[identity]
+	age := time.Since(at)
+	return !at.IsZero() && age >= 0 && age <= rememberedWarpNeedAge
+}
+
+func (d *Daemon) operatorPrefersDirect(operatorKey string) bool {
+	if !validNetworkIdentity(operatorKey) { return false }
+	at := d.readNetworkWarpMemory().OperatorDirect[operatorKey]
+	age := time.Since(at)
+	return !at.IsZero() && age >= 0 && age <= rememberedWarpNeedAge
+}
+
+func (d *Daemon) rememberDirectRoute(operatorKey string) {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) { identity = "" }
+	if identity == "" && !validNetworkIdentity(operatorKey) { return }
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+	memory := d.readNetworkWarpMemory()
+	now := time.Now().UTC()
+	if identity != "" {
+		memory.DirectNetworks[identity] = now
+		delete(memory.Networks, identity)
+	}
+	if validNetworkIdentity(operatorKey) {
+		memory.OperatorDirect[operatorKey] = now
+		delete(memory.OperatorNeeds, operatorKey)
+	}
+	pruneDirectRouteMemory(&memory)
+	d.pruneNetworkWarpMemory(&memory)
+	d.pruneOperatorWarpMemory(&memory)
+	d.writeNetworkWarpMemory(memory)
+}
+
+func (d *Daemon) forgetDirectRoute(operatorKey string) {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) && !validNetworkIdentity(operatorKey) { return }
+	d.networkMemoryMu.Lock()
+	defer d.networkMemoryMu.Unlock()
+	memory := d.readNetworkWarpMemory()
+	delete(memory.DirectNetworks, identity)
+	if validNetworkIdentity(operatorKey) { delete(memory.OperatorDirect, operatorKey) }
+	d.writeNetworkWarpMemory(memory)
+}
+
+func pruneDirectRouteMemory(memory *networkWarpMemory) {
+	prune := func(entries map[string]time.Time) {
+		for key, at := range entries {
+			age := time.Since(at)
+			if at.IsZero() || age < 0 || age > rememberedWarpNeedAge {
+				delete(entries, key)
+			}
+		}
+	}
+	prune(memory.DirectNetworks)
+	prune(memory.OperatorDirect)
+	if len(memory.DirectNetworks) > maxRememberedNetworks {
+		type item struct { key string; at time.Time }
+		items := make([]item, 0, len(memory.DirectNetworks))
+		for key, at := range memory.DirectNetworks { items = append(items, item{key, at}) }
+		sort.Slice(items, func(i, j int) bool { return items[i].at.Before(items[j].at) })
+		for _, old := range items[:len(items)-maxRememberedNetworks] { delete(memory.DirectNetworks, old.key) }
+	}
+	if len(memory.OperatorDirect) > maxRememberedOperators {
+		type item struct { key string; at time.Time }
+		items := make([]item, 0, len(memory.OperatorDirect))
+		for key, at := range memory.OperatorDirect { items = append(items, item{key, at}) }
+		sort.Slice(items, func(i, j int) bool { return items[i].at.Before(items[j].at) })
+		for _, old := range items[:len(items)-maxRememberedOperators] { delete(memory.OperatorDirect, old.key) }
+	}
 }
