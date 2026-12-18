@@ -281,6 +281,36 @@ func validRememberedGateway(address string) bool {
 	return err == nil && n > 0 && n <= 65535
 }
 
+// mergePreferredWarpGateways keeps the freshest current-network endpoints first,
+// while reserving room for gateways proven on the same operator. A stale
+// network-specific entry must not hide a working gateway learned on mobile
+// data or another network from the same operator.
+func mergePreferredWarpGateways(current, operator []string) []string {
+	const maxPreferred = 8
+	const maxCurrentFirst = 4
+
+	out := make([]string, 0, maxPreferred)
+	seen := make(map[string]bool, maxPreferred)
+	appendValid := func(values []string, limit int) {
+		added := 0
+		for _, address := range values {
+			if !validRememberedGateway(address) || seen[address] {
+				continue
+			}
+			seen[address] = true
+			out = append(out, address)
+			added++
+			if len(out) == maxPreferred || added == limit {
+				return
+			}
+		}
+	}
+	appendValid(current, maxCurrentFirst)
+	appendValid(operator, maxPreferred)
+	appendValid(current, maxPreferred)
+	return out
+}
+
 // rememberedCurrentNetworkWarpGateways returns recent, validated gateways
 // for this network only, newest first. The list is bounded before Aether uses it.
 func (d *Daemon) rememberedCurrentNetworkWarpGateways() []string {
