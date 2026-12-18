@@ -125,13 +125,19 @@ func (e *proxyEngine) getWarpOperatorCountry() string {
 }
 
 func (d *Daemon) rememberEngineNeedsWarp(e *proxyEngine) {
+	operatorKey := ""
+	if e != nil { operatorKey = e.getWarpOperatorKey() }
+	d.forgetDirectRoute(operatorKey)
 	d.rememberCurrentNetworkNeedsWarp()
-	if e != nil { d.rememberOperatorNeedsWarp(e.getWarpOperatorKey()) }
+	if e != nil { d.rememberOperatorNeedsWarp(operatorKey) }
 }
 
 func (d *Daemon) forgetEngineNeedsWarp(e *proxyEngine) {
+	operatorKey := ""
+	if e != nil { operatorKey = e.getWarpOperatorKey() }
 	d.forgetCurrentNetworkNeedsWarp()
-	if e != nil { d.forgetOperatorNeedsWarp(e.getWarpOperatorKey()) }
+	if e != nil { d.forgetOperatorNeedsWarp(operatorKey) }
+	d.rememberDirectRoute(operatorKey)
 }
 
 // startEngine opens the SOCKS5/HTTP listener and returns an engine that
@@ -338,6 +344,8 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	}
 	knownWarp := cfg.Warp.Mode == config.WarpModeFallback &&
 		(d.networkNeedsWarp() || d.operatorNeedsWarp(e.getWarpOperatorKey()))
+	knownDirect := cfg.Warp.Mode == config.WarpModeFallback &&
+		(d.networkPrefersDirect() || d.operatorPrefersDirect(e.getWarpOperatorKey()))
 	var warpReady <-chan struct{}
 	if knownWarp {
 		// Networks or operators previously recorded as requiring WARP get it ready early;
@@ -510,7 +518,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	withPass.Auth, withPass.Pass = auth, pass
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
-	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
+	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp && !knownDirect {
 		headStartTimer = time.AfterFunc(d.warpFallbackHeadStartFor(e), func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
@@ -623,6 +631,8 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		d.engineWarpOperatorKey(ctx, e)
 		knownWarp = knownWarp || d.operatorNeedsWarp(e.getWarpOperatorKey())
 	}
+	knownDirect := e.cfg.Warp.Mode == config.WarpModeFallback &&
+		(d.networkPrefersDirect() || d.operatorPrefersDirect(e.getWarpOperatorKey()))
 	if knownWarp {
 		warpReady = d.prewarmWarp(e)
 	}
@@ -697,7 +707,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	cfg.Auth, cfg.Pass = auth, pass
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
-	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
+	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp && !knownDirect {
 		headStartTimer = time.AfterFunc(d.warpFallbackHeadStartFor(e), func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
