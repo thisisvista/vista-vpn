@@ -273,6 +273,39 @@ func warpFallbackHeadStart(country string) time.Duration {
 	return 5 * time.Second
 }
 
+// warpRecoveryKey identifies the physical network/operator for a one-shot
+// Direct-recovery hint. Prefer the opaque ASN key; fall back to Android's
+// one-way network fingerprint when operator metadata is unavailable.
+func (d *Daemon) warpRecoveryKey(e *proxyEngine) string {
+	if e != nil {
+		if key := e.getWarpOperatorKey(); key != "" {
+			return key
+		}
+	}
+	return d.currentNetworkIdentity()
+}
+
+// noteDirectWarpRecovery records Arman's "directAgain" behavior without
+// changing the currently active WARP route.
+func (d *Daemon) noteDirectWarpRecovery(e *proxyEngine) {
+	key := d.warpRecoveryKey(e)
+	if key == "" {
+		return
+	}
+	d.warpDirectRecovered.Store(&key)
+}
+
+// warpFallbackHeadStartFor consumes the recovery hint once. The next
+// Direct-first attempt starts WARP immediately so it is ready if Direct fails.
+func (d *Daemon) warpFallbackHeadStartFor(e *proxyEngine) time.Duration {
+	key := d.warpRecoveryKey(e)
+	if recovered := d.warpDirectRecovered.Swap(nil); recovered != nil && key != "" && *recovered == key {
+		logx.Info("Direct recovered on this network previously; prewarming WARP immediately for the next Direct-first attempt")
+		return 0
+	}
+	return warpFallbackHeadStart(e.getWarpOperatorCountry())
+}
+
 // stopUnusedWarpPrewarm stops an Aether process that was started during the
 // Direct head-start but was not needed because the Mozilla route succeeded.
 func (d *Daemon) stopUnusedWarpPrewarm(e *proxyEngine) {
@@ -478,7 +511,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
 	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
-		headStartTimer = time.AfterFunc(warpFallbackHeadStart(e.getWarpOperatorCountry()), func() {
+		headStartTimer = time.AfterFunc(d.warpFallbackHeadStartFor(e), func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
 		})
@@ -665,7 +698,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
 	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
-		headStartTimer = time.AfterFunc(warpFallbackHeadStart(e.getWarpOperatorCountry()), func() {
+		headStartTimer = time.AfterFunc(d.warpFallbackHeadStartFor(e), func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
 		})
