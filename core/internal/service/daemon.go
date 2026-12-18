@@ -195,6 +195,9 @@ type Daemon struct {
 	networkMemoryMu   sync.Mutex
 	warpChosen        atomic.Bool // WARP selected temporarily from the Servers page.
 	pathWatch         pathWatch
+	// warpDirectRecovered remembers that Direct recovered while WARP carried traffic.
+	// The next fallback reconnect gets an immediate WARP prewarm, matching Arman's policy.
+	warpDirectRecovered atomic.Pointer[string]
 	edgeScan          edgeScan
 	warpProvision     warpProvision
 
@@ -210,6 +213,8 @@ type Daemon struct {
 	connectAttempt *connectAttempt
 	connectFailure string
 	engine         *proxyEngine
+	warpStartupCancel context.CancelFunc
+	warpStartupDone chan struct{}
 	state          engineState
 	countries      []serverlist.Country
 	exit           *proxy.ExitProbeResult
@@ -537,7 +542,35 @@ func (d *Daemon) waitForNetwork() bool {
 func (d *Daemon) SetOn(on bool) {
 	d.endAutoConnect()
 	d.endConnect()
+	if !on {
+		// Cancel Aether immediately on an explicit Disconnect. Waiting for the
+		// supervisor to process RequestRestart can leave a Gateway scan or
+		// detached WARP prewarm running after the user has turned the proxy off.
+		d.cancelWarpStartup()
+	}
 	d.setOn(on)
+}
+
+// cancelWarpStartup interrupts an in-flight Aether prewarm before the
+// supervisor reaches proxyEngine.stop. The startup context is independent
+// of the Connect attempt so it can warm up in parallel with Guardian; an
+// explicit Disconnect must therefore cancel it directly.
+func (d *Daemon) cancelWarpStartup() {
+	d.mu.Lock()
+	cancel := d.warpStartupCancel
+	d.mu.Unlock()
+	if cancel == nil {
+		engine := d.currentEngine()
+		if engine != nil {
+			engine.warpMu.Lock()
+			cancel = engine.warpStartCancel
+			engine.warpMu.Unlock()
+		}
+	}
+	if cancel != nil {
+		logx.Info("WARP: Disconnect requested; cancelling Gateway scan and engine startup")
+		cancel()
+	}
 }
 
 func (d *Daemon) setOn(on bool) {

@@ -93,16 +93,16 @@ func parseWarpSNICandidates(body []byte) ([]string, error) {
 
 // enrichAutomaticWarpOptions loads operator memory and the release manifest
 // concurrently. Either lookup may fail without preventing built-in SNI probing.
-func (d *Daemon) enrichAutomaticWarpOptions(ctx context.Context, options *warp.Options) {
+func (d *Daemon) enrichAutomaticWarpOptions(ctx context.Context, e *proxyEngine, options *warp.Options) {
 	if options == nil || options.Way != "" { return }
 	lookupCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
 	defer cancel()
-	type operatorResult struct { key string; err error }
+	type operatorResult struct { key string }
 	operatorCh := make(chan operatorResult, 1)
 	sniCh := make(chan []string, 1)
 	go func() {
-		key, err := detectNetworkOperatorKey(lookupCtx)
-		operatorCh <- operatorResult{key: key, err: err}
+		key := d.engineWarpOperatorKey(lookupCtx, e)
+		operatorCh <- operatorResult{key: key}
 	}()
 	go func() { sniCh <- fetchWarpSNICandidates(lookupCtx) }()
 	operatorDone, sniDone := false, false
@@ -112,7 +112,7 @@ func (d *Daemon) enrichAutomaticWarpOptions(ctx context.Context, options *warp.O
 			operatorDone, sniDone = true, true
 		case result := <-operatorCh:
 			operatorDone = true
-			if result.err == nil {
+			if result.key != "" {
 				options.OperatorKey = result.key
 				options.PreferredSNI = d.rememberedOperatorSNI(result.key)
 				if options.PreferredWay == "" {

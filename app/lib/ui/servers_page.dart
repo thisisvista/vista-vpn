@@ -29,11 +29,17 @@ class ServersPage extends StatefulWidget {
 /// it opens.
 const _pingStale = Duration(minutes: 30);
 
+const _warpChoice = 'warp';
+
+WarpTest? _lastWarpTest;
+DateTime? _lastWarpAt;
+
 class _ServersPageState extends State<ServersPage> {
   List<Location>? _locations;
   DateTime? _pingedAt;
   String _country = '';
   bool _testing = false;
+  bool _warpTesting = false;
 
   StreamSubscription<PingEvent>? _run;
   int _runId = 0;
@@ -53,6 +59,11 @@ class _ServersPageState extends State<ServersPage> {
 
   /// The Aether engine is packaged in this build, even while WARP is Off.
   bool get _warpAvailable => _core.status?.warpAvailable ?? false;
+  bool get _warpOnly => _core.status?.warp?.only ?? false;
+  bool get _warpActive =>
+      (_core.status?.proxyOn ?? false) &&
+      (_core.status?.warp?.active ?? false) &&
+      (_core.status?.warp?.ready ?? false);
 
   @override
   void initState() {
@@ -88,6 +99,12 @@ class _ServersPageState extends State<ServersPage> {
           (at == null || DateTime.now().difference(at) > _pingStale)) {
         unawaited(_test());
       }
+      final warpAt = _lastWarpAt;
+      if (_warpAvailable &&
+          _warpActive &&
+          (warpAt == null || DateTime.now().difference(warpAt) > _pingStale)) {
+        unawaited(_testWarp());
+      }
     } on CoreApiException catch (e) {
       if (mounted) showError(context, e.message);
     } on CoreUnavailable {
@@ -96,7 +113,11 @@ class _ServersPageState extends State<ServersPage> {
   }
 
   Future<void> _choose(String country) async {
-    if (_busy != null || _country.toLowerCase() == country.toLowerCase()) {
+    final isWarp = country == _warpChoice;
+    if (_busy != null ||
+        (isWarp
+            ? (_warpOnly || _country.toLowerCase() == _warpChoice)
+            : _country.toLowerCase() == country.toLowerCase())) {
       return;
     }
     setState(() => _busy = country);
@@ -111,7 +132,23 @@ class _ServersPageState extends State<ServersPage> {
     });
   }
 
+  Future<void> _testWarp() async {
+    if (_warpTesting || !_warpAvailable || !_warpActive) return;
+    if (mounted) setState(() => _warpTesting = true);
+    try {
+      _lastWarpTest = await _core.call((api) => api.warpTest());
+      _lastWarpAt = DateTime.now();
+    } on CoreApiException catch (e) {
+      _lastWarpTest = WarpTest.fromJson({'error': e.message});
+      _lastWarpAt = DateTime.now();
+    } on CoreUnavailable {
+      // The shell shows the problem; do not turn an unknown result into success.
+    }
+    if (mounted) setState(() => _warpTesting = false);
+  }
+
   Future<void> _test({bool fresh = false}) async {
+    if (fresh && _warpAvailable && _warpActive) unawaited(_testWarp());
     final l = AppLocalizations.of(context);
     final codes = [
       for (final loc in _locations ?? const <Location>[]) loc.code,
@@ -213,6 +250,7 @@ class _ServersPageState extends State<ServersPage> {
     final list = [
       for (final loc in _locations ?? const <Location>[])
         if (!isRecommendedPlace(loc.code)) loc,
+      if (_warpAvailable) _warpLocation(),
     ];
     list.sort((a, b) {
       final da = a.answered ? a.pingMs : 1 << 30;
@@ -226,6 +264,16 @@ class _ServersPageState extends State<ServersPage> {
     return list;
   }
 
+  Location _warpLocation() {
+    final test = _warpActive ? _lastWarpTest : null;
+    return Location.fromJson({
+      'code': _warpChoice,
+      'name': 'WARP',
+      'ping_ms': test != null && test.ok ? test.ms : 0,
+      'ping_error': test != null && !test.ok ? 'failed' : '',
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -233,7 +281,7 @@ class _ServersPageState extends State<ServersPage> {
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    final chosen = _country.toLowerCase();
+    final chosen = _warpOnly ? _warpChoice : _country.toLowerCase();
     final countries = _countries(l);
     final recommended = (_locations ?? const <Location>[])
         .where((loc) => isRecommendedPlace(loc.code))
@@ -285,24 +333,7 @@ class _ServersPageState extends State<ServersPage> {
             ),
           ],
         ),
-        if (_warpAvailable) ...[
-          const SizedBox(height: 14),
-          _ChoiceCard(
-            children: [
-              _ChoiceRow(
-                leading: const Icon(Icons.public_rounded, size: 30),
-                title: 'WARP',
-                subtitle: l.localeName.startsWith('fa')
-                    ? 'اتصال فقط از مسیر WARP، بدون موزیلا'
-                    : 'WARP only, without Mozilla',
-                selected: chosen == 'warp',
-                busy: _busy == 'warp',
-                onTap: () => _choose('warp'),
-              ),
-            ],
-          ),
-        ],
-        const SizedBox(height: 20),
+const SizedBox(height: 20),
         _SectionHeader(
           title: l.locationsSection,
           action: TextButton.icon(
@@ -351,15 +382,25 @@ class _ServersPageState extends State<ServersPage> {
           _ChoiceCard(
             children: [
               for (final loc in countries)
-                _ChoiceRow(
-                  leading: CountryFlag(code: loc.code, width: 36),
-                  title: locationName(l, loc.code, loc.name),
-                  subtitle: _subtitle(loc),
-                  delay: _Delay(location: loc, testing: _pending.contains(loc.code)),
-                  selected: chosen == loc.code.toLowerCase(),
-                  busy: _busy?.toLowerCase() == loc.code.toLowerCase(),
-                  onTap: () => _choose(loc.code),
-                ),
+                if (loc.code == _warpChoice)
+                  _ChoiceRow(
+                    leading: const CountryFlag(code: warpPlace, width: 36),
+                    title: 'WARP',
+                    delay: _Delay(location: loc, testing: _warpTesting),
+                    selected: chosen == _warpChoice,
+                    busy: _busy == _warpChoice,
+                    onTap: () => _choose(_warpChoice),
+                  )
+                else
+                  _ChoiceRow(
+                    leading: CountryFlag(code: loc.code, width: 36),
+                    title: locationName(l, loc.code, loc.name),
+                    subtitle: _subtitle(loc),
+                    delay: _Delay(location: loc, testing: _pending.contains(loc.code)),
+                    selected: chosen == loc.code.toLowerCase(),
+                    busy: _busy?.toLowerCase() == loc.code.toLowerCase(),
+                    onTap: () => _choose(loc.code),
+                  ),
             ],
           ),
       ],

@@ -21,6 +21,7 @@ import 'port_dialog.dart';
 import 'relay_test_dialog.dart';
 import 'reset_settings.dart';
 import 'widgets.dart';
+import 'warp_logs_page.dart';
 
 /// The program file the user picks in the system's open dialog (title, the
 /// kind of file); tests replace it.
@@ -121,11 +122,6 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       'WARP',
       [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
     ),
-  if (Platform.isAndroid)
-    (
-      l.groupApp,
-      [(SettingsSection.usage, Icons.data_usage_rounded, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage')],
-    ),
   (
     l.sectionBypass,
     [
@@ -133,6 +129,12 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       (SettingsSection.fragment, Icons.content_cut_rounded, l.tlsFragment),
       (SettingsSection.upstreamProxy, Icons.lan_outlined, l.upstreamProxy),
       (SettingsSection.edge, Icons.alt_route_rounded, l.localeName.startsWith('fa') ? 'Edge سفارشی' : 'Custom Edge'),
+    ],
+  ),
+  (
+    l.groupApp,
+    [
+      (SettingsSection.usage, Icons.data_usage_rounded, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage'),
     ],
   ),
   // The app's port and the web dashboard: computers only.
@@ -571,11 +573,35 @@ class _SettingsPageState extends State<SettingsPage> {
                 value: _str(['warp', 'sni']),
                 onSave: (v) => _save({['warp', 'sni']: v.trim()}),
               ),
+              // Arman's Auto mode is an empty override: the engine probes
+              // its ordered SNI candidates and remembers a working choice.
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  ChoiceChip(
+                    label: Text(l.localeName.startsWith('fa') ? 'خودکار (Auto)' : 'Automatic (Auto)'),
+                    selected: _str(['warp', 'sni']).isEmpty,
+                    onSelected: _saving || _str(['warp', 'sni']).isEmpty
+                        ? null
+                        : (_) => _save({['warp', 'sni']: ''}),
+                  ),
+                  if ((_core.status?.warp?.sni ?? '').isNotEmpty)
+                    Chip(
+                      avatar: const Icon(Icons.check_circle, size: 16),
+                      label: Text(
+                        '${l.localeName.startsWith('fa') ? 'در حال استفاده' : 'In use'}: ${_core.status!.warp!.sni}',
+                      ),
+                    ),
+                ],
+              ),
               if (_core.status?.warp?.sniNames case final names? when names.isNotEmpty) ...[
+                const SizedBox(height: 8),
                 Align(
                   alignment: AlignmentDirectional.centerStart,
                   child: Text(
-                    l.localeName.startsWith('fa') ? 'SNIهای پیشنهادی' : 'Suggested SNI names',
+                    l.localeName.startsWith('fa') ? 'SNIهای پیشنهادی آرمان' : 'Arman suggested SNI names',
                     style: Theme.of(context).textTheme.labelMedium,
                   ),
                 ),
@@ -655,8 +681,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               _TextSetting(
                 label: 'MTU',
-                hint: '576–1500; 0 or empty = automatic',
-                value: (_get(['warp', 'mtu'])?.toString() ?? ''),
+                hint: l.localeName.startsWith('fa') ? 'پیش‌فرض ۱۲۸۰؛ مقدار خالی یا صفر = ۱۲۸۰' : 'Default 1280; empty or 0 = 1280',
+                value: (_get(['warp', 'mtu'])?.toString() ?? '1280'),
                 validator: (v) {
                   if (v.trim().isEmpty || v.trim() == '0') return null;
                   final n = int.tryParse(v.trim());
@@ -802,6 +828,25 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
           if (_core.status?.warp case final warp? when warp.ready || warp.active)
             _WarpTest(core: _core),
+          const Divider(height: 1),
+          ListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+            leading: const Icon(Icons.receipt_long_rounded),
+            title: Text(
+              l.localeName.startsWith('fa') ? 'لاگ زندهٔ WARP' : 'Live WARP logs',
+            ),
+            subtitle: Text(
+              l.localeName.startsWith('fa')
+                  ? 'مشاهدهٔ تلاش‌های اتصال، اسکن دروازه‌ها و خطاهای Aether'
+                  : 'Gateway scans, connection attempts and Aether errors',
+            ),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => WarpLogsPage(core: _core),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -3767,6 +3812,8 @@ class _WarpTestState extends State<_WarpTest> {
                         ),
                         const SizedBox(height: 4),
                         Text([
+                          if (result.networkOperator.isNotEmpty)
+                            "${fa ? 'شبکه' : 'Network'}: ${result.networkOperator}${result.networkCountry.isNotEmpty ? ' · ${result.networkCountry}' : ''}",
                           if (result.ms > 0) '${result.ms} ms',
                           if (result.country.isNotEmpty) result.country,
                           if (result.colo.isNotEmpty) 'Cloudflare ${result.colo}',

@@ -590,3 +590,35 @@ func TestReadAetherGatewayMetadata(t *testing.T) {
 		t.Fatalf("metadata profile=%q carrier=%q", profile, carrier)
 	}
 }
+
+
+func TestStartDoesNotSpawnAetherAfterCancellationDuringGatewayPreflight(t *testing.T) {
+	manager, _, _, _ := testManager(t, func(context.Context, string) error { return nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	oldProbe := probeAutomaticSNI
+	defer func() { probeAutomaticSNI = oldProbe }()
+	probeAutomaticSNI = func(context.Context, string, string) (bool, error) {
+		cancel()
+		return false, context.Canceled
+	}
+
+	var starts int
+	manager.startProcess = func(string, []string, []string) process {
+		starts++
+		return &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	}
+
+	_, err := manager.Start(ctx, Options{
+		Way: "plain",
+		PreferredGateways: []string{"192.0.2.1:443"},
+		StartupTimeout: time.Second,
+	})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Start error = %v, want context.Canceled", err)
+	}
+	if starts != 0 {
+		t.Fatalf("Aether process starts = %d, want 0 after cancellation", starts)
+	}
+}

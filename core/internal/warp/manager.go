@@ -308,6 +308,10 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	ways := startupWays(options)
 	var lastErr error
 	for _, way := range ways {
+		if err := startupCtx.Err(); err != nil {
+			lastErr = err
+			break
+		}
 		wayArgs, wayEnv, err := warpWay(way)
 		if err != nil {
 			return "", err
@@ -355,6 +359,12 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		m.noGateway = noGateway
 		m.eventMu.Unlock()
 		m.tunnelReady.Store(false)
+		// Disconnect may arrive during SNI or remembered-gateway preflight.
+		// Do not spawn a fresh Aether process after startup has been cancelled.
+		if err := startupCtx.Err(); err != nil {
+			lastErr = err
+			break
+		}
 		child := m.startProcess(m.binary, attemptArgs, attemptEnv)
 		if err := child.Start(); err != nil {
 			lastErr = fmt.Errorf("start WARP engine using %s: %w", way, err)

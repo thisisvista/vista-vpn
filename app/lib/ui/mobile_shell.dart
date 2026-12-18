@@ -244,6 +244,11 @@ class _SettingsList extends StatelessWidget {
           section(SettingsSection.upstreamProxy, Icons.lan_outlined, l.upstreamProxy),
         ]),
         group(l.groupApp, [
+          section(
+            SettingsSection.usage,
+            Icons.data_usage_rounded,
+            l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage',
+          ),
           if (!Platform.isAndroid)
             section(SettingsSection.advanced, Icons.build_outlined, l.sectionAdvanced),
           tile(Icons.receipt_long_outlined, l.navLogs,

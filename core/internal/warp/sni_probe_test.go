@@ -9,14 +9,14 @@ import (
 func TestChooseAutomaticSNIPrefersConfiguredOrder(t *testing.T) {
 	old := probeAutomaticSNI
 	defer func() { probeAutomaticSNI = old }()
-	probeAutomaticSNI = func(_ context.Context, gateway, name string) error {
+	probeAutomaticSNI = func(_ context.Context, gateway, name string) (bool, error) {
 		if gateway != "192.0.2.10:443" {
 			t.Errorf("gateway = %q", gateway)
 		}
 		if name == "openai.com" || name == "grok.com" {
-			return nil
+			return true, nil
 		}
-		return errors.New("blocked")
+		return true, errors.New("blocked")
 	}
 
 	got, err := chooseAutomaticSNI(context.Background(), Options{Endpoint: "192.0.2.10:443"})
@@ -31,9 +31,9 @@ func TestChooseAutomaticSNIPrefersConfiguredOrder(t *testing.T) {
 func TestChooseAutomaticSNIPrefersRememberedOperatorName(t *testing.T) {
 	old := probeAutomaticSNI
 	defer func() { probeAutomaticSNI = old }()
-	probeAutomaticSNI = func(_ context.Context, _, name string) error {
-		if name == "nodejs.org" || name == "openai.com" { return nil }
-		return errors.New("blocked")
+	probeAutomaticSNI = func(_ context.Context, _, name string) (bool, error) {
+		if name == "nodejs.org" || name == "openai.com" { return true, nil }
+		return true, errors.New("blocked")
 	}
 	got, err := chooseAutomaticSNI(context.Background(), Options{PreferredSNI: "nodejs.org"})
 	if err != nil { t.Fatal(err) }
@@ -42,8 +42,8 @@ func TestChooseAutomaticSNIPrefersRememberedOperatorName(t *testing.T) {
 func TestChooseAutomaticSNIFailsWhenEveryNameIsBlocked(t *testing.T) {
 	old := probeAutomaticSNI
 	defer func() { probeAutomaticSNI = old }()
-	probeAutomaticSNI = func(context.Context, string, string) error {
-		return errors.New("blocked")
+	probeAutomaticSNI = func(context.Context, string, string) (bool, error) {
+		return true, errors.New("blocked")
 	}
 
 	if got, err := chooseAutomaticSNI(context.Background(), Options{}); err == nil || got != "" {
@@ -54,14 +54,30 @@ func TestChooseAutomaticSNIFailsWhenEveryNameIsBlocked(t *testing.T) {
 func TestChooseAutomaticSNIHonorsManualNameWithoutProbing(t *testing.T) {
 	old := probeAutomaticSNI
 	defer func() { probeAutomaticSNI = old }()
-	probeAutomaticSNI = func(context.Context, string, string) error {
+	probeAutomaticSNI = func(context.Context, string, string) (bool, error) {
 		t.Fatal("manual SNI must not trigger automatic probes")
-		return nil
+		return false, nil
 	}
 
 	got, err := chooseAutomaticSNI(context.Background(), Options{SNI: "custom.example"})
 	if err != nil || got != "custom.example" {
 		t.Fatalf("chooseAutomaticSNI() = %q, %v", got, err)
+	}
+}
+
+
+func TestChooseAutomaticSNIUsesFirstCandidateWhenGatewayDoesNotAnswer(t *testing.T) {
+	old := probeAutomaticSNI
+	defer func() { probeAutomaticSNI = old }()
+	probeAutomaticSNI = func(context.Context, string, string) (bool, error) {
+		return false, errors.New("gateway unreachable")
+	}
+	got, err := chooseAutomaticSNI(context.Background(), Options{SNICandidates: []string{"manifest.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "manifest.example" {
+		t.Fatalf("selected SNI = %q, want first manifest candidate when probe gateway is unreachable", got)
 	}
 }
 

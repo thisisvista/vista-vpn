@@ -1,11 +1,45 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"testing"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
+	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
+
+func TestDisconnectCancelsWarpStartupImmediately(t *testing.T) {
+	startupCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	engine := &proxyEngine{warpStartCancel: cancel}
+	d := &Daemon{engine: engine}
+	d.SetOn(false)
+
+	select {
+	case <-startupCtx.Done():
+		// Disconnect must cancel the detached WARP prewarm immediately.
+	default:
+		t.Fatal("Disconnect did not cancel the in-flight WARP startup")
+	}
+}
+
+func TestDisconnectCancelsWARPOnlyStartupBeforeEnginePublication(t *testing.T) {
+	d := &Daemon{}
+	engine := &proxyEngine{}
+	startupCtx, finish := d.beginWarpStartup(engine, context.Background())
+	defer finish()
+
+	// superviseEngine does not publish d.engine until startEngine returns.
+	// Disconnect must still find and cancel this in-flight startup.
+	d.SetOn(false)
+	select {
+	case <-startupCtx.Done():
+	default:
+		t.Fatal("Disconnect did not cancel WARP startup before engine publication")
+	}
+}
 
 func TestWarpStatusState(t *testing.T) {
 	tests := []struct {
@@ -91,5 +125,39 @@ func TestRepeatedOffDoesNotClearNewTemporaryWARPChoice(t *testing.T) {
 	d.setOn(false)
 	if !d.warpChosen.Load() {
 		t.Fatal("repeating Off while already off must not clear a newly chosen temporary WARP route")
+	}
+}
+
+
+func TestWarpFailureCanHelpMatchesArmanPolicy(t *testing.T) {
+	for _, tt := range []struct {
+		code string
+		want bool
+	}{
+		{proxy.FailureNoNetwork, true},
+		{proxy.FailureUnreachable, true},
+		{proxy.FailureOther, true},
+		{proxy.FailureSignIn, false},
+		{proxy.FailureQuota, false},
+		{proxy.FailureNotEntitled, false},
+		{proxy.FailureNoAccount, false},
+		{proxy.FailureServer, false},
+		{proxy.FailureLocationRefused, false},
+		{proxy.FailureRefused, false},
+	} {
+		t.Run(tt.code, func(t *testing.T) {
+			if got := warpFailureCanHelp(tt.code); got != tt.want {
+				t.Fatalf("warpFailureCanHelp(%q) = %t, want %t", tt.code, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWarpOptionsUseArmanDefaultMTU(t *testing.T) {
+	if got := warpOptions(config.Warp{}, "").MTU; got != 1280 {
+		t.Fatalf("default WARP MTU = %d, want Arman's 1280", got)
+	}
+	if got := warpOptions(config.Warp{MTU: 1360}, "").MTU; got != 1360 {
+		t.Fatalf("explicit WARP MTU = %d, want 1360", got)
 	}
 }
