@@ -210,6 +210,8 @@ type Daemon struct {
 	connectAttempt *connectAttempt
 	connectFailure string
 	engine         *proxyEngine
+	warpStartupCancel context.CancelFunc
+	warpStartupDone chan struct{}
 	state          engineState
 	countries      []serverlist.Country
 	exit           *proxy.ExitProbeResult
@@ -551,13 +553,17 @@ func (d *Daemon) SetOn(on bool) {
 // of the Connect attempt so it can warm up in parallel with Guardian; an
 // explicit Disconnect must therefore cancel it directly.
 func (d *Daemon) cancelWarpStartup() {
-	engine := d.currentEngine()
-	if engine == nil {
-		return
+	d.mu.Lock()
+	cancel := d.warpStartupCancel
+	d.mu.Unlock()
+	if cancel == nil {
+		engine := d.currentEngine()
+		if engine != nil {
+			engine.warpMu.Lock()
+			cancel = engine.warpStartCancel
+			engine.warpMu.Unlock()
+		}
 	}
-	engine.warpMu.Lock()
-	cancel := engine.warpStartCancel
-	engine.warpMu.Unlock()
 	if cancel != nil {
 		logx.Info("WARP: Disconnect requested; cancelling Gateway scan and engine startup")
 		cancel()
