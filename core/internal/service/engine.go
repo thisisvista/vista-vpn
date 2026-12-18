@@ -466,6 +466,29 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			selected, fromState, standIn = next, false, true
 		}
 	}
+	// When Automatic has already brought WARP up, do not use Mozilla's
+	// recommended anycast endpoint: it can land far from the WARP egress.
+	// Prefer a fixed Mozilla location in the Cloudflare colo country, then
+	// the established European fallback order. Explicit user selections and
+	// an already-required stand-in are never overridden.
+	if server == "" && country == "" && !standIn && cfg.Warp.Mode == config.WarpModeFallback {
+		e.warpMu.Lock()
+		manager := e.warpManager
+		e.warpMu.Unlock()
+		if manager != nil && manager.TunnelReady() {
+			codes := recommendedFallbackCountries
+			if colo, ok := warp.ColoOf(manager.Info().Colo); ok {
+				codes = append([]string{colo.Country}, codes...)
+			}
+			for _, code := range codes {
+				if servers := proxy.LocationCandidates(countries, code); len(servers) > 0 {
+					logx.Info("WARP: replacing recommended anycast location with a fixed nearby location colo=%s country=%s", manager.Info().Colo, code)
+					selected, fromState, standIn = servers[0], false, true
+					break
+				}
+			}
+		}
+	}
 	selectionSource := "single_available_location"
 	switch {
 	case standIn:
