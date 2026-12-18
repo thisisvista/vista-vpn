@@ -3,6 +3,7 @@ package service
 import (
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestParseOperatorASN(t *testing.T) {
@@ -56,5 +57,18 @@ func TestParseCloudflareOperatorDisplay(t *testing.T) {
 
 	if _, _, err := parseCloudflareOperatorDisplay([]byte(`{"asn":0,"asOrganization":"Unknown","country":"IR"}`)); err == nil {
 		t.Fatal("invalid ASN must be rejected")
+	}
+}
+
+func TestWarpFallbackHeadStartMatchesArmanNetworkPolicy(t *testing.T) {
+	for _, tc := range []struct { country string; want time.Duration }{
+		{country: "IR", want: 2 * time.Second},
+		{country: "ir", want: 2 * time.Second},
+		{country: "NL", want: 5 * time.Second},
+		{country: "", want: 5 * time.Second},
+	} {
+		if got := warpFallbackHeadStart(tc.country); got != tc.want {
+			t.Errorf("warpFallbackHeadStart(%q) = %s, want %s", tc.country, got, tc.want)
+		}
 	}
 }
