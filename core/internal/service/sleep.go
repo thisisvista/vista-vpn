@@ -281,6 +281,25 @@ func (d *Daemon) registerDevices() {
 	})
 }
 
+// dropController closes the current upstream and returns the engine to its
+// asleep state so the next wake performs a fresh route decision. It refuses
+// while an existing client/test still owns the controller.
+func (e *proxyEngine) dropController() bool {
+	e.idle.mu.Lock()
+	if e.controller == nil || e.idle.inUse != 0 || e.idle.stopped {
+		e.idle.mu.Unlock()
+		return false
+	}
+	c := e.controller
+	e.controller = nil
+	e.idle.sleeping = time.Now()
+	e.idle.mu.Unlock()
+	if err := c.Close(); err != nil {
+		logx.Warn("closing upstream before a fresh route decision failed: %s", logx.Err(err))
+	}
+	return true
+}
+
 // sleepWhenIdle puts the engine to sleep after proxy.idle_sleep without a
 // connection through Mozilla, until the engine stops.
 func (d *Daemon) sleepWhenIdle(e *proxyEngine, stopped <-chan struct{}) {
