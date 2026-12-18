@@ -261,10 +261,9 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 }
 
 
-// warpFallbackHeadStart gives Android mobile networks a shorter Direct-first
-// window before Aether starts in parallel. This follows Arman's 2-second
-// mobile-network head start while retaining the more conservative desktop
-// delay. WARP is still only selected after the direct upstream fails.
+// warpFallbackHeadStart gives Iranian networks Arman's shorter Direct-first
+// window before Aether starts in parallel. Other networks retain five seconds.
+// WARP is still only selected after the direct upstream fails.
 func warpFallbackHeadStart(country string) time.Duration {
 	// Arman gives Iranian networks a shorter Direct-first window; all other
 	// networks retain the five-second head start, independent of platform.
