@@ -195,6 +195,9 @@ type Daemon struct {
 	networkMemoryMu   sync.Mutex
 	warpChosen        atomic.Bool // WARP selected temporarily from the Servers page.
 	pathWatch         pathWatch
+	// warpDirectRecovered remembers that Direct recovered while WARP carried traffic.
+	// The next fallback reconnect gets an immediate WARP prewarm, matching Arman's policy.
+	warpDirectRecovered atomic.Pointer[string]
 	edgeScan          edgeScan
 	warpProvision     warpProvision
 
