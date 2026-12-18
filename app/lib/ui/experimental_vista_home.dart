@@ -3,6 +3,7 @@ import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 
 import '../app_settings.dart';
 import '../core/android_core.dart';
@@ -370,6 +371,11 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
         : connected
             ? l.stateConnected
             : look.label;
+    // Show Cloudflare only when the core confirms a ready, active WARP route.
+    // A configured WARP mode or a prewarmed sidecar is not enough.
+    final warpConnected = connected &&
+        status.warp?.active == true &&
+        status.warp?.ready == true;
     // Respect the OS reduced-motion setting. Apart from accessibility,
     // this keeps widget tests and devices with animations disabled settled.
     final reduceMotion = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
@@ -585,15 +591,46 @@ class _ExperimentalVistaHomeState extends State<ExperimentalVistaHome>
                         ),
                 ),
                 const SizedBox(height: 14),
-                Text(
-                  stateLabel,
-                        textAlign: TextAlign.center,
-                        style: baseText.headlineSmall?.copyWith(
-                          color: on ? accent : foreground,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: -0.3,
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      stateLabel,
+                      textAlign: TextAlign.center,
+                      style: baseText.headlineSmall?.copyWith(
+                        color: on ? accent : foreground,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                    if (warpConnected) ...[
+                      const SizedBox(width: 9),
+                      Tooltip(
+                        message: 'Cloudflare WARP',
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SvgPicture.asset(
+                              'assets/brand/cloudflare.svg',
+                              width: 23,
+                              height: 23,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'WARP',
+                              style: baseText.titleSmall?.copyWith(
+                                color: const Color(0xFFF38020),
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.2,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
+                    ],
+                  ],
+                ),
                       SizedBox(
                         // Keep the content below the connection status at a
                         // fixed vertical position before and after connecting.
