@@ -644,6 +644,17 @@ func (m *Manager) TunnelReady() bool {
 // process whose data path repeatedly failed independent HTTPS health checks.
 // It never starts a second child and returns false when no supervisor owns it.
 func (m *Manager) RestartAfterHealthFailure() bool {
+	return m.restartSupervisorChild("health-triggered")
+}
+
+// RestartForNetworkChange replaces the active Aether child after Android
+// reports a new physical network. The old MASQUE session may remain alive
+// while bound to the previous mobile-data network.
+func (m *Manager) RestartForNetworkChange() bool {
+	return m.restartSupervisorChild("network-change")
+}
+
+func (m *Manager) restartSupervisorChild(reason string) bool {
 	m.mu.Lock()
 	child := m.child
 	active := m.supervisorActive
@@ -654,7 +665,7 @@ func (m *Manager) RestartAfterHealthFailure() bool {
 	m.tunnelReady.Store(false)
 	m.mu.Unlock()
 	if err := child.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
-		logx.Warn("Aether health-triggered restart could not stop the process: %s", logx.Err(err))
+		logx.Warn("Aether %s restart could not stop the process: %s", reason, logx.Err(err))
 		return false
 	}
 	return true
