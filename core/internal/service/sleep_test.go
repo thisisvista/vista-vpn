@@ -176,7 +176,7 @@ func TestDropControllerRefusesStoppedEngine(t *testing.T) {
 
 func TestDropControllerRefusesMissingController(t *testing.T) {
 	e := &proxyEngine{}
-	if e.dropController() {
+	if e.dropController(e.controller) {
 		t.Fatal("must not report a drop when there is no controller")
 	}
 	if !e.asleepSince().IsZero() {
