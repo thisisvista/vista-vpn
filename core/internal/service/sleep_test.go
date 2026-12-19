@@ -140,3 +140,59 @@ func TestReleasingConnKeepsHalfClose(t *testing.T) {
 		t.Fatalf("released %d", released)
 	}
 }
+
+
+func TestDropControllerClosesFailedRouteWithActiveUsers(t *testing.T) {
+	e := &proxyEngine{controller: &proxy.Controller{}}
+	e.idle.sleeping = time.Time{}
+	e.idle.inUse = 1
+
+	expected := e.controller
+	if !e.dropController(expected) {
+		t.Fatal("route recovery must close the failed controller even while tunnels hold references")
+	}
+	if e.currentController() != nil || e.asleepSince().IsZero() {
+		t.Fatal("dropped controller must leave the engine asleep")
+	}
+
+	// Closing the old controller does not discard its release callback:
+	// active tunnels still decrement the shared reference count on close.
+	e.releaseFunc()()
+	if e.idle.inUse != 0 {
+		t.Fatalf("active references after release = %d, want 0", e.idle.inUse)
+	}
+}
+
+func TestDropControllerRefusesStoppedEngine(t *testing.T) {
+	e := &proxyEngine{controller: &proxy.Controller{}}
+	e.idle.stopped = true
+	if e.dropController(e.controller) {
+		t.Fatal("must not drop a stopped engine's controller")
+	}
+	if e.currentController() == nil {
+		t.Fatal("stopped engine controller should remain untouched")
+	}
+}
+
+func TestDropControllerRefusesMissingController(t *testing.T) {
+	e := &proxyEngine{}
+	if e.dropController(e.controller) {
+		t.Fatal("must not report a drop when there is no controller")
+	}
+	if !e.asleepSince().IsZero() {
+		t.Fatal("missing controller must not change the sleeping timestamp")
+	}
+}
+
+
+func TestDropControllerRefusesStaleController(t *testing.T) {
+	old := &proxy.Controller{}
+	current := &proxy.Controller{}
+	e := &proxyEngine{controller: current}
+	if e.dropController(old) {
+		t.Fatal("stale recovery must not drop a newer controller")
+	}
+	if e.currentController() != current {
+		t.Fatal("newer controller must remain active")
+	}
+}

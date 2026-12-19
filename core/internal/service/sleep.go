@@ -281,6 +281,28 @@ func (d *Daemon) registerDevices() {
 	})
 }
 
+// dropController closes the current upstream and returns the engine to its
+// asleep state so the next wake performs a fresh route decision. Unlike idle
+// sleep, route recovery deliberately closes active tunnels: keeping a failed
+// path alive can prevent recovery indefinitely.
+func (e *proxyEngine) dropController(expected *proxy.Controller) bool {
+	e.idle.mu.Lock()
+	// Recovery runs asynchronously. Never let a delayed recovery task close
+	// a newer controller that has already replaced the failed one.
+	if expected == nil || e.controller != expected || e.idle.stopped {
+		e.idle.mu.Unlock()
+		return false
+	}
+	c := e.controller
+	e.controller = nil
+	e.idle.sleeping = time.Now()
+	e.idle.mu.Unlock()
+	if err := c.Close(); err != nil {
+		logx.Warn("closing upstream before a fresh route decision failed: %s", logx.Err(err))
+	}
+	return true
+}
+
 // sleepWhenIdle puts the engine to sleep after proxy.idle_sleep without a
 // connection through Mozilla, until the engine stops.
 func (d *Daemon) sleepWhenIdle(e *proxyEngine, stopped <-chan struct{}) {

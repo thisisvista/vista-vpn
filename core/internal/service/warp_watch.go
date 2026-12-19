@@ -86,10 +86,44 @@ func (d *Daemon) blameServer(err error) bool {
 }
 
 func (d *Daemon) rebuildAfterDirectPathStrikes(engine *proxyEngine) {
-	if engine == nil || d.currentEngine() != engine { return }
+	if engine == nil || d.currentEngine() != engine {
+		return
+	}
 	controller := engine.currentController()
-	if controller == nil || controller.UsesScopedUpstream() { return }
-	if err := controller.Reconnect(); err != nil { logx.Warn("rebuilding after direct-path strikes failed: %s", logx.Err(err)) }
+	if controller == nil || controller.UsesScopedUpstream() {
+		return
+	}
+
+	// Match Arman's changeWay(false): restart the connection decision
+	// without inventing a WARP preference from failures alone. An existing
+	// confirmed WARP preference is retained; otherwise Direct gets its normal
+	// head start and WARP is prewarmed beside it before fallback.
+
+	if d.currentEngine() != engine {
+		return
+	}
+	// Match Arman's route-change behavior: close the failed upstream even
+	// when browser tunnels still hold references. Those tunnels must end so
+	// the next request can wake a fresh Direct/WARP decision; waiting for
+	// every long-lived connection can otherwise leave Automatic stuck.
+	engine.idle.wakeMu.Lock()
+	dropped := engine.dropController(controller)
+	if dropped {
+		engine.connected = false
+		engine.wakeAgainNow()
+	}
+	engine.idle.wakeMu.Unlock()
+	if !dropped {
+		return
+	}
+
+	_, release, err := d.useController(engine, wakeForTest)
+	if err != nil {
+		logx.Warn("rebuilding after Direct-path strikes through WARP failed: %s", logx.Err(err))
+		return
+	}
+	release()
+	d.autoTest(engine, "Direct path failed; switched to WARP")
 }
 
 func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
@@ -140,9 +174,16 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 			if controller == nil || !controller.UsesScopedUpstream() {
 				continue
 			}
+			// A direct probe started on one physical network must never
+			// clear the WARP requirement learned on a different network.
+			// The callback may arrive while the TLS probe is in flight.
+			networkChange := d.networkChanges.Load()
 			server, _ := e.selection()
 			if server.Addr == "" || !directMozillaReaches(server.Addr) {
 				continue
+			}
+			if d.networkChanges.Load() != networkChange {
+				return
 			}
 			if d.currentEngine() != e || e.currentController() != controller {
 				return
@@ -174,19 +215,25 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 		e.warpMu.Lock()
 		manager := e.warpManager
 		e.warpMu.Unlock()
-		if manager == nil || !manager.Running() || !manager.TunnelReady() {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), warpPathCheckLimit)
-		err := checkCloudflareWarpPath(ctx, manager)
-		cancel()
-		if err == nil {
+		if manager == nil {
 			warpFailures = 0
 			continue
 		}
-		warpFailures++
-		logx.Warn("WARP data-path health check failed failures=%d/%d err=%s", warpFailures, warpPathFailuresBeforeRestart, logx.Err(err))
-		if warpFailures >= warpPathFailuresBeforeRestart {
+		ready := manager.Running() && manager.TunnelReady()
+		var healthErr error
+		if !ready {
+			healthErr = errors.New("Aether MASQUE tunnel is not ready")
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), warpPathCheckLimit)
+			healthErr = checkCloudflareWarpPath(ctx, manager)
+			cancel()
+		}
+		warpFailures, restart := nextWarpPathHealthFailure(ready, healthErr, warpFailures, warpPathFailuresBeforeRestart)
+		if healthErr == nil && ready {
+			continue
+		}
+		logx.Warn("WARP data-path health check failed failures=%d/%d err=%s", warpFailures, warpPathFailuresBeforeRestart, logx.Err(healthErr))
+		if restart {
 			if manager.RestartAfterHealthFailure() {
 				logx.Warn("WARP data path stayed unhealthy; requested supervised Aether restart")
 			}
@@ -251,14 +298,19 @@ func (d *Daemon) watchWarpOnlyPath(e *proxyEngine) {
 	}
 }
 
-// nextWarpOnlyHealthFailure applies the WARP-only watchdog policy. A lost
-// readiness signal is unhealthy even when no HTTP probe can be attempted.
-func nextWarpOnlyHealthFailure(ready bool, healthErr error, failures int) (int, bool) {
+// nextWarpPathHealthFailure applies a consecutive-failure policy to the
+// WARP data path. A live child without a ready MASQUE tunnel is unhealthy.
+func nextWarpPathHealthFailure(ready bool, healthErr error, failures, threshold int) (int, bool) {
 	if ready && healthErr == nil {
 		return 0, false
 	}
 	failures++
-	return failures, failures >= warpOnlyPathFailuresBeforeRestart
+	return failures, failures >= threshold
+}
+
+// nextWarpOnlyHealthFailure uses the shorter WARP-only watchdog threshold.
+func nextWarpOnlyHealthFailure(ready bool, healthErr error, failures int) (int, bool) {
+	return nextWarpPathHealthFailure(ready, healthErr, failures, warpOnlyPathFailuresBeforeRestart)
 }
 
 // checkCloudflareWarpPath verifies that HTTPS traffic actually exits through

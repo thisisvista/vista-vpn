@@ -443,6 +443,14 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 
 // waitWarpPrewarm waits only after the direct route has failed. A failed
 // prewarm never affects the direct connection or causes a direct fallback.
+const (
+	warpTunnelReadyWait = 130 * time.Second
+	warpTunnelReadyPoll = 250 * time.Millisecond
+)
+
+// waitWarpPrewarm waits only after the direct route has failed. A successful
+// process start is not enough: Automatic must not route through an Aether
+// child whose MASQUE data tunnel is still down or being rebound to a network.
 func (d *Daemon) waitWarpPrewarm(ctx context.Context, e *proxyEngine, done <-chan struct{}) error {
 	if done == nil {
 		return errors.New("WARP prewarm was not started")
@@ -452,15 +460,31 @@ func (d *Daemon) waitWarpPrewarm(ctx context.Context, e *proxyEngine, done <-cha
 		return ctx.Err()
 	case <-done:
 	}
+
 	e.warpMu.Lock()
-	defer e.warpMu.Unlock()
-	if e.warpStartErr != nil {
-		return e.warpStartErr
+	startErr, manager := e.warpStartErr, e.warpManager
+	e.warpMu.Unlock()
+	if startErr != nil {
+		return startErr
 	}
-	if e.warpManager == nil || !e.warpManager.Running() {
-		return errors.New("WARP engine is not running after prewarm")
+	if manager == nil {
+		return errors.New("WARP engine is unavailable after prewarm")
 	}
-	return nil
+
+	readyCtx, cancel := context.WithTimeout(ctx, warpTunnelReadyWait)
+	defer cancel()
+	ticker := time.NewTicker(warpTunnelReadyPoll)
+	defer ticker.Stop()
+	for {
+		if manager.Running() && manager.TunnelReady() {
+			return nil
+		}
+		select {
+		case <-readyCtx.Done():
+			return fmt.Errorf("waiting for the WARP MASQUE tunnel to become ready: %w", readyCtx.Err())
+		case <-ticker.C:
+		}
+	}
 }
 
  

@@ -215,11 +215,17 @@ func NetworkChanged(connected bool) {
 // NetworkChangedWithIdentity reports a one-way Android network fingerprint.
 // The fingerprint is generated locally; raw network details are not sent.
 func NetworkChangedWithIdentity(connected bool, identity string) {
+	NetworkChangedWithIdentityAndForce(connected, identity, false)
+}
+
+// NetworkChangedWithIdentityAndForce also forwards an explicit Android
+// network-handle transition, even when its fingerprint is unchanged.
+func NetworkChangedWithIdentityAndForce(connected bool, identity string, force bool) {
 	mu.Lock()
 	d := running
 	mu.Unlock()
 	if d != nil {
-		d.NetworkChangedWithIdentity(connected, identity)
+		d.NetworkChangedWithIdentityAndForce(connected, identity, force)
 		return
 	}
 	netstate.Report(connected)

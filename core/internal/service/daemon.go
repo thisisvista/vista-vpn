@@ -636,6 +636,14 @@ func (d *Daemon) NetworkChanged(up bool) {
 // NetworkChangedWithIdentity reports Android's current network using a
 // one-way local fingerprint. Raw gateway and DNS values never leave Android.
 func (d *Daemon) NetworkChangedWithIdentity(up bool, identity string) {
+	d.NetworkChangedWithIdentityAndForce(up, identity, false)
+}
+
+// NetworkChangedWithIdentityAndForce also accepts Android's explicit
+// network-handle transition. A new Network can have the same local
+// fingerprint (for example, mobile data reconnecting with the same gateway
+// and DNS); Android's callback is authoritative in that case.
+func (d *Daemon) NetworkChangedWithIdentityAndForce(up bool, identity string, force bool) {
 	if !validNetworkIdentity(identity) {
 		identity = ""
 	}
@@ -644,7 +652,7 @@ func (d *Daemon) NetworkChangedWithIdentity(up bool, identity string) {
 	d.networkIdentity = identity
 	d.networkIdentityMu.Unlock()
 	netstate.Report(up)
-	if changed || !up {
+	if changed || !up || (up && force) {
 		d.networkChange(up)
 	}
 }
@@ -655,12 +663,22 @@ func (d *Daemon) networkChange(up bool) {
 	change := d.networkChanges.Add(1)
 	// Keep the WARP supervisor informed about the underlying physical network.
 	// It must not rotate methods or burn restart attempts while the device is offline.
+	var restartWarp func() bool
 	if engine := d.currentEngine(); engine != nil {
 		engine.warpMu.Lock()
 		if engine.warpManager != nil {
 			engine.warpManager.SetNetworkAvailable(up)
+			if up {
+				restartWarp = engine.warpManager.RestartForNetworkChange
+			}
 		}
 		engine.warpMu.Unlock()
+	}
+	// Aether can stay alive while its old MASQUE path is unusable on the
+	// newly selected Android Network. Replace it now instead of waiting for
+	// the periodic health watcher to discover the stale tunnel.
+	if restartWarp != nil && restartWarp() {
+		logx.Info("WARP: restarting Aether immediately after the physical network changed")
 	}
 	d.mu.Lock()
 	d.networkChangedAt = time.Now()
@@ -735,12 +753,39 @@ func (d *Daemon) watchNetwork() {
 // which belongs to the network that is gone, in place. Tests shorten them.
 var networkSettleSteps = []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
 
+// A controller already using the scoped WARP dialer cannot adapt its
+// Mozilla location after Android moves to a new physical network. Rebuild
+// it immediately so connectEngine can use the new tunnel colo for selection.
+func shouldRebuildWarpRouteOnNetworkChange(mode string, warpOnly, usesScopedUpstream bool) bool {
+	return mode == config.WarpModeFallback && !warpOnly && usesScopedUpstream
+}
+
+// Arman makes two Direct reconnect attempts on a new network before
+// rebuilding the route decision. The first can arrive before mobile data
+// has finished installing its routes.
+const newNetworkDirectTries = 2
+
+func nextNetworkReconnectFailure(failed int, retryable bool) (int, bool) {
+	if !retryable {
+		return failed, false
+	}
+	failed++
+	return failed, failed >= newNetworkDirectTries
+}
+
 // reconnectOnNewNetwork opens a new upstream session on the network that
 // came back, retrying while it settles, until a later network change,
 // another engine, or another controller takes over.
 func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Controller, change uint64) {
+	if engine != nil && controller != nil &&
+		shouldRebuildWarpRouteOnNetworkChange(engine.cfg.Warp.Mode, engine.warpOnly, controller.UsesScopedUpstream()) {
+		logx.Info("WARP route is active on a changed physical network; rebuilding Automatic selection for the new colo")
+		d.rebuildAfterNetworkReconnectFailures(engine, controller, change)
+		return
+	}
 	controller.RetryNow()
 	var err error
+	failed := 0
 	for _, wait := range networkSettleSteps {
 		select {
 		case <-d.stop:
@@ -759,8 +804,47 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		if errors.Is(err, proxy.ErrNoUsableSession) {
 			break
 		}
+		failed, rebuild := nextNetworkReconnectFailure(failed, true)
+		if rebuild && engine.cfg.Warp.Mode == config.WarpModeFallback && !engine.warpOnly {
+			// Do not keep retrying the old Direct controller on a new mobile
+			// network. Match Arman's two-attempt policy: rebuild the complete
+			// route decision so Automatic can select Direct or WARP again and
+			// choose a nearby fixed Mozilla location once WARP is ready.
+			logx.Warn("Direct reconnect failed %d times on the new network; rebuilding the Automatic route", failed)
+			d.rebuildAfterNetworkReconnectFailures(engine, controller, change)
+			return
+		}
 	}
 	logx.Warn("reconnecting to Mozilla after a network change failed err=%s", logx.Err(err))
+}
+
+// rebuildAfterNetworkReconnectFailures discards the old network's upstream
+// and lets connectEngine choose a fresh Direct/WARP route on the new network.
+func (d *Daemon) rebuildAfterNetworkReconnectFailures(engine *proxyEngine, controller *proxy.Controller, change uint64) {
+	if engine == nil || d.currentEngine() != engine || d.networkChanges.Load() != change {
+		return
+	}
+	engine.idle.wakeMu.Lock()
+	if d.networkChanges.Load() != change {
+		engine.idle.wakeMu.Unlock()
+		return
+	}
+	dropped := engine.dropController(controller)
+	if dropped {
+		engine.connected = false
+		engine.wakeAgainNow()
+	}
+	engine.idle.wakeMu.Unlock()
+	if !dropped {
+		return
+	}
+	_, release, err := d.useController(engine, wakeForTest)
+	if err != nil {
+		logx.Warn("rebuilding Automatic route after network reconnect failures failed: %s", logx.Err(err))
+		return
+	}
+	release()
+	d.autoTest(engine, "network changed; selected a fresh Direct/WARP route")
 }
 
 // ExitCountry is the country code the traffic leaves from: the selected

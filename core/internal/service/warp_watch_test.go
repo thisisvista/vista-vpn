@@ -94,3 +94,24 @@ func TestWarpOnlyWatchDetectsLostTunnelAndUsesConsecutiveFailures(t *testing.T) 
 		t.Fatalf("first failed probe = (%d, %v), want (1, false)", failures, restart)
 	}
 }
+
+
+func TestAutomaticWarpWatchCountsLostTunnelAsUnhealthy(t *testing.T) {
+	failures, restart := nextWarpPathHealthFailure(false, nil, 0, warpPathFailuresBeforeRestart)
+	if failures != 1 || restart {
+		t.Fatalf("first lost-tunnel check = (%d, %v), want (1, false)", failures, restart)
+	}
+	failures, restart = nextWarpPathHealthFailure(false, nil, failures, warpPathFailuresBeforeRestart)
+	if failures != 2 || restart {
+		t.Fatalf("second lost-tunnel check = (%d, %v), want (2, false)", failures, restart)
+	}
+	failures, restart = nextWarpPathHealthFailure(false, nil, failures, warpPathFailuresBeforeRestart)
+	if failures != 3 || !restart {
+		t.Fatalf("third lost-tunnel check = (%d, %v), want (3, true)", failures, restart)
+	}
+
+	failures, restart = nextWarpPathHealthFailure(true, nil, failures, warpPathFailuresBeforeRestart)
+	if failures != 0 || restart {
+		t.Fatalf("healthy tunnel result = (%d, %v), want (0, false)", failures, restart)
+	}
+}

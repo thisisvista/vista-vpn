@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -35,5 +36,65 @@ func TestWatchNetworkSeesAChange(t *testing.T) {
 	view, err := d.StatusView()
 	if err != nil || view.NetworkChangedAt.IsZero() {
 		t.Fatalf("the change is not in the status: %v", err)
+	}
+}
+
+
+func TestNetworkChangedWithIdentityCanForceSameFingerprint(t *testing.T) {
+	d := newTestDaemon(t)
+	identity := strings.Repeat("a", 64)
+
+	d.NetworkChangedWithIdentity(true, identity)
+	if got := d.networkChanges.Load(); got != 1 {
+		t.Fatalf("initial identity change count = %d, want 1", got)
+	}
+	d.NetworkChangedWithIdentityAndForce(true, identity, false)
+	if got := d.networkChanges.Load(); got != 1 {
+		t.Fatalf("unchanged identity without force count = %d, want 1", got)
+	}
+	d.NetworkChangedWithIdentityAndForce(true, identity, true)
+	if got := d.networkChanges.Load(); got != 2 {
+		t.Fatalf("forced same-identity transition count = %d, want 2", got)
+	}
+}
+
+
+func TestNetworkReconnectRebuildsAfterTwoDirectFailures(t *testing.T) {
+	failed, rebuild := nextNetworkReconnectFailure(0, true)
+	if failed != 1 || rebuild {
+		t.Fatalf("first Direct reconnect failure = (%d, %v), want (1, false)", failed, rebuild)
+	}
+	failed, rebuild = nextNetworkReconnectFailure(failed, true)
+	if failed != 2 || !rebuild {
+		t.Fatalf("second Direct reconnect failure = (%d, %v), want (2, true)", failed, rebuild)
+	}
+}
+
+func TestNetworkReconnectDoesNotCountNonRetryableSessionFailure(t *testing.T) {
+	failed, rebuild := nextNetworkReconnectFailure(1, false)
+	if failed != 1 || rebuild {
+		t.Fatalf("non-retryable session failure = (%d, %v), want (1, false)", failed, rebuild)
+	}
+}
+
+func TestNetworkReconnectRebuildsScopedWarpRouteForNewNetwork(t *testing.T) {
+	tests := []struct {
+		name string
+		mode string
+		warpOnly bool
+		scoped bool
+		want bool
+	}{
+		{"Automatic WARP route", "fallback", false, true, true},
+		{"Automatic Direct route", "fallback", false, false, false},
+		{"explicit WARP Only", "only", true, true, false},
+		{"WARP disabled", "off", false, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldRebuildWarpRouteOnNetworkChange(tt.mode, tt.warpOnly, tt.scoped); got != tt.want {
+				t.Fatalf("shouldRebuildWarpRouteOnNetworkChange(%q, %v, %v) = %v, want %v", tt.mode, tt.warpOnly, tt.scoped, got, tt.want)
+			}
+		})
 	}
 }
