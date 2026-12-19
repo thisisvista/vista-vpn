@@ -1,8 +1,8 @@
 {
   "android": "1.0.27",
-  "linux": "1.0.22",
-  "macos": "1.0.22",
-  "windows": "1.0.22",
+  "linux": "1.0.27",
+  "macos": "1.0.27",
+  "windows": "1.0.27",
   "relays": {
     "enabled": true,
     "urls": [
