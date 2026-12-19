@@ -636,6 +636,14 @@ func (d *Daemon) NetworkChanged(up bool) {
 // NetworkChangedWithIdentity reports Android's current network using a
 // one-way local fingerprint. Raw gateway and DNS values never leave Android.
 func (d *Daemon) NetworkChangedWithIdentity(up bool, identity string) {
+	d.NetworkChangedWithIdentityAndForce(up, identity, false)
+}
+
+// NetworkChangedWithIdentityAndForce also accepts Android's explicit
+// network-handle transition. A new Network can have the same local
+// fingerprint (for example, mobile data reconnecting with the same gateway
+// and DNS); Android's callback is authoritative in that case.
+func (d *Daemon) NetworkChangedWithIdentityAndForce(up bool, identity string, force bool) {
 	if !validNetworkIdentity(identity) {
 		identity = ""
 	}
@@ -644,7 +652,7 @@ func (d *Daemon) NetworkChangedWithIdentity(up bool, identity string) {
 	d.networkIdentity = identity
 	d.networkIdentityMu.Unlock()
 	netstate.Report(up)
-	if changed || !up {
+	if changed || !up || (up && force) {
 		d.networkChange(up)
 	}
 }
