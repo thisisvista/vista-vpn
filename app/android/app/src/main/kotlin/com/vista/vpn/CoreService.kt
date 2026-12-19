@@ -176,7 +176,9 @@ class CoreService : VpnService() {
                 lost = false
                 setUnderlyingNetworks(arrayOf(network))
                 if (changed) reportedDown = false
-                mobile.Mobile.networkChangedWithIdentity(true, networkIdentity(network))
+                // A new Android Network handle can have the same fingerprint.
+                // Force the reconnect on handle transitions, just as Arman does.
+                mobile.Mobile.networkChangedWithIdentityAndForce(true, networkIdentity(network), changed)
                 if (offline) {
                     offline = false
                     refreshNotification()
