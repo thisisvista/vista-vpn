@@ -405,6 +405,10 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 				auth, pass, err = d.pool.AcquirePassWithTransport(retryCtx, e.upstream.Guardian, transport)
 				retryCancel()
 				if err == nil {
+					// Guardian was reachable only through the ready WARP tunnel.
+					// Arman's active-WARP location rule also applies to this first
+					// connection, even though the route-memory snapshot was Direct-first.
+					warpPassAttempted = true
 					d.rememberEngineNeedsWarp(e)
 				}
 			}
@@ -479,7 +483,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		e.warpMu.Lock()
 		manager := e.warpManager
 		e.warpMu.Unlock()
-		if shouldUseWarpNearbyLocation(cfg.Warp.Mode, knownWarp, manager != nil && manager.TunnelReady()) {
+		if shouldUseWarpNearbyLocation(cfg.Warp.Mode, knownWarp || warpPassAttempted, manager != nil && manager.TunnelReady()) {
 			if candidate, location, code, ok := warpNearbyLocation(countries, manager.Info().Colo); ok {
 				logx.Info("WARP: replacing recommended anycast location with a fixed nearby location colo=%s country=%s", manager.Info().Colo, code)
 				selected, selectedLocation, fromState, standIn = candidate, location, false, true
