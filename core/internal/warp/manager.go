@@ -567,8 +567,8 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		} else {
 			delay := m.restartDelay
 			if delay == nil {
-			delay = defaultRestartDelay
-		}
+				delay = defaultRestartDelay
+			}
 			timer := time.NewTimer(delay(attempt))
 			select {
 			case <-ctx.Done():
