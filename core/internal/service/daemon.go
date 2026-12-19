@@ -798,7 +798,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 			// route decision so Automatic can select Direct or WARP again and
 			// choose a nearby fixed Mozilla location once WARP is ready.
 			logx.Warn("Direct reconnect failed %d times on the new network; rebuilding the Automatic route", failed)
-			d.rebuildAfterNetworkReconnectFailures(engine, change)
+			d.rebuildAfterNetworkReconnectFailures(engine, controller, change)
 			return
 		}
 	}
@@ -807,7 +807,7 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 
 // rebuildAfterNetworkReconnectFailures discards the old network's upstream
 // and lets connectEngine choose a fresh Direct/WARP route on the new network.
-func (d *Daemon) rebuildAfterNetworkReconnectFailures(engine *proxyEngine, change uint64) {
+func (d *Daemon) rebuildAfterNetworkReconnectFailures(engine *proxyEngine, controller *proxy.Controller, change uint64) {
 	if engine == nil || d.currentEngine() != engine || d.networkChanges.Load() != change {
 		return
 	}
