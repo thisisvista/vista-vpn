@@ -57,3 +57,22 @@ func TestNetworkChangedWithIdentityCanForceSameFingerprint(t *testing.T) {
 		t.Fatalf("forced same-identity transition count = %d, want 2", got)
 	}
 }
+
+
+func TestNetworkReconnectRebuildsAfterTwoDirectFailures(t *testing.T) {
+	failed, rebuild := nextNetworkReconnectFailure(0, true)
+	if failed != 1 || rebuild {
+		t.Fatalf("first Direct reconnect failure = (%d, %v), want (1, false)", failed, rebuild)
+	}
+	failed, rebuild = nextNetworkReconnectFailure(failed, true)
+	if failed != 2 || !rebuild {
+		t.Fatalf("second Direct reconnect failure = (%d, %v), want (2, true)", failed, rebuild)
+	}
+}
+
+func TestNetworkReconnectDoesNotCountNonRetryableSessionFailure(t *testing.T) {
+	failed, rebuild := nextNetworkReconnectFailure(1, false)
+	if failed != 1 || rebuild {
+		t.Fatalf("non-retryable session failure = (%d, %v), want (1, false)", failed, rebuild)
+	}
+}
