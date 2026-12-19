@@ -3,6 +3,8 @@ package service
 import (
 	"testing"
 
+	"github.com/thisisvista/vista-vpn/core/internal/config"
+
 	"github.com/thisisvista/vista-vpn/core/internal/serverlist"
 )
 
@@ -39,5 +41,28 @@ func TestWarpNearbyLocationDoesNotInventLocation(t *testing.T) {
 	candidate, location, code, ok := warpNearbyLocation(nil, "FRA")
 	if ok || code != "" || candidate.Addr != "" || len(location) != 0 {
 		t.Fatalf("empty server list returned a location: (%+v, %+v, %q, %v)", candidate, location, code, ok)
+	}
+}
+
+
+func TestShouldUseWarpNearbyLocationOnlyForSelectedWarpRoute(t *testing.T) {
+	tests := []struct {
+		name        string
+		mode        config.WarpMode
+		knownWarp   bool
+		tunnelReady bool
+		want        bool
+	}{
+		{name: "selected WARP route", mode: config.WarpModeFallback, knownWarp: true, tunnelReady: true, want: true},
+		{name: "prewarmed but Direct remains selected", mode: config.WarpModeFallback, knownWarp: false, tunnelReady: true, want: false},
+		{name: "WARP not ready", mode: config.WarpModeFallback, knownWarp: true, tunnelReady: false, want: false},
+		{name: "WARP Only is handled separately", mode: config.WarpModeOnly, knownWarp: true, tunnelReady: true, want: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldUseWarpNearbyLocation(tt.mode, tt.knownWarp, tt.tunnelReady); got != tt.want {
+				t.Fatalf("shouldUseWarpNearbyLocation() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
