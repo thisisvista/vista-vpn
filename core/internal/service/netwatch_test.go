@@ -76,3 +76,25 @@ func TestNetworkReconnectDoesNotCountNonRetryableSessionFailure(t *testing.T) {
 		t.Fatalf("non-retryable session failure = (%d, %v), want (1, false)", failed, rebuild)
 	}
 }
+
+func TestNetworkReconnectRebuildsScopedWarpRouteForNewNetwork(t *testing.T) {
+	tests := []struct {
+		name string
+		mode string
+		warpOnly bool
+		scoped bool
+		want bool
+	}{
+		{"Automatic WARP route", "fallback", false, true, true},
+		{"Automatic Direct route", "fallback", false, false, false},
+		{"explicit WARP Only", "only", true, true, false},
+		{"WARP disabled", "off", false, true, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldRebuildWarpRouteOnNetworkChange(tt.mode, tt.warpOnly, tt.scoped); got != tt.want {
+				t.Fatalf("shouldRebuildWarpRouteOnNetworkChange(%q, %v, %v) = %v, want %v", tt.mode, tt.warpOnly, tt.scoped, got, tt.want)
+			}
+		})
+	}
+}
