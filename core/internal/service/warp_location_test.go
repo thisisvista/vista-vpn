@@ -48,7 +48,7 @@ func TestWarpNearbyLocationDoesNotInventLocation(t *testing.T) {
 func TestShouldUseWarpNearbyLocationOnlyForSelectedWarpRoute(t *testing.T) {
 	tests := []struct {
 		name        string
-		mode        config.WarpMode
+		mode        string
 		knownWarp   bool
 		tunnelReady bool
 		want        bool
