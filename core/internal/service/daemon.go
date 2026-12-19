@@ -816,7 +816,7 @@ func (d *Daemon) rebuildAfterNetworkReconnectFailures(engine *proxyEngine, chang
 		engine.idle.wakeMu.Unlock()
 		return
 	}
-	dropped := engine.dropController()
+	dropped := engine.dropController(controller)
 	if dropped {
 		engine.connected = false
 		engine.wakeAgainNow()
