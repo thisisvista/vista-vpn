@@ -622,3 +622,61 @@ func TestStartDoesNotSpawnAetherAfterCancellationDuringGatewayPreflight(t *testi
 		t.Fatalf("Aether process starts = %d, want 0 after cancellation", starts)
 	}
 }
+
+
+func TestRestartForNetworkChangeRestartsSupervisedTunnel(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "aether")
+	if err := os.WriteFile(binary, []byte("test executable placeholder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager := New(binary, filepath.Join(dir, "private"))
+	manager.restartDelay = func(int) time.Duration { return time.Millisecond }
+	first := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	second := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	first.onStart = func() { manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345") }
+	secondStarted := make(chan struct{})
+	second.onStart = func() {
+		manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
+		close(secondStarted)
+	}
+	var mu sync.Mutex
+	calls := 0
+	manager.startProcess = func(_ string, _, _ []string) process {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if calls == 1 {
+			return first
+		}
+		return second
+	}
+	manager.probe = func(context.Context, string) error { return nil }
+	if _, err := manager.Start(context.Background(), Options{Way: "plain", StartupTimeout: time.Second}); err != nil {
+		t.Fatalf("initial Start: %v", err)
+	}
+	if !manager.RestartForNetworkChange() {
+		t.Fatal("network change should restart the supervised Aether child")
+	}
+	if manager.TunnelReady() {
+		t.Fatal("old tunnel must be marked not ready while its process is replaced")
+	}
+	select {
+	case <-secondStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("supervisor did not restart Aether after the network changed")
+	}
+	if !manager.Running() || !manager.TunnelReady() {
+		t.Fatal("replacement Aether process should be running and tunnel-ready")
+	}
+	if err := manager.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
+func TestRestartForNetworkChangeRequiresActiveSupervisor(t *testing.T) {
+	manager := New("/unused", "/unused")
+	if manager.RestartForNetworkChange() {
+		t.Fatal("must not claim a restart when no supervisor owns a child")
+	}
+}
