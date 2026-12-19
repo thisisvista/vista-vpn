@@ -142,8 +142,7 @@ func TestSupervisorRestartsUnexpectedAetherExit(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := New(binary, filepath.Join(dir, "private"))
-	manager.restartDelay = func(int) time.Duration { return 10 * time.Second }
-	manager.shortTunnelCuts = 2
+	manager.restartDelay = func(int) time.Duration { return time.Millisecond }
 	first := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
 	second := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
 	first.onStart = func() { manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345") }
@@ -632,7 +631,8 @@ func TestRestartForNetworkChangeRestartsSupervisedTunnel(t *testing.T) {
 		t.Fatal(err)
 	}
 	manager := New(binary, filepath.Join(dir, "private"))
-	manager.restartDelay = func(int) time.Duration { return time.Millisecond }
+	manager.restartDelay = func(int) time.Duration { return 10 * time.Second }
+	manager.shortTunnelCuts = 2
 	first := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
 	second := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
 	first.onStart = func() { manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345") }
