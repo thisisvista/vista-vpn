@@ -827,7 +827,7 @@ var recommendedFallbackCountries = []string{"NL", "DE", "BE", "FR", "GB", "AT"}
 // shouldUseWarpNearbyLocation distinguishes an active WARP-first route from
 // a merely prewarmed tunnel. A ready sidecar alone must not change a Direct
 // connection's Mozilla location.
-func shouldUseWarpNearbyLocation(mode config.WarpMode, knownWarp, tunnelReady bool) bool {
+func shouldUseWarpNearbyLocation(mode string, knownWarp, tunnelReady bool) bool {
 	return mode == config.WarpModeFallback && knownWarp && tunnelReady
 }
 
