@@ -475,7 +475,8 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	// Prefer a fixed Mozilla location in the Cloudflare colo country, then
 	// the established European fallback order. Explicit user selections and
 	// an already-required stand-in are never overridden.
-	if server == "" && country == "" && !standIn && cfg.Warp.Mode == config.WarpModeFallback {
+	if server == "" && country == "" && !standIn &&
+		shouldUseWarpNearbyLocation(cfg.Warp.Mode, knownWarp, warpManagerReady(e)) {
 		e.warpMu.Lock()
 		manager := e.warpManager
 		e.warpMu.Unlock()
