@@ -429,8 +429,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 					// Guardian was reachable only through the ready WARP tunnel.
 					// Arman's active-WARP location rule also applies to this first
 					// connection, even though the route-memory snapshot was Direct-first.
+					// Persist the WARP requirement only after the Mozilla controller
+					// itself has connected successfully through this route.
 					warpPassAttempted = true
-					d.rememberEngineNeedsWarp(e)
 				}
 			}
 			if err != nil {
@@ -570,6 +571,9 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	controller, err := proxy.NewController(withPass)
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() && prewarmStarted.Load() {
 		d.stopUnusedWarpPrewarm(e)
+	}
+	if err == nil && controller != nil && controller.UsesScopedUpstream() && warpPassAttempted && !knownWarp {
+		d.rememberEngineNeedsWarp(e)
 	}
 	if err != nil && knownWarp && ctx.Err() == nil {
 		// A saved preference is not a permanent lock: if WARP is unavailable
@@ -713,6 +717,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
 	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
 	cancel()
+	warpPassAttempted := false
 	if err != nil && (e.cfg.Warp.Mode == config.WarpModeFallback || e.cfg.Warp.Mode == config.WarpModeAlways) && warpCanHelp(err) {
 		logx.Warn("Guardian pass renewal failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
 		if warpReady == nil {
@@ -731,7 +736,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 				auth, pass, err = d.pool.AcquirePassWithTransport(retryCtx, e.upstream.Guardian, transport)
 				retryCancel()
 				if err == nil {
-					d.rememberEngineNeedsWarp(e)
+					warpPassAttempted = true
 				}
 			}
 			if err != nil {
@@ -786,6 +791,9 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	}
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() && prewarmStarted.Load() {
 		d.stopUnusedWarpPrewarm(e)
+	}
+	if err == nil && controller != nil && controller.UsesScopedUpstream() && warpPassAttempted && !knownWarp {
+		d.rememberEngineNeedsWarp(e)
 	}
 	if err != nil && ctx.Err() == nil && e.cfg.Warp.Mode == config.WarpModeFallback {
 		if warpReady == nil {
