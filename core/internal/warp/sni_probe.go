@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"sync"
 	"time"
 
 	utls "github.com/refraction-networking/utls"
@@ -100,12 +101,22 @@ func chooseAutomaticSNI(ctx context.Context, options Options) (string, error) {
 		err     error
 	}
 	results := make(chan result, len(candidates))
+	var probes sync.WaitGroup
 	for i, name := range candidates {
+		probes.Add(1)
 		go func(index int, serverName string) {
+			defer probes.Done()
 			reached, err := probeAutomaticSNI(probeCtx, gateway, serverName)
 			results <- result{index: index, reached: reached, err: err}
 		}(i, name)
 	}
+	// Do not let probe goroutines outlive this selection. In particular,
+	// tests replace probeAutomaticSNI between cases, so every probe must have
+	// observed cancellation and exited before this function returns.
+	defer func() {
+		cancel()
+		probes.Wait()
+	}()
 
 	known := make([]bool, len(candidates))
 	success := make([]bool, len(candidates))
