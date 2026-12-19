@@ -321,6 +321,14 @@ func (d *Daemon) warpFallbackHeadStartFor(e *proxyEngine) time.Duration {
 	return warpFallbackHeadStart(e.getWarpOperatorCountry())
 }
 
+// rememberedWarpPreferred applies the route precedence shared by first
+// connect and reconnect: this network's confirmed WARP need wins; otherwise
+// a recent Direct success on this network or operator cancels older operator
+// WARP history.
+func rememberedWarpPreferred(networkNeedsWarp, networkPrefersDirect, operatorNeedsWarp, operatorPrefersDirect bool) bool {
+	return networkNeedsWarp || (!networkPrefersDirect && !operatorPrefersDirect && operatorNeedsWarp)
+}
+
 // stopUnusedWarpPrewarm stops an Aether process that was started during the
 // Direct head-start but was not needed because the Mozilla route succeeded.
 func (d *Daemon) stopUnusedWarpPrewarm(e *proxyEngine) {
@@ -359,7 +367,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	// A recent Direct success for this operator also clears an older WARP
 	// requirement for another network, matching Arman's operator memory.
 	knownWarp := cfg.Warp.Mode == config.WarpModeFallback &&
-		(networkNeedsWarp || (!networkPrefersDirect && !operatorPrefersDirect && operatorNeedsWarp))
+		rememberedWarpPreferred(networkNeedsWarp, networkPrefersDirect, operatorNeedsWarp, operatorPrefersDirect)
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
 	// Match Arman's connectWithWarp timing: the Direct head start begins
@@ -700,7 +708,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	operatorNeedsWarp := d.operatorNeedsWarp(e.getWarpOperatorKey())
 	operatorPrefersDirect := d.operatorPrefersDirect(e.getWarpOperatorKey())
 	knownWarp := e.cfg.Warp.Mode == config.WarpModeFallback &&
-		(networkNeedsWarp || (!networkPrefersDirect && !operatorPrefersDirect && operatorNeedsWarp))
+		rememberedWarpPreferred(networkNeedsWarp, networkPrefersDirect, operatorNeedsWarp, operatorPrefersDirect)
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
 	// Keep Arman's head-start active on every Direct-first reconnect too.
