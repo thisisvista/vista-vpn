@@ -176,6 +176,7 @@ type Manager struct {
 	processStartedAt time.Time
 	activeWay        string
 	shortTunnelCuts  int
+	networkRestarted atomic.Bool
 	networkMu        sync.Mutex
 	networkAvailable bool
 	networkChanged   chan struct{}
@@ -532,8 +533,23 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		if !m.waitForNetwork(ctx) {
 			return
 		}
+		// Android deliberately replaces Aether when the underlying Network
+		// handle changes. That is not a tunnel failure: preserve the selected
+		// method and restart immediately instead of applying failure backoff.
+		networkRestart := m.networkRestarted.Swap(false)
+		if networkRestart {
+			select {
+			case <-m.networkChanged:
+			default:
+			}
+			if !m.waitForNetwork(ctx) {
+				return
+			}
+		}
 		lifetime := time.Since(startedAt)
-		if !startedAt.IsZero() && lifetime >= 5*time.Minute {
+		if networkRestart {
+			// The child was intentionally rebound to a new physical network.
+		} else if !startedAt.IsZero() && lifetime >= 5*time.Minute {
 			attempt = 0
 			m.shortTunnelCuts = 0
 		} else if !startedAt.IsZero() && lifetime < time.Minute && options.Way == "" {
@@ -546,26 +562,30 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 				m.shortTunnelCuts = 0
 			}
 		}
-		delay := m.restartDelay
-		if delay == nil {
+		if networkRestart {
+			// Skip the ordinary crash backoff for a physical-network change.
+		} else {
+			delay := m.restartDelay
+			if delay == nil {
 			delay = defaultRestartDelay
 		}
-		timer := time.NewTimer(delay(attempt))
-		select {
-		case <-ctx.Done():
-			if !timer.Stop() {
-				<-timer.C
-			}
-			return
-		case <-timer.C:
-		case <-m.networkChanged:
-			if !timer.Stop() {
-				select { case <-timer.C: default: }
-			}
-			if !m.waitForNetwork(ctx) {
+			timer := time.NewTimer(delay(attempt))
+			select {
+			case <-ctx.Done():
+				if !timer.Stop() {
+					<-timer.C
+				}
 				return
+			case <-timer.C:
+			case <-m.networkChanged:
+				if !timer.Stop() {
+					select { case <-timer.C: default: }
+				}
+				if !m.waitForNetwork(ctx) {
+					return
+				}
+				continue
 			}
-			continue
 		}
 		if ctx.Err() != nil {
 			return
@@ -662,9 +682,15 @@ func (m *Manager) restartSupervisorChild(reason string) bool {
 		m.mu.Unlock()
 		return false
 	}
+	if reason == "network-change" {
+		m.networkRestarted.Store(true)
+	}
 	m.tunnelReady.Store(false)
 	m.mu.Unlock()
 	if err := child.Kill(); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		if reason == "network-change" {
+			m.networkRestarted.Store(false)
+		}
 		logx.Warn("Aether %s restart could not stop the process: %s", reason, logx.Err(err))
 		return false
 	}
