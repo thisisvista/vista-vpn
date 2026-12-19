@@ -107,7 +107,7 @@ func (d *Daemon) rebuildAfterDirectPathStrikes(engine *proxyEngine) {
 	// the next request can wake a fresh Direct/WARP decision; waiting for
 	// every long-lived connection can otherwise leave Automatic stuck.
 	engine.idle.wakeMu.Lock()
-	dropped := engine.dropController()
+	dropped := engine.dropController(controller)
 	if dropped {
 		engine.connected = false
 		engine.wakeAgainNow()
