@@ -668,7 +668,7 @@ func (d *Daemon) networkChange(up bool) {
 		engine.warpMu.Lock()
 		if engine.warpManager != nil {
 			engine.warpManager.SetNetworkAvailable(up)
-			if up && engine.cfg.Warp.Mode == config.WarpModeFallback {
+			if up {
 				restartWarp = engine.warpManager.RestartForNetworkChange
 			}
 		}
