@@ -285,9 +285,11 @@ func (d *Daemon) registerDevices() {
 // asleep state so the next wake performs a fresh route decision. Unlike idle
 // sleep, route recovery deliberately closes active tunnels: keeping a failed
 // path alive can prevent recovery indefinitely.
-func (e *proxyEngine) dropController() bool {
+func (e *proxyEngine) dropController(expected *proxy.Controller) bool {
 	e.idle.mu.Lock()
-	if e.controller == nil || e.idle.stopped {
+	// Recovery runs asynchronously. Never let a delayed recovery task close
+	// a newer controller that has already replaced the failed one.
+	if expected == nil || e.controller != expected || e.idle.stopped {
 		e.idle.mu.Unlock()
 		return false
 	}
