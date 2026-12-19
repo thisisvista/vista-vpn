@@ -261,8 +261,17 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 			return nil, errors.New("WARP engine is unavailable")
 		}
 		logx.Warn("direct upstream session failed; preparing TCP and UDP sessions to use WARP fallback err=%s", logx.Err(directErr))
-		d.rememberEngineNeedsWarp(e)
-		return manager.DialContext, nil
+		// Do not persist a WARP requirement merely because the tunnel started:
+		// Arman records a strike only after the WARP route actually carries a
+		// connection. Record it on the first successful scoped dial instead.
+		var rememberOnce sync.Once
+		return func(ctx context.Context, network, address string) (net.Conn, error) {
+			conn, dialErr := manager.DialContext(ctx, network, address)
+			if dialErr == nil {
+				rememberOnce.Do(func() { d.rememberEngineNeedsWarp(e) })
+			}
+			return conn, dialErr
+		}, nil
 	}
 }
 
@@ -343,15 +352,25 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		d.engineWarpOperatorKey(ctx, e)
 	}
 	networkNeedsWarp := d.networkNeedsWarp()
-	networkPrefersDirect := d.networkPrefersDirect()
 	operatorNeedsWarp := d.operatorNeedsWarp(e.getWarpOperatorKey())
-	operatorPrefersDirect := d.operatorPrefersDirect(e.getWarpOperatorKey())
-	// A proven route on this exact network outranks operator-wide history.
-	// Operator history is used only when this network has no recent decision.
+	// A proven WARP requirement on this exact network outranks operator-wide
+	// history. Otherwise, a confirmed operator-level requirement is reused.
 	knownWarp := cfg.Warp.Mode == config.WarpModeFallback &&
-		(networkNeedsWarp || (!networkPrefersDirect && operatorNeedsWarp))
-	knownDirect := cfg.Warp.Mode == config.WarpModeFallback &&
-		(!networkNeedsWarp && (networkPrefersDirect || (!operatorNeedsWarp && operatorPrefersDirect)))
+		(networkNeedsWarp || operatorNeedsWarp)
+	var prewarmStarted atomic.Bool
+	var headStartTimer *time.Timer
+	// Match Arman's connectWithWarp timing: the Direct head start begins
+	// before Guardian acquisition and server selection, not just before the
+	// first Mozilla TCP session. A remembered Direct success must not suppress
+	// the normal 2 s (Iran) / 5 s prewarm; after Direct recovery the one-shot
+	// hint reduces that delay to zero.
+	if cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
+		headStartTimer = time.AfterFunc(d.warpFallbackHeadStartFor(e), func() {
+			prewarmStarted.Store(true)
+			d.prewarmWarp(e)
+		})
+		defer headStartTimer.Stop()
+	}
 	var warpReady <-chan struct{}
 	if knownWarp {
 		// Networks or operators previously recorded as requiring WARP get it ready early;
@@ -546,18 +565,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		}
 	}
 	withPass.Auth, withPass.Pass = auth, pass
-	var prewarmStarted atomic.Bool
-	var headStartTimer *time.Timer
-	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp && !knownDirect {
-		headStartTimer = time.AfterFunc(d.warpFallbackHeadStartFor(e), func() {
-			prewarmStarted.Store(true)
-			d.prewarmWarp(e)
-		})
-	}
 	controller, err := proxy.NewController(withPass)
-	if headStartTimer != nil {
-		headStartTimer.Stop()
-	}
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() && prewarmStarted.Load() {
 		d.stopUnusedWarpPrewarm(e)
 	}
@@ -677,13 +685,21 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		d.engineWarpOperatorKey(ctx, e)
 	}
 	networkNeedsWarp := d.networkNeedsWarp()
-	networkPrefersDirect := d.networkPrefersDirect()
 	operatorNeedsWarp := d.operatorNeedsWarp(e.getWarpOperatorKey())
-	operatorPrefersDirect := d.operatorPrefersDirect(e.getWarpOperatorKey())
 	knownWarp := e.cfg.Warp.Mode == config.WarpModeFallback &&
-		(networkNeedsWarp || (!networkPrefersDirect && operatorNeedsWarp))
-	knownDirect := e.cfg.Warp.Mode == config.WarpModeFallback &&
-		(!networkNeedsWarp && (networkPrefersDirect || (!operatorNeedsWarp && operatorPrefersDirect)))
+		(networkNeedsWarp || operatorNeedsWarp)
+	var prewarmStarted atomic.Bool
+	var headStartTimer *time.Timer
+	// Keep Arman's head-start active on every Direct-first reconnect too.
+	// In particular, knownDirect is not a reason to skip WARP prewarming:
+	// that would make the Direct-recovery fast retry hint ineffective.
+	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
+		headStartTimer = time.AfterFunc(d.warpFallbackHeadStartFor(e), func() {
+			prewarmStarted.Store(true)
+			d.prewarmWarp(e)
+		})
+		defer headStartTimer.Stop()
+	}
 	if knownWarp {
 		warpReady = d.prewarmWarp(e)
 	}
@@ -756,18 +772,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		}
 	}
 	cfg.Auth, cfg.Pass = auth, pass
-	var prewarmStarted atomic.Bool
-	var headStartTimer *time.Timer
-	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp && !knownDirect {
-		headStartTimer = time.AfterFunc(d.warpFallbackHeadStartFor(e), func() {
-			prewarmStarted.Store(true)
-			d.prewarmWarp(e)
-		})
-	}
 	controller, err := proxy.NewController(cfg)
-	if headStartTimer != nil {
-		headStartTimer.Stop()
-	}
 	if err != nil && knownWarp && ctx.Err() == nil {
 		directConfig := e.upstream
 		directConfig.Auth, directConfig.Pass = auth, pass
