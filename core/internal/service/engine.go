@@ -656,6 +656,40 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			logx.Warn("direct upstream failed and WARP was not ready: %s", logx.Err(warpErr))
 		}
 	}
+	// The controller's built-in Direct-to-WARP fallback can succeed inside
+	// NewController, so err is nil even though the recommended anycast server
+	// was selected before Aether exposed its colo. Re-run the location choice
+	// now that WARP is the actual upstream; otherwise Automatic can remain on
+	// a distant anycast edge (the Ghana symptom reported on IranCell).
+	if err == nil && controller != nil && controller.UsesScopedUpstream() &&
+		cfg.Warp.Mode == config.WarpModeFallback && server == "" && country == "" && !standIn {
+		e.warpMu.Lock()
+		manager := e.warpManager
+		e.warpMu.Unlock()
+		if manager != nil && manager.TunnelReady() {
+			if candidate, location, code, ok := warpNearbyLocation(countries, manager.Info().Colo); ok && candidate.Addr != selected.Addr {
+				if proxyURL, urlErr := proxy.NormalizeURL(candidate.Addr); urlErr == nil {
+					warpConfig := withPass
+					warpConfig.Server, warpConfig.ProxyURL = candidate, proxyURL
+					warpConfig.Location, warpConfig.Failover, warpConfig.Fallback = location, d.failover, fallback
+					warpConfig.DialUpstream = manager.DialContext
+					if alternate, alternateErr := proxy.NewController(warpConfig); alternateErr == nil {
+						if closeErr := controller.Close(); closeErr != nil {
+							logx.Warn("closing the initial WARP-backed anycast controller failed: %s", logx.Err(closeErr))
+						}
+						controller, withPass = alternate, warpConfig
+						upstream.Server, upstream.ProxyURL = candidate, proxyURL
+						upstream.Location, upstream.Failover, upstream.Fallback = location, d.failover, fallback
+						selected, fromState, standIn = candidate, false, true
+						selectionSource = "server_failover"
+						logx.Info("WARP: replaced the successful recommended anycast route with a fixed nearby location colo=%s country=%s proxy=%s", manager.Info().Colo, code, candidate.Addr)
+					} else {
+						logx.Warn("WARP nearby-location retry failed; keeping the working anycast route colo=%s country=%s err=%s", manager.Info().Colo, code, logx.Err(alternateErr))
+					}
+				}
+			}
+		}
+	}
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() {
 		// A successful Direct session proves this network no longer needs
 		// the remembered WARP-first preference.
