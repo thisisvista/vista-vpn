@@ -753,6 +753,13 @@ func (d *Daemon) watchNetwork() {
 // which belongs to the network that is gone, in place. Tests shorten them.
 var networkSettleSteps = []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
 
+// A controller already using the scoped WARP dialer cannot adapt its
+// Mozilla location after Android moves to a new physical network. Rebuild
+// it immediately so connectEngine can use the new tunnel colo for selection.
+func shouldRebuildWarpRouteOnNetworkChange(mode string, warpOnly, usesScopedUpstream bool) bool {
+	return mode == config.WarpModeFallback && !warpOnly && usesScopedUpstream
+}
+
 // Arman makes two Direct reconnect attempts on a new network before
 // rebuilding the route decision. The first can arrive before mobile data
 // has finished installing its routes.
@@ -770,6 +777,12 @@ func nextNetworkReconnectFailure(failed int, retryable bool) (int, bool) {
 // came back, retrying while it settles, until a later network change,
 // another engine, or another controller takes over.
 func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Controller, change uint64) {
+	if engine != nil && controller != nil &&
+		shouldRebuildWarpRouteOnNetworkChange(engine.cfg.Warp.Mode, engine.warpOnly, controller.UsesScopedUpstream()) {
+		logx.Info("WARP route is active on a changed physical network; rebuilding Automatic selection for the new colo")
+		d.rebuildAfterNetworkReconnectFailures(engine, controller, change)
+		return
+	}
 	controller.RetryNow()
 	var err error
 	failed := 0
