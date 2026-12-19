@@ -743,12 +743,26 @@ func (d *Daemon) watchNetwork() {
 // which belongs to the network that is gone, in place. Tests shorten them.
 var networkSettleSteps = []time.Duration{0, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
 
+// Arman makes two Direct reconnect attempts on a new network before
+// rebuilding the route decision. The first can arrive before mobile data
+// has finished installing its routes.
+const newNetworkDirectTries = 2
+
+func nextNetworkReconnectFailure(failed int, retryable bool) (int, bool) {
+	if !retryable {
+		return failed, false
+	}
+	failed++
+	return failed, failed >= newNetworkDirectTries
+}
+
 // reconnectOnNewNetwork opens a new upstream session on the network that
 // came back, retrying while it settles, until a later network change,
 // another engine, or another controller takes over.
 func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Controller, change uint64) {
 	controller.RetryNow()
 	var err error
+	failed := 0
 	for _, wait := range networkSettleSteps {
 		select {
 		case <-d.stop:
@@ -767,8 +781,47 @@ func (d *Daemon) reconnectOnNewNetwork(engine *proxyEngine, controller *proxy.Co
 		if errors.Is(err, proxy.ErrNoUsableSession) {
 			break
 		}
+		failed, rebuild := nextNetworkReconnectFailure(failed, true)
+		if rebuild && engine.cfg.Warp.Mode == config.WarpModeFallback && !engine.warpOnly {
+			// Do not keep retrying the old Direct controller on a new mobile
+			// network. Match Arman's two-attempt policy: rebuild the complete
+			// route decision so Automatic can select Direct or WARP again and
+			// choose a nearby fixed Mozilla location once WARP is ready.
+			logx.Warn("Direct reconnect failed %d times on the new network; rebuilding the Automatic route", failed)
+			d.rebuildAfterNetworkReconnectFailures(engine, change)
+			return
+		}
 	}
 	logx.Warn("reconnecting to Mozilla after a network change failed err=%s", logx.Err(err))
+}
+
+// rebuildAfterNetworkReconnectFailures discards the old network's upstream
+// and lets connectEngine choose a fresh Direct/WARP route on the new network.
+func (d *Daemon) rebuildAfterNetworkReconnectFailures(engine *proxyEngine, change uint64) {
+	if engine == nil || d.currentEngine() != engine || d.networkChanges.Load() != change {
+		return
+	}
+	engine.idle.wakeMu.Lock()
+	if d.networkChanges.Load() != change {
+		engine.idle.wakeMu.Unlock()
+		return
+	}
+	dropped := engine.dropController()
+	if dropped {
+		engine.connected = false
+		engine.wakeAgainNow()
+	}
+	engine.idle.wakeMu.Unlock()
+	if !dropped {
+		return
+	}
+	_, release, err := d.useController(engine, wakeForTest)
+	if err != nil {
+		logx.Warn("rebuilding Automatic route after network reconnect failures failed: %s", logx.Err(err))
+		return
+	}
+	release()
+	d.autoTest(engine, "network changed; selected a fresh Direct/WARP route")
 }
 
 // ExitCountry is the country code the traffic leaves from: the selected
