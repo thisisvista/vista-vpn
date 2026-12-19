@@ -233,7 +233,7 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 			continue
 		}
 		logx.Warn("WARP data-path health check failed failures=%d/%d err=%s", warpFailures, warpPathFailuresBeforeRestart, logx.Err(healthErr))
-		if warpFailures >= warpPathFailuresBeforeRestart {
+		if restart {
 			if manager.RestartAfterHealthFailure() {
 				logx.Warn("WARP data path stayed unhealthy; requested supervised Aether restart")
 			}
