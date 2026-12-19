@@ -1,7 +1,8 @@
 package service
 
 import (
-	"strings"\n\t"sync"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
