@@ -663,12 +663,22 @@ func (d *Daemon) networkChange(up bool) {
 	change := d.networkChanges.Add(1)
 	// Keep the WARP supervisor informed about the underlying physical network.
 	// It must not rotate methods or burn restart attempts while the device is offline.
+	var restartWarp func() bool
 	if engine := d.currentEngine(); engine != nil {
 		engine.warpMu.Lock()
 		if engine.warpManager != nil {
 			engine.warpManager.SetNetworkAvailable(up)
+			if up && engine.cfg.Warp.Mode == config.WarpModeFallback {
+				restartWarp = engine.warpManager.RestartForNetworkChange
+			}
 		}
 		engine.warpMu.Unlock()
+	}
+	// Aether can stay alive while its old MASQUE path is unusable on the
+	// newly selected Android Network. Replace it now instead of waiting for
+	// the periodic health watcher to discover the stale tunnel.
+	if restartWarp != nil && restartWarp() {
+		logx.Info("WARP: restarting Aether immediately after the physical network changed")
 	}
 	d.mu.Lock()
 	d.networkChangedAt = time.Now()
