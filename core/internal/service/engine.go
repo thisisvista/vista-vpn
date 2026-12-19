@@ -825,6 +825,24 @@ func fallbackList(fallback func() []proxy.Candidate) []proxy.Candidate {
 // near the exits the recommended location gives from Iran and Europe.
 var recommendedFallbackCountries = []string{"NL", "DE", "BE", "FR", "GB", "AT"}
 
+// shouldUseWarpNearbyLocation distinguishes an active WARP-first route from
+// a merely prewarmed tunnel. A ready sidecar alone must not change a Direct
+// connection's Mozilla location.
+func shouldUseWarpNearbyLocation(mode config.WarpMode, knownWarp, tunnelReady bool) bool {
+	return mode == config.WarpModeFallback && knownWarp && tunnelReady
+}
+
+// warpManagerReady reports whether this engine's WARP tunnel is ready.
+func warpManagerReady(e *proxyEngine) bool {
+	if e == nil {
+		return false
+	}
+	e.warpMu.Lock()
+	manager := e.warpManager
+	e.warpMu.Unlock()
+	return manager != nil && manager.TunnelReady()
+}
+
 // warpNearbyLocation chooses a fixed Mozilla location near WARP's
 // Cloudflare colo. It deliberately falls back to the established European
 // order when the colo is unknown or has no Mozilla location.
