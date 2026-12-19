@@ -354,11 +354,12 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	networkNeedsWarp := d.networkNeedsWarp()
 	networkPrefersDirect := d.networkPrefersDirect()
 	operatorNeedsWarp := d.operatorNeedsWarp(e.getWarpOperatorKey())
+	operatorPrefersDirect := d.operatorPrefersDirect(e.getWarpOperatorKey())
 	// A proven route on this exact network outranks operator-wide history.
-	// A Direct success on this network must not inherit another network's
-	// WARP requirement from the same operator.
+	// A recent Direct success for this operator also clears an older WARP
+	// requirement for another network, matching Arman's operator memory.
 	knownWarp := cfg.Warp.Mode == config.WarpModeFallback &&
-		(networkNeedsWarp || (!networkPrefersDirect && operatorNeedsWarp))
+		(networkNeedsWarp || (!networkPrefersDirect && !operatorPrefersDirect && operatorNeedsWarp))
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
 	// Match Arman's connectWithWarp timing: the Direct head start begins
@@ -697,8 +698,9 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	networkNeedsWarp := d.networkNeedsWarp()
 	networkPrefersDirect := d.networkPrefersDirect()
 	operatorNeedsWarp := d.operatorNeedsWarp(e.getWarpOperatorKey())
+	operatorPrefersDirect := d.operatorPrefersDirect(e.getWarpOperatorKey())
 	knownWarp := e.cfg.Warp.Mode == config.WarpModeFallback &&
-		(networkNeedsWarp || (!networkPrefersDirect && operatorNeedsWarp))
+		(networkNeedsWarp || (!networkPrefersDirect && !operatorPrefersDirect && operatorNeedsWarp))
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
 	// Keep Arman's head-start active on every Direct-first reconnect too.
