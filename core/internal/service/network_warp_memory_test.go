@@ -562,3 +562,29 @@ func TestDirectPreferenceExpiresAfterTwentyFourHours(t *testing.T) {
 		t.Fatal("expired Direct preference was still applied")
 	}
 }
+
+
+func TestRememberedWarpRoutePrecedence(t *testing.T) {
+	tests := []struct {
+		name string
+		networkNeedsWarp bool
+		networkPrefersDirect bool
+		operatorNeedsWarp bool
+		operatorPrefersDirect bool
+		want bool
+	}{
+		{name: "network WARP requirement wins", networkNeedsWarp: true, operatorPrefersDirect: true, want: true},
+		{name: "network Direct success beats operator WARP history", networkPrefersDirect: true, operatorNeedsWarp: true, want: false},
+		{name: "operator Direct success clears older operator WARP history", operatorNeedsWarp: true, operatorPrefersDirect: true, want: false},
+		{name: "operator WARP history applies without Direct recovery", operatorNeedsWarp: true, want: true},
+		{name: "no remembered route stays Direct first"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := rememberedWarpPreferred(tt.networkNeedsWarp, tt.networkPrefersDirect, tt.operatorNeedsWarp, tt.operatorPrefersDirect)
+			if got != tt.want {
+				t.Fatalf("rememberedWarpPreferred() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
