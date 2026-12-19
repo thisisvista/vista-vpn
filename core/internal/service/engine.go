@@ -372,20 +372,28 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	var headStartTimer *time.Timer
 	// Match Arman's connectWithWarp timing: the Direct head start begins
 	// before Guardian acquisition and server selection, not just before the
-	// first Mozilla TCP session. A remembered Direct success must not suppress
-	// the normal 2 s (Iran) / 5 s prewarm; after Direct recovery the one-shot
-	// hint reduces that delay to zero.
-	if cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
+	// first Mozilla TCP session. If a remembered WARP route is unavailable,
+	// fall back to Direct-first and start the ordinary parallel prewarm.
+	startDirectHeadStart := func() {
+		if headStartTimer != nil || cfg.Warp.Mode != config.WarpModeFallback {
+			return
+		}
 		headStartTimer = time.AfterFunc(d.warpFallbackHeadStartFor(e), func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
 		})
-		defer headStartTimer.Stop()
 	}
+	if !knownWarp {
+		startDirectHeadStart()
+	}
+	defer func() {
+		if headStartTimer != nil {
+			headStartTimer.Stop()
+		}
+	}()
 	var warpReady <-chan struct{}
 	if knownWarp {
-		// Networks or operators previously recorded as requiring WARP get it ready early;
-		// unknown networks remain Direct-first without a background sidecar.
+		// Networks or operators previously recorded as requiring WARP get it ready early.
 		warpReady = d.prewarmWarp(e)
 	}
 	if cfg.Warp.Mode == config.WarpModeAlways {
@@ -411,6 +419,14 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 				warpPassAttempted = true
 				logx.Info("this network previously needed WARP; requesting the Guardian pass through WARP first")
 			}
+		} else {
+			// Arman's saved-WARP path is a preference, not a lock. If its
+			// tunnel cannot be restored, try Direct and prewarm WARP beside
+			// that attempt rather than delaying recovery until Mozilla fails.
+			logx.Warn("remembered WARP route is not ready; falling back to Direct-first with parallel WARP prewarm: %s", logx.Err(warpErr))
+			knownWarp = false
+			warpReady = nil
+			startDirectHeadStart()
 		}
 	}
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
