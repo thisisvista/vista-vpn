@@ -166,7 +166,7 @@ func TestDropControllerClosesFailedRouteWithActiveUsers(t *testing.T) {
 func TestDropControllerRefusesStoppedEngine(t *testing.T) {
 	e := &proxyEngine{controller: &proxy.Controller{}}
 	e.idle.stopped = true
-	if e.dropController() {
+	if e.dropController(e.controller) {
 		t.Fatal("must not drop a stopped engine's controller")
 	}
 	if e.currentController() == nil {
