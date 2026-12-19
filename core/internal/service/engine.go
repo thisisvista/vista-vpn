@@ -556,14 +556,18 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	}
 	d.configureWarpFallback(e, &upstream)
 	withPass := upstream
-	if knownWarp {
+	if knownWarp || warpPassAttempted {
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
 			e.warpMu.Lock()
 			manager := e.warpManager
 			e.warpMu.Unlock()
 			if manager != nil {
 				withPass.DialUpstream = manager.DialContext
-				logx.Info("reusing the saved network/operator WARP preference for the Mozilla upstream")
+				if knownWarp {
+					logx.Info("reusing the saved network/operator WARP preference for the Mozilla upstream")
+				} else {
+					logx.Info("Guardian required WARP; routing the Mozilla connection through the same ready WARP tunnel")
+				}
 			}
 		}
 	}
@@ -769,7 +773,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		return nil, err
 	}
 	d.configureWarpFallback(e, &cfg)
-	if knownWarp {
+	if knownWarp || warpPassAttempted {
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
 			e.warpMu.Lock()
 			manager := e.warpManager
