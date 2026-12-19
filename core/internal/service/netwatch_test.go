@@ -1,7 +1,7 @@
 package service
 
 import (
-	"sync"
+	"strings"\n\t"sync"
 	"testing"
 	"time"
 )
@@ -35,5 +35,24 @@ func TestWatchNetworkSeesAChange(t *testing.T) {
 	view, err := d.StatusView()
 	if err != nil || view.NetworkChangedAt.IsZero() {
 		t.Fatalf("the change is not in the status: %v", err)
+	}
+}
+
+
+func TestNetworkChangedWithIdentityCanForceSameFingerprint(t *testing.T) {
+	d := newTestDaemon(t)
+	identity := strings.Repeat("a", 64)
+
+	d.NetworkChangedWithIdentity(true, identity)
+	if got := d.networkChanges.Load(); got != 1 {
+		t.Fatalf("initial identity change count = %d, want 1", got)
+	}
+	d.NetworkChangedWithIdentityAndForce(true, identity, false)
+	if got := d.networkChanges.Load(); got != 1 {
+		t.Fatalf("unchanged identity without force count = %d, want 1", got)
+	}
+	d.NetworkChangedWithIdentityAndForce(true, identity, true)
+	if got := d.networkChanges.Load(); got != 2 {
+		t.Fatalf("forced same-identity transition count = %d, want 2", got)
 	}
 }
