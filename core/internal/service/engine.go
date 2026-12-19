@@ -770,6 +770,11 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			d.prewarmWarp(e)
 		})
 	}
+	defer func() {
+		if headStartTimer != nil {
+			headStartTimer.Stop()
+		}
+	}()
 	// Direct-first reconnects prewarm WARP in parallel. A remembered WARP
 	// route is different: prepare it before renewing the Guardian pass so a
 	// mobile-network recovery does not spend a full direct timeout first.
