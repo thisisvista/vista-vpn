@@ -761,15 +761,20 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		rememberedWarpPreferred(networkNeedsWarp, networkPrefersDirect, operatorNeedsWarp, operatorPrefersDirect)
 	var prewarmStarted atomic.Bool
 	var headStartTimer *time.Timer
-	// Keep Arman's head-start active on every Direct-first reconnect too.
-	// In particular, knownDirect is not a reason to skip WARP prewarming:
-	// that would make the Direct-recovery fast retry hint ineffective.
-	if e.cfg.Warp.Mode == config.WarpModeFallback && !knownWarp {
+	startDirectHeadStart := func() {
+		if headStartTimer != nil || e.cfg.Warp.Mode != config.WarpModeFallback {
+			return
+		}
 		headStartTimer = time.AfterFunc(d.warpFallbackHeadStartFor(e), func() {
 			prewarmStarted.Store(true)
 			d.prewarmWarp(e)
 		})
-		defer headStartTimer.Stop()
+	}
+	// Direct-first reconnects prewarm WARP in parallel. A remembered WARP
+	// route is different: prepare it before renewing the Guardian pass so a
+	// mobile-network recovery does not spend a full direct timeout first.
+	if !knownWarp {
+		startDirectHeadStart()
 	}
 	if knownWarp {
 		warpReady = d.prewarmWarp(e)
@@ -778,10 +783,28 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		logx.Info("WARP Always: preparing Aether before Guardian pass renewal")
 		warpReady = d.prewarmWarp(e)
 	}
-	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-	auth, pass, err := d.pool.AcquirePass(passCtx, e.upstream.Guardian)
-	cancel()
+	var preferredTransport http.RoundTripper
 	warpPassAttempted := false
+	if knownWarp {
+		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
+			e.warpMu.Lock()
+			manager := e.warpManager
+			e.warpMu.Unlock()
+			if manager != nil {
+				preferredTransport = controlplane.NewTransport(manager.DialContext)
+				warpPassAttempted = true
+				logx.Info("this network previously needed WARP; renewing the Guardian pass through WARP first")
+			}
+		} else {
+			logx.Warn("remembered WARP route is not ready during reconnect; falling back to Direct-first: %s", logx.Err(warpErr))
+			knownWarp = false
+			warpReady = nil
+			startDirectHeadStart()
+		}
+	}
+	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
+	auth, pass, _, err := d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
+	cancel()
 	if err != nil && (e.cfg.Warp.Mode == config.WarpModeFallback || e.cfg.Warp.Mode == config.WarpModeAlways) && warpCanHelp(err) {
 		logx.Warn("Guardian pass renewal failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
 		if warpReady == nil {
