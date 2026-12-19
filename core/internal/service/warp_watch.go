@@ -215,18 +215,24 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 		e.warpMu.Lock()
 		manager := e.warpManager
 		e.warpMu.Unlock()
-		if manager == nil || !manager.Running() || !manager.TunnelReady() {
-			continue
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), warpPathCheckLimit)
-		err := checkCloudflareWarpPath(ctx, manager)
-		cancel()
-		if err == nil {
+		if manager == nil {
 			warpFailures = 0
 			continue
 		}
-		warpFailures++
-		logx.Warn("WARP data-path health check failed failures=%d/%d err=%s", warpFailures, warpPathFailuresBeforeRestart, logx.Err(err))
+		ready := manager.Running() && manager.TunnelReady()
+		var healthErr error
+		if !ready {
+			healthErr = errors.New("Aether MASQUE tunnel is not ready")
+		} else {
+			ctx, cancel := context.WithTimeout(context.Background(), warpPathCheckLimit)
+			healthErr = checkCloudflareWarpPath(ctx, manager)
+			cancel()
+		}
+		warpFailures, restart := nextWarpPathHealthFailure(ready, healthErr, warpFailures, warpPathFailuresBeforeRestart)
+		if healthErr == nil && ready {
+			continue
+		}
+		logx.Warn("WARP data-path health check failed failures=%d/%d err=%s", warpFailures, warpPathFailuresBeforeRestart, logx.Err(healthErr))
 		if warpFailures >= warpPathFailuresBeforeRestart {
 			if manager.RestartAfterHealthFailure() {
 				logx.Warn("WARP data path stayed unhealthy; requested supervised Aether restart")
@@ -292,14 +298,19 @@ func (d *Daemon) watchWarpOnlyPath(e *proxyEngine) {
 	}
 }
 
-// nextWarpOnlyHealthFailure applies the WARP-only watchdog policy. A lost
-// readiness signal is unhealthy even when no HTTP probe can be attempted.
-func nextWarpOnlyHealthFailure(ready bool, healthErr error, failures int) (int, bool) {
+// nextWarpPathHealthFailure applies a consecutive-failure policy to the
+// WARP data path. A live child without a ready MASQUE tunnel is unhealthy.
+func nextWarpPathHealthFailure(ready bool, healthErr error, failures, threshold int) (int, bool) {
 	if ready && healthErr == nil {
 		return 0, false
 	}
 	failures++
-	return failures, failures >= warpOnlyPathFailuresBeforeRestart
+	return failures, failures >= threshold
+}
+
+// nextWarpOnlyHealthFailure uses the shorter WARP-only watchdog threshold.
+func nextWarpOnlyHealthFailure(ready bool, healthErr error, failures int) (int, bool) {
+	return nextWarpPathHealthFailure(ready, healthErr, failures, warpOnlyPathFailuresBeforeRestart)
 }
 
 // checkCloudflareWarpPath verifies that HTTPS traffic actually exits through
