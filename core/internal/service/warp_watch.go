@@ -174,9 +174,16 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 			if controller == nil || !controller.UsesScopedUpstream() {
 				continue
 			}
+			// A direct probe started on one physical network must never
+			// clear the WARP requirement learned on a different network.
+			// The callback may arrive while the TLS probe is in flight.
+			networkChange := d.networkChanges.Load()
 			server, _ := e.selection()
 			if server.Addr == "" || !directMozillaReaches(server.Addr) {
 				continue
+			}
+			if d.networkChanges.Load() != networkChange {
+				return
 			}
 			if d.currentEngine() != e || e.currentController() != controller {
 				return
