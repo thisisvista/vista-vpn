@@ -147,7 +147,8 @@ func TestDropControllerClosesFailedRouteWithActiveUsers(t *testing.T) {
 	e.idle.sleeping = time.Time{}
 	e.idle.inUse = 1
 
-	if !e.dropController() {
+	expected := e.controller
+	if !e.dropController(expected) {
 		t.Fatal("route recovery must close the failed controller even while tunnels hold references")
 	}
 	if e.currentController() != nil || e.asleepSince().IsZero() {
@@ -180,5 +181,18 @@ func TestDropControllerRefusesMissingController(t *testing.T) {
 	}
 	if !e.asleepSince().IsZero() {
 		t.Fatal("missing controller must not change the sleeping timestamp")
+	}
+}
+
+
+func TestDropControllerRefusesStaleController(t *testing.T) {
+	old := &proxy.Controller{}
+	current := &proxy.Controller{}
+	e := &proxyEngine{controller: current}
+	if e.dropController(old) {
+		t.Fatal("stale recovery must not drop a newer controller")
+	}
+	if e.currentController() != current {
+		t.Fatal("newer controller must remain active")
 	}
 }
