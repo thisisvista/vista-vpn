@@ -475,12 +475,11 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	// Prefer a fixed Mozilla location in the Cloudflare colo country, then
 	// the established European fallback order. Explicit user selections and
 	// an already-required stand-in are never overridden.
-	if server == "" && country == "" && !standIn &&
-		shouldUseWarpNearbyLocation(cfg.Warp.Mode, knownWarp, warpManagerReady(e)) {
+	if server == "" && country == "" && !standIn && cfg.Warp.Mode == config.WarpModeFallback {
 		e.warpMu.Lock()
 		manager := e.warpManager
 		e.warpMu.Unlock()
-		if manager != nil && manager.TunnelReady() {
+		if shouldUseWarpNearbyLocation(cfg.Warp.Mode, knownWarp, manager != nil && manager.TunnelReady()) {
 			if candidate, location, code, ok := warpNearbyLocation(countries, manager.Info().Colo); ok {
 				logx.Info("WARP: replacing recommended anycast location with a fixed nearby location colo=%s country=%s", manager.Info().Colo, code)
 				selected, selectedLocation, fromState, standIn = candidate, location, false, true
@@ -830,17 +829,6 @@ var recommendedFallbackCountries = []string{"NL", "DE", "BE", "FR", "GB", "AT"}
 // connection's Mozilla location.
 func shouldUseWarpNearbyLocation(mode config.WarpMode, knownWarp, tunnelReady bool) bool {
 	return mode == config.WarpModeFallback && knownWarp && tunnelReady
-}
-
-// warpManagerReady reports whether this engine's WARP tunnel is ready.
-func warpManagerReady(e *proxyEngine) bool {
-	if e == nil {
-		return false
-	}
-	e.warpMu.Lock()
-	manager := e.warpManager
-	e.warpMu.Unlock()
-	return manager != nil && manager.TunnelReady()
 }
 
 // warpNearbyLocation chooses a fixed Mozilla location near WARP's
