@@ -220,7 +220,12 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	}
 	if err != nil {
 		code := failureCode(err)
-		if e.warpAttempted.Load() {
+		e.warpMu.Lock()
+		startErr, manager := e.warpStartErr, e.warpManager
+		e.warpMu.Unlock()
+		managerRunning := manager != nil && manager.Running()
+		tunnelReady := manager != nil && manager.TunnelReady()
+		if warpStartupFailure(e.warpAttempted.Load(), startErr, managerRunning, tunnelReady) {
 			code = failureWarp
 		}
 		now := time.Now()
