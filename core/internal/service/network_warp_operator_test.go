@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"strings"
 	"encoding/json"
 	"testing"
 	"time"
@@ -70,5 +72,36 @@ func TestWarpFallbackHeadStartMatchesArmanNetworkPolicy(t *testing.T) {
 		if got := warpFallbackHeadStart(tc.country); got != tc.want {
 			t.Errorf("warpFallbackHeadStart(%q) = %s, want %s", tc.country, got, tc.want)
 		}
+	}
+}
+
+
+func TestCachedNetworkOperatorReusesCurrentNetworkLookup(t *testing.T) {
+	oldLookup := lookupNetworkOperator
+	var calls int
+	lookupNetworkOperator = func(context.Context) (string, string, error) {
+		calls++
+		return strings.Repeat("a", 64), "IR", nil
+	}
+	t.Cleanup(func() { lookupNetworkOperator = oldLookup })
+
+	d := newTestDaemon(t)
+	d.networkIdentity = strings.Repeat("1", 64)
+	for i := 0; i < 2; i++ {
+		key, country, err := d.cachedNetworkOperator(context.Background())
+		if err != nil || key != strings.Repeat("a", 64) || country != "IR" {
+			t.Fatalf("cached lookup = (%q, %q, %v)", key, country, err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("lookup calls on one network = %d, want 1", calls)
+	}
+
+	d.networkIdentity = strings.Repeat("2", 64)
+	if _, _, err := d.cachedNetworkOperator(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 {
+		t.Fatalf("lookup calls after network change = %d, want 2", calls)
 	}
 }
