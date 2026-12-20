@@ -67,6 +67,17 @@ func (d *Daemon) blameServer(err error) bool {
 		viaWarp = manager != nil && manager.Running() && manager.TunnelReady()
 	}
 	if !viaWarp && (mode != config.WarpModeFallback || d.aetherBinaryPath == "") { return true }
+	if viaWarp {
+		engine.warpMu.Lock()
+		manager := engine.warpManager
+		engine.warpMu.Unlock()
+		if manager == nil || !manager.Running() || !manager.TunnelReady() {
+			// A failure from a scoped WARP route while Aether is reconnecting
+			// is not evidence against the Mozilla server. Do not accumulate
+			// server strikes during this known-unready interval.
+			return false
+		}
+	}
 	now := time.Now()
 	w := &d.pathWatch
 	w.mu.Lock()
