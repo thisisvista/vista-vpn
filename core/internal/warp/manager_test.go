@@ -686,3 +686,45 @@ func TestRestartForNetworkChangeRequiresActiveSupervisor(t *testing.T) {
 		t.Fatal("must not claim a restart when no supervisor owns a child")
 	}
 }
+
+
+// Three short-lived MASQUE tunnels trigger the same Auto-method rotation
+// signal as Arman's engine; a stable tunnel resets the consecutive count.
+func TestRepeatedShortTunnelEndsRequestMethodRotation(t *testing.T) {
+	manager := &Manager{shortTunnel: make(chan struct{}, 1)}
+	now := time.Now()
+	for i := 0; i < 3; i++ {
+		manager.eventMu.Lock()
+		manager.tunnelUpAt = now.Add(-30 * time.Second)
+		manager.eventMu.Unlock()
+		got := manager.noteTunnelEnded(now)
+		if got != (i == 2) {
+			t.Fatalf("short tunnel %d rotation=%t, want %t", i+1, got, i == 2)
+		}
+		now = now.Add(2 * time.Minute)
+	}
+	select {
+	case <-manager.shortTunnel:
+	default:
+		t.Fatal("third short tunnel did not notify the supervisor")
+	}
+}
+
+// A tunnel that lasted at least one minute clears the consecutive short-cut
+// streak, so occasional network changes do not rotate the method.
+func TestLongTunnelResetsShortTunnelStreak(t *testing.T) {
+	manager := &Manager{shortTunnel: make(chan struct{}, 1), shortTunnelEnds: 2}
+	now := time.Now()
+	manager.eventMu.Lock()
+	manager.tunnelUpAt = now.Add(-time.Minute)
+	manager.eventMu.Unlock()
+	if manager.noteTunnelEnded(now) {
+		t.Fatal("a long-lived tunnel must not trigger method rotation")
+	}
+	manager.eventMu.Lock()
+	got := manager.shortTunnelEnds
+	manager.eventMu.Unlock()
+	if got != 0 {
+		t.Fatalf("short tunnel streak=%d, want 0 after a stable tunnel", got)
+	}
+}
