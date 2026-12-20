@@ -356,6 +356,7 @@ func TestDialContextUsesOnlyRunningLoopbackSOCKS5(t *testing.T) {
 
 	manager := New("/unused", "/unused")
 	manager.endpoint = listener.Addr().String()
+	manager.tunnelReady.Store(true)
 	serverErr := make(chan error, 1)
 	go func() {
 		conn, err := listener.Accept()
@@ -437,6 +438,21 @@ func TestDialContextFailsClosedWhenStoppedOrUDPRequested(t *testing.T) {
 	if _, err := manager.DialContext(context.Background(), "udp", "mozilla.example:443"); err == nil {
 		t.Fatal("expected UDP to be rejected by the TCP-only WARP dialer")
 	}
+}
+
+func TestDialContextRejectsKnownUnreadyTunnel(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	manager := New("/unused", "/unused")
+	manager.endpoint = listener.Addr().String()
+	if _, err := manager.DialContext(context.Background(), "tcp", "mozilla.example:443"); !errors.Is(err, ErrTunnelNotReady) {
+		t.Fatalf("DialContext error = %v, want ErrTunnelNotReady", err)
+	}
+	_ = listener.Close()
 }
 
 func TestTunnelReadyRequiresSOCKSListenerSignal(t *testing.T) {
