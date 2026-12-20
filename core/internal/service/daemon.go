@@ -404,6 +404,12 @@ func (d *Daemon) superviseEngine() {
 			return
 		default:
 		}
+		if !d.isOff() {
+			// Connect may arrive while an off-proxy Ping is waiting for the
+			// idle sidecar to be released. Clear the flag before trying to
+			// acquire warpProcessMu, which that Ping currently owns.
+			d.idleWarpHeld.Store(false)
+		}
 		if d.isOff() {
 			if reusableWarp != nil {
 				d.idleWarpHeld.Store(true)
