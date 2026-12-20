@@ -62,6 +62,25 @@ func TestWarpIdleHoldReusesReadyTunnelAfterRestart(t *testing.T) {
 	}
 }
 
+func TestWarpIdleHoldDropsTunnelOnExplicitRestart(t *testing.T) {
+	withWarpIdleNetwork(t, true)
+	d := newWarpIdleTestDaemon()
+	manager := &fakeWarpIdleManager{running: true, ready: true}
+	d.restartDropIdleWarp.Store(true)
+	d.restart <- struct{}{}
+
+	restart, keep := d.waitWhileOffWithWarp(manager)
+	if !restart || keep {
+		t.Fatalf("waitWhileOffWithWarp() = (%t, %t), want (true, false)", restart, keep)
+	}
+	if !manager.stopped {
+		t.Fatal("explicit Restart reused the idle WARP manager")
+	}
+	if d.restartDropIdleWarp.Load() {
+		t.Fatal("explicit Restart marker was not consumed")
+	}
+}
+
 func TestWarpIdleHoldStopsTunnelWhenSettingsChange(t *testing.T) {
 	withWarpIdleNetwork(t, true)
 	d := newWarpIdleTestDaemon()
