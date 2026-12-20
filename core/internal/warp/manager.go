@@ -887,14 +887,14 @@ func (m *Manager) DialContext(ctx context.Context, network, address string) (net
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, fmt.Errorf("WARP SOCKS5 route supports TCP only, not %s", network)
 	}
-	if !m.TunnelReady() {
-		return nil, ErrTunnelNotReady
-	}
 	m.mu.Lock()
 	endpoint := m.endpoint
 	m.mu.Unlock()
 	if endpoint == "" {
 		return nil, ErrNotRunning
+	}
+	if !m.TunnelReady() {
+		return nil, ErrTunnelNotReady
 	}
 	dialer, err := xproxy.SOCKS5("tcp", endpoint, nil, xproxy.Direct)
 	if err != nil {
