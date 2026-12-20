@@ -245,6 +245,7 @@ class Traffic {
 abstract final class Failure {
   static const noNetwork = 'no_network';
   static const unreachable = 'unreachable';
+  static const warp = 'warp';
 
   /// As [unreachable], through the user's own proxy
   /// (network.upstream_proxy).
