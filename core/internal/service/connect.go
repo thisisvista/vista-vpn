@@ -155,7 +155,7 @@ func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt
 		d.mu.Unlock()
 		return
 	}
-	if code != proxy.FailureWarp {
+	if code != failureWarp {
 		attempt.failures++
 	}
 	done := lasting || attempt.failures >= connectWakeLimit
