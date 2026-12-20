@@ -75,10 +75,9 @@ func (d *Daemon) Restart() {
 		d.restartDropIdleWarp.Store(true)
 	}
 	stale := d.currentEngine()
-	if stale != nil {
-		// Arman's Restart discards the old WARP engine rather than reusing it.
-		d.restartDropWarp.Store(true)
-	}
+	// A manual Restart always asks the supervisor for a fresh engine, even
+	// while the first engine is still starting and currentEngine is nil.
+	d.restartDropWarp.Store(true)
 	proxy.ForgetEdgeFailures()
 	d.connect(stale)
 }
@@ -97,8 +96,10 @@ func (d *Daemon) connect(stale *proxyEngine) {
 	wasOff := d.off
 	d.off = false
 	d.mu.Unlock()
-	if wasOff || stale != nil {
-		logx.Info("proxy turned on=true")
+	if wasOff || stale != nil || d.restartDropWarp.Load() {
+		if wasOff {
+			logx.Info("proxy turned on=true")
+		}
 		d.RequestRestart()
 	}
 	go d.retryConnect(attempt)
