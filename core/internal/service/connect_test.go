@@ -36,18 +36,21 @@ func TestExplicitConnectWindowMatchesArman(t *testing.T) {
 		name string
 		cfg config.Config
 		aether bool
+		warpChosen bool
 		want time.Duration
 	}{
 		{name: "WARP off", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeOff}}, aether: true, want: time.Minute},
 		{name: "Automatic", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeFallback}}, aether: true, want: 3 * time.Minute},
 		{name: "Always", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeAlways}}, aether: true, want: 10 * time.Minute},
 		{name: "WARP only", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeOnly}}, aether: true, want: 10 * time.Minute},
+		{name: "WARP only with active upstream proxy", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeOnly}, Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}, aether: true, want: 10 * time.Minute},
+		{name: "temporary WARP choice with active upstream proxy", cfg: config.Config{Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}, aether: true, warpChosen: true, want: 10 * time.Minute},
 		{name: "Automatic without Aether", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeFallback}}, want: time.Minute},
 		{name: "Automatic with active upstream proxy", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeFallback}, Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}, aether: true, want: time.Minute},
 		{name: "Always with active upstream proxy", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeAlways}, Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}, aether: true, want: time.Minute},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := explicitConnectWindow(test.cfg, test.aether); got != test.want {
+			if got := explicitConnectWindow(test.cfg, test.aether, test.warpChosen); got != test.want {
 				t.Errorf("window=%s, want %s", got, test.want)
 			}
 		})
