@@ -54,6 +54,13 @@ func (d *Daemon) Connect() { d.connect(nil) }
 func (d *Daemon) Restart() {
 	logx.Info("the connection restarts from a fresh engine, as requested")
 	d.endAutoConnect()
+	// If the proxy is already off, its supervisor may be holding a ready
+	// WARP sidecar for the idle grace period. A manual Restart must discard
+	// that sidecar too, just as Arman does.
+	if d.isOff() {
+		d.restartDropIdleWarp.Store(true)
+	}
+	d.warpChosen.Store(false)
 	stale := d.currentEngine()
 	proxy.ForgetEdgeFailures()
 	d.connect(stale)
