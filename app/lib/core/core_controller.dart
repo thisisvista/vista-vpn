@@ -466,8 +466,9 @@ class CoreController extends ChangeNotifier {
     final minimumInterval = test.responseMs >= delayGoodMs
         ? _highDelayAgain
         : _healthCheckAgain;
-    if (_delayMeasuredAt != null &&
-        now.difference(_delayMeasuredAt!) < minimumInterval) {
+    final delayMeasuredAt = _delayMeasuredAt;
+    if (delayMeasuredAt != null &&
+        now.difference(delayMeasuredAt) < minimumInterval) {
       return;
     }
     // A passing test confirms the route only at that moment. Keep checking
