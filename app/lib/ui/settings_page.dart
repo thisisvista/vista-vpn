@@ -3800,26 +3800,11 @@ class _WarpTestState extends State<_WarpTest> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: result != null
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          fa ? 'اتصال WARP تأیید شد' : 'WARP connection verified',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text([
-                          if (result.networkOperator.isNotEmpty)
-                            "${fa ? 'شبکه' : 'Network'}: ${result.networkOperator}${result.networkCountry.isNotEmpty ? ' · ${result.networkCountry}' : ''}",
-                          if (result.ms > 0) '${result.ms} ms',
-                          if (result.country.isNotEmpty) result.country,
-                          if (result.colo.isNotEmpty) 'Cloudflare ${result.colo}',
-                          if (result.ip.isNotEmpty) result.ip,
-                        ].join(' · ')),
-                      ],
+                  ? _WarpPath(
+                      test: result,
+                      exit: widget.core.status?.exit,
+                      warp: widget.core.status?.warp,
+                      fa: fa,
                     )
                   : Text(
                       _error.isEmpty
@@ -3831,6 +3816,144 @@ class _WarpTestState extends State<_WarpTest> {
           ],
         ],
       ),
+    );
+  }
+}
+
+
+/// Arman's four-hop route view: local operator, Cloudflare colo, WARP exit,
+/// and (when Mozilla is active) the public exit websites see.
+class _WarpPath extends StatelessWidget {
+  const _WarpPath({
+    required this.test,
+    required this.exit,
+    required this.warp,
+    required this.fa,
+  });
+
+  final WarpTest test;
+  final ExitInfo? exit;
+  final WarpState? warp;
+  final bool fa;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final rows = <(IconData, String, String, String)>[
+      (
+        Icons.cell_tower_rounded,
+        fa ? 'شبکهٔ مبدأ' : 'Network',
+        [
+          if (test.networkOperator.isNotEmpty) test.networkOperator,
+          if (test.networkCountry.isNotEmpty) test.networkCountry,
+        ].join(' · '),
+        '',
+      ),
+      (
+        Icons.cloud_rounded,
+        'WARP',
+        [
+          if ((warp?.colo ?? '').isNotEmpty) warp!.colo,
+          if ((test.colo).isNotEmpty && test.colo != warp?.colo) test.colo,
+        ].join(' · '),
+        '',
+      ),
+      (
+        Icons.logout_rounded,
+        fa ? 'خروجی WARP' : 'WARP exit',
+        [
+          if (test.country.isNotEmpty) test.country,
+          if (test.ip.isNotEmpty) test.ip,
+          if (test.ms > 0) '${test.ms} ms',
+        ].join(' · '),
+        '',
+      ),
+      if (exit != null && warp?.mode != 'only')
+        (
+          Icons.public_rounded,
+          fa ? 'خروجی قابل مشاهده برای سایت‌ها' : 'Sites see',
+          [
+            if (exit!.countryName.isNotEmpty) exit!.countryName,
+            if (exit!.city.isNotEmpty) exit!.city,
+            if (exit!.ipv4.isNotEmpty) exit!.ipv4,
+          ].join(' · '),
+          '',
+        ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          fa ? 'مسیر اتصال' : 'Connection path',
+          style: theme.textTheme.titleSmall?.copyWith(
+            color: scheme.primary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++) ...[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      rows[i].$1,
+                      size: 20,
+                      color: i == 1 || i == 2 ? scheme.tertiary : scheme.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            rows[i].$2,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            rows[i].$3.isEmpty ? '—' : rows[i].$3,
+                            textDirection: TextDirection.ltr,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (i != rows.length - 1)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      start: 9,
+                      top: 5,
+                      bottom: 5,
+                    ),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Container(
+                        width: 2,
+                        height: 12,
+                        color: scheme.outlineVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
