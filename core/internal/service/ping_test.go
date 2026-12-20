@@ -178,3 +178,30 @@ func TestNetworkChangeInvalidatesLocationPingAge(t *testing.T) {
 		t.Fatalf("ping timestamp survived network change: %s", at)
 	}
 }
+
+
+func TestCanStartOffWarpPingRequiresOffAndNoEngine(t *testing.T) {
+	d := newTestDaemon(t)
+	d.mu.Lock()
+	d.off = true
+	d.engine = nil
+	d.mu.Unlock()
+	if !d.canStartOffWarpPing() {
+		t.Fatal("off proxy without an engine should allow a temporary WARP ping")
+	}
+
+	d.mu.Lock()
+	d.off = false
+	d.mu.Unlock()
+	if d.canStartOffWarpPing() {
+		t.Fatal("an on proxy must not start a temporary off-proxy WARP engine")
+	}
+
+	d.mu.Lock()
+	d.off = true
+	d.engine = &proxyEngine{}
+	d.mu.Unlock()
+	if d.canStartOffWarpPing() {
+		t.Fatal("a published proxy engine must prevent a temporary WARP engine")
+	}
+}
