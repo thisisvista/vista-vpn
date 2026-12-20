@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
@@ -203,5 +204,25 @@ func TestCanStartOffWarpPingRequiresOffAndNoEngine(t *testing.T) {
 	d.mu.Unlock()
 	if d.canStartOffWarpPing() {
 		t.Fatal("a published proxy engine must prevent a temporary WARP engine")
+	}
+}
+
+
+func TestWarpAllowedMatchesArmanEligibility(t *testing.T) {
+	d := newTestDaemon(t)
+	d.aetherBinaryPath = "/test/aether"
+	if !d.warpAllowed(config.Config{}) {
+		t.Fatal("WARP should be available on a direct network when Aether is bundled")
+	}
+	cfg := config.Config{Network: config.Network{
+		UpstreamProxyEnabled: true,
+		UpstreamProxy: "127.0.0.1:1080",
+	}}
+	if d.warpAllowed(cfg) {
+		t.Fatal("an active upstream proxy must disable WARP, matching Arman's warpWanted")
+	}
+	d.aetherBinaryPath = ""
+	if d.warpAllowed(config.Config{}) {
+		t.Fatal("WARP must be unavailable when Aether is not bundled")
 	}
 }
