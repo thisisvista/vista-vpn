@@ -8,7 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"\n\t"sync/atomic"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
