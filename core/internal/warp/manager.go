@@ -156,6 +156,15 @@ type Info struct {
 
 // Manager owns at most one Aether child process.
 type Manager struct {
+	// startMu serializes Start calls. startCancelMu is deliberately separate
+	// from mu: Stop must cancel a supervisor-driven Start while that Start
+	// holds mu waiting for Aether's tunnel readiness.
+	startMu        sync.Mutex
+	startCancelMu  sync.Mutex
+	stopMu         sync.Mutex
+	startCancel    context.CancelFunc
+	stopRequested  bool
+
 	mu           sync.Mutex
 	infoMu       sync.Mutex
 	info         Info
@@ -212,6 +221,25 @@ func New(binary, dataDir string) *Manager {
 // Aether reports an established MASQUE tunnel and the local SOCKS5 endpoint
 // responds. The startup deadline covers the complete fallback sequence.
 func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+
+	startCtx, cancelStart := context.WithCancel(ctx)
+	m.startCancelMu.Lock()
+	if m.stopRequested {
+		m.startCancelMu.Unlock()
+		cancelStart()
+		return "", context.Canceled
+	}
+	m.startCancel = cancelStart
+	m.startCancelMu.Unlock()
+	defer func() {
+		cancelStart()
+		m.startCancelMu.Lock()
+		m.startCancel = nil
+		m.startCancelMu.Unlock()
+	}()
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -307,7 +335,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	if timeout <= 0 {
 		timeout = defaultStartupTimeout
 	}
-	startupCtx, startupCancel := context.WithTimeout(ctx, timeout)
+	startupCtx, startupCancel := context.WithTimeout(startCtx, timeout)
 	defer startupCancel()
 	ways := startupWays(options)
 	var lastErr error
@@ -434,6 +462,25 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 // Stop terminates the child and waits for it to exit. It is safe to call more
 // than once; a stopped engine returns ErrNotRunning.
 func (m *Manager) Stop() error {
+	m.stopMu.Lock()
+	defer m.stopMu.Unlock()
+
+	// Cancel startup before waiting for mu. Start holds mu while waiting for
+	// readiness, including when called by the lifetime supervisor; taking mu
+	// first would make Disconnect wait for the full startup deadline.
+	m.startCancelMu.Lock()
+	m.stopRequested = true
+	cancelStart := m.startCancel
+	m.startCancelMu.Unlock()
+	if cancelStart != nil {
+		cancelStart()
+	}
+	defer func() {
+		m.startCancelMu.Lock()
+		m.stopRequested = false
+		m.startCancelMu.Unlock()
+	}()
+
 	m.mu.Lock()
 	if m.supervisorCancel != nil {
 		m.supervisorCancel()
