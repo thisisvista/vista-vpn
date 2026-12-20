@@ -241,9 +241,10 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 }
 
 // prepareWarp configures the Aether sidecar for WARP Always and scopes
-// Mozilla's upstream dials to its loopback SOCKS5 endpoint. Guardian and
-// control-plane requests keep using the existing resolver. Fallback is
-// prewarmed separately and is selected only after the direct route fails.
+// Mozilla's upstream dials to its loopback SOCKS5 endpoint. Guardian pass
+// acquisition is routed through WARP before this function; other control-plane
+// requests keep using the existing resolver. Fallback is prewarmed separately
+// and is selected only after the direct route fails.
 func warpOptions(w config.Warp, upstreamURL string) warp.Options {
 	// Arman's v1.0.24 contract defines an unset WARP MTU as 1280.
 	// Pass it explicitly so Aether behaves identically instead of relying
