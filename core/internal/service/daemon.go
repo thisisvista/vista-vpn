@@ -200,6 +200,8 @@ type Daemon struct {
 	// warpProcessMu serializes temporary off-proxy WARP pings against the
 	// supervisor's transition from an off state to a live proxy engine.
 	warpProcessMu sync.Mutex
+	offWarpPingMu sync.Mutex
+	offWarpPingCancel context.CancelFunc
 	warpChosen        atomic.Bool // WARP selected temporarily from the Servers page.
 	idleWarpHeld       atomic.Bool
 	restartDropIdleWarp atomic.Bool
@@ -575,6 +577,9 @@ func (d *Daemon) waitForNetwork() bool {
 // it is not stored. It ends an auto-connect attempt and a connect that
 // waits to reach Mozilla (Connect).
 func (d *Daemon) SetOn(on bool) {
+	if on {
+		d.cancelOffWarpPing()
+	}
 	d.endAutoConnect()
 	d.endConnect()
 	if !on {
