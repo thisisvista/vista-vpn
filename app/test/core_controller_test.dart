@@ -131,8 +131,8 @@ void main() {
       expect(await measured(api, onScreen: false), 0);
     });
 
-    test('a good one only when the app comes back to the front', () async {
-      expect(await measured(_DelayApi(150, old)), 0);
+    test('a healthy path is rechecked every minute while visible', () async {
+      expect(await measured(_DelayApi(150, old)), 1);
       expect(await measured(_DelayApi(150, old), cameToFront: true), 1);
       final fresh = _DelayApi(150, const Duration(seconds: 15));
       expect(await measured(fresh, cameToFront: true), 0);
