@@ -423,6 +423,19 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	go func() { listed <- d.refreshLocations(cfg) }()
 	var preferredTransport http.RoundTripper
 	warpPassAttempted := false
+	if cfg.Warp.Mode == config.WarpModeAlways {
+		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr != nil {
+			return nil, fmt.Errorf("WARP Always did not become ready before Guardian pass acquisition: %w", warpErr)
+		}
+		e.warpMu.Lock()
+		manager := e.warpManager
+		e.warpMu.Unlock()
+		if manager == nil {
+			return nil, errors.New("WARP Always has no ready Aether manager for Guardian pass acquisition")
+		}
+		preferredTransport = controlplane.NewTransport(manager.DialContext)
+		warpPassAttempted = true
+	}
 	if knownWarp {
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
 			e.warpMu.Lock()
@@ -445,7 +458,14 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		}
 	}
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-	auth, pass, _, err := d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
+	var auth *runtimeAuth
+	var pass *guardian.ProxyPassInfo
+	var err error
+	if cfg.Warp.Mode == config.WarpModeAlways {
+		auth, pass, err = d.pool.AcquirePassWithTransport(passCtx, e.upstream.Guardian, preferredTransport)
+	} else {
+		auth, pass, _, err = d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
+	}
 	cancel()
 	if err != nil && !errors.Is(err, errNoAccounts) && warpCanHelp(err) &&
 		(cfg.Warp.Mode == config.WarpModeFallback || cfg.Warp.Mode == config.WarpModeAlways) && !warpPassAttempted {
@@ -618,7 +638,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() && prewarmStarted.Load() {
 		d.stopUnusedWarpPrewarm(e)
 	}
-	if err == nil && controller != nil && controller.UsesScopedUpstream() && warpPassAttempted && !knownWarp {
+	if err == nil && controller != nil && controller.UsesScopedUpstream() && warpPassAttempted && !knownWarp && cfg.Warp.Mode == config.WarpModeFallback {
 		d.rememberEngineNeedsWarp(e)
 	}
 	if err != nil && knownWarp && ctx.Err() == nil {
@@ -810,6 +830,19 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	}
 	var preferredTransport http.RoundTripper
 	warpPassAttempted := false
+	if e.cfg.Warp.Mode == config.WarpModeAlways {
+		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr != nil {
+			return nil, fmt.Errorf("WARP Always did not become ready before Guardian pass renewal: %w", warpErr)
+		}
+		e.warpMu.Lock()
+		manager := e.warpManager
+		e.warpMu.Unlock()
+		if manager == nil {
+			return nil, errors.New("WARP Always has no ready Aether manager for Guardian pass renewal")
+		}
+		preferredTransport = controlplane.NewTransport(manager.DialContext)
+		warpPassAttempted = true
+	}
 	if knownWarp {
 		if warpErr := d.waitWarpPrewarm(ctx, e, warpReady); warpErr == nil {
 			e.warpMu.Lock()
@@ -829,9 +862,16 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		}
 	}
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-	auth, pass, _, err := d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
+	var auth *runtimeAuth
+	var pass *guardian.ProxyPassInfo
+	var err error
+	if e.cfg.Warp.Mode == config.WarpModeAlways {
+		auth, pass, err = d.pool.AcquirePassWithTransport(passCtx, e.upstream.Guardian, preferredTransport)
+	} else {
+		auth, pass, _, err = d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
+	}
 	cancel()
-	if err != nil && (e.cfg.Warp.Mode == config.WarpModeFallback || e.cfg.Warp.Mode == config.WarpModeAlways) && warpCanHelp(err) {
+	if err != nil && (e.cfg.Warp.Mode == config.WarpModeFallback || e.cfg.Warp.Mode == config.WarpModeAlways) && !warpPassAttempted && warpCanHelp(err) {
 		logx.Warn("Guardian pass renewal failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
 		if warpReady == nil {
 			warpReady = d.prewarmWarp(e)
@@ -907,7 +947,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() && prewarmStarted.Load() {
 		d.stopUnusedWarpPrewarm(e)
 	}
-	if err == nil && controller != nil && controller.UsesScopedUpstream() && warpPassAttempted && !knownWarp {
+	if err == nil && controller != nil && controller.UsesScopedUpstream() && warpPassAttempted && !knownWarp && e.cfg.Warp.Mode == config.WarpModeFallback {
 		d.rememberEngineNeedsWarp(e)
 	}
 	if err != nil && ctx.Err() == nil && e.cfg.Warp.Mode == config.WarpModeFallback {
