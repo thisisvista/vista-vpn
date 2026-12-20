@@ -29,14 +29,19 @@ const (
 // window applies only when WARP is actually available and can be used
 // (not when an upstream proxy is active).
 func explicitConnectWindow(cfg config.Config, aetherAvailable bool) time.Duration {
-	warpWanted := aetherAvailable &&
-		cfg.Network.UpstreamProxyInUse() == "" &&
-		cfg.Warp.Mode != config.WarpModeOff
-	if !warpWanted {
+	if !aetherAvailable {
+		return connectWindow
+	}
+	// Arman's WARP-only selection is independent of the upstream proxy;
+	// fallback/Always are not available while that proxy is active.
+	if cfg.Warp.Mode == config.WarpModeOnly {
+		return connectWindowWarpOnly
+	}
+	if cfg.Network.UpstreamProxyInUse() != "" {
 		return connectWindow
 	}
 	switch cfg.Warp.Mode {
-	case config.WarpModeOnly, config.WarpModeAlways:
+	case config.WarpModeAlways:
 		return connectWindowWarpOnly
 	case config.WarpModeFallback:
 		return connectWindowWarp
