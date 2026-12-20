@@ -243,8 +243,8 @@ func TestRestartDuringStartupForcesFreshEngine(t *testing.T) {
 
 	d.Restart()
 	t.Cleanup(d.endConnect)
-	if !d.restartDropWarp.Load() {
-		t.Fatal("Restart during startup must discard any in-progress WARP engine")
+	if !d.restartDropIdleWarp.Load() {
+		t.Fatal("Restart during startup must discard any idle or prewarming WARP sidecar")
 	}
 	select {
 	case <-d.restart:
