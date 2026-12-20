@@ -463,7 +463,7 @@ class CoreController extends ChangeNotifier {
     if (at == null || !s.confirmedBy(test)) return;
     final now = DateTime.now();
     final age = now.difference(at);
-    final minimumInterval = test!.responseMs >= delayGoodMs
+    final minimumInterval = test.responseMs >= delayGoodMs
         ? _highDelayAgain
         : _healthCheckAgain;
     if (_delayMeasuredAt != null &&
@@ -474,7 +474,7 @@ class CoreController extends ChangeNotifier {
     // the real HTTPS data path while the home screen is visible, even when
     // latency is already good; otherwise a stale success can look connected
     // indefinitely after the upstream stops carrying traffic.
-    final due = test!.responseMs >= delayGoodMs
+    final due = test.responseMs >= delayGoodMs
         ? age >= _highDelayAgain
         : age >= _healthCheckAgain || (looked && age >= _oldDelay);
     if (!due) return;
