@@ -143,8 +143,21 @@ func (d *Daemon) forgetEngineNeedsWarp(e *proxyEngine) {
 
 // warpAllowed mirrors Arman's warpWanted: WARP cannot be used when the
 // build has no Aether engine or the user's own upstream proxy is active.
+func (d *Daemon) warpAvailable() bool {
+	return d.aetherBinaryPath != ""
+}
+
+// warpAllowed mirrors Arman's warpWanted: WARP fallback/Always is unavailable
+// while the user's own upstream proxy is active. WARP Only and the temporary
+// Servers-page choice are separate policies and may still select WARP.
 func (d *Daemon) warpAllowed(cfg config.Config) bool {
-	return d.aetherBinaryPath != "" && cfg.Network.UpstreamProxyInUse() == ""
+	return d.warpAvailable() && cfg.Network.UpstreamProxyInUse() == ""
+}
+
+// warpOnlyAvailable mirrors Arman's warpOnly, which is independent of the
+// upstream-proxy setting.
+func (d *Daemon) warpOnlyAvailable(cfg config.Config) bool {
+	return d.warpAvailable() && (cfg.Warp.Mode == config.WarpModeOnly || d.warpChosen.Load())
 }
 
 // startEngine opens the SOCKS5/HTTP listener and returns an engine that
@@ -153,9 +166,9 @@ func (d *Daemon) warpAllowed(cfg config.Config) bool {
 // a quota reset or a new sign-in (read from the local account state).
 func (d *Daemon) startEngine(reuseWarp *warp.Manager) (*proxyEngine, error) {
 	cfg := d.config()
-	if !d.warpAllowed(cfg) {
-		// Match Arman's warpWanted: an active upstream proxy disables the
-		// WARP route even if the user's saved WARP preference remains on.
+	if !d.warpAvailable() || (cfg.Network.UpstreamProxyInUse() != "" && cfg.Warp.Mode != config.WarpModeOnly) {
+		// Match Arman's warpWanted: an active upstream proxy disables
+		// fallback/Always, but warpOnly is an independent explicit route.
 		cfg.Warp.Mode = config.WarpModeOff
 	}
 	// A taken listen address is reported first, whatever the accounts.
@@ -174,7 +187,7 @@ func (d *Daemon) startEngine(reuseWarp *warp.Manager) (*proxyEngine, error) {
 
 	engine := &proxyEngine{
 		cfg: cfg,
-		warpOnly: d.warpAllowed(cfg) && (cfg.Warp.Mode == config.WarpModeOnly || d.warpChosen.Load()),
+		warpOnly: d.warpOnlyAvailable(cfg),
 		upstream: proxy.ControllerConfig{
 			Guardian:   cfg.Network.GuardianEndpoint,
 			Timeout:    connectTimeout,
