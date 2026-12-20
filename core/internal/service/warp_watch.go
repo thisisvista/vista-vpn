@@ -15,6 +15,7 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/egress"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
+	"golang.org/x/net/http2"
 )
 
 const (
@@ -372,8 +373,9 @@ func directPathFailureConfirmed(addr string) bool {
 	return strings.TrimSpace(addr) != "" && !directMozillaReaches(addr)
 }
 
-// directMozillaReaches performs a TLS handshake directly, outside both the
-// VPN and WARP. It is intentionally separate from location-latency testing.
+// directMozillaReaches checks a fresh HTTP/2 session directly, outside both
+// the VPN and WARP. A TLS handshake alone is insufficient: the failure being
+// investigated is an unanswered HTTP/2 PING on the long-lived Mozilla session.
 var directMozillaReaches = func(addr string) bool {
 	target, err := proxy.NormalizeURL(addr)
 	if err != nil {
@@ -387,5 +389,16 @@ var directMozillaReaches = func(addr string) bool {
 	}
 	defer raw.Close()
 	conn := tls.Client(raw, &tls.Config{ServerName: target.Hostname(), NextProtos: []string{"h2"}})
-	return conn.HandshakeContext(ctx) == nil
+	if err := conn.HandshakeContext(ctx); err != nil || conn.ConnectionState().NegotiatedProtocol != "h2" {
+		return false
+	}
+	transport := &http2.Transport{}
+	clientConn, err := transport.NewClientConn(conn)
+	if err != nil {
+		return false
+	}
+	defer clientConn.Close()
+	pingCtx, pingCancel := context.WithTimeout(ctx, directPathCheckLimit/2)
+	defer pingCancel()
+	return clientConn.Ping(pingCtx) == nil
 }
