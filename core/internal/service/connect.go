@@ -28,13 +28,13 @@ const (
 // explicitConnectWindow mirrors Arman's warpWanted policy: the longer
 // window applies only when WARP is actually available and can be used
 // (not when an upstream proxy is active).
-func explicitConnectWindow(cfg config.Config, aetherAvailable bool) time.Duration {
+func explicitConnectWindow(cfg config.Config, aetherAvailable, warpChosen bool) time.Duration {
 	if !aetherAvailable {
 		return connectWindow
 	}
-	// Arman's WARP-only selection is independent of the upstream proxy;
-	// fallback/Always are not available while that proxy is active.
-	if cfg.Warp.Mode == config.WarpModeOnly {
+	// Arman's WARP-only selection (including the temporary Servers-page
+	// choice) is independent of the upstream proxy; fallback/Always are not.
+	if cfg.Warp.Mode == config.WarpModeOnly || warpChosen {
 		return connectWindowWarpOnly
 	}
 	if cfg.Network.UpstreamProxyInUse() != "" {
@@ -84,7 +84,7 @@ func (d *Daemon) Restart() {
 // that Restart is replacing and must not complete the new connection.
 func (d *Daemon) connect(stale *proxyEngine) {
 	d.cancelOffWarpPing()
-	ctx, cancel := context.WithTimeout(context.Background(), explicitConnectWindow(d.config(), d.aetherBinaryPath != ""))
+	ctx, cancel := context.WithTimeout(context.Background(), explicitConnectWindow(d.config(), d.aetherBinaryPath != "", d.warpChosen.Load()))
 	attempt := &connectAttempt{ctx: ctx, cancel: cancel, stale: stale}
 	d.mu.Lock()
 	d.endConnectLocked()
