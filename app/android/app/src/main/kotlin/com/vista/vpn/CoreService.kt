@@ -252,6 +252,25 @@ class CoreService : VpnService() {
             turnOff(this)
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_RESTART) {
+            // Match Arman's notification action: rebuild the core engine from
+            // scratch off the main thread, then recreate Android's TUN bridge.
+            if (on && !disconnecting) {
+                restartExecutor.execute {
+                    try {
+                        mobile.Mobile.restart()
+                    } catch (e: Throwable) {
+                        Log.e(TAG, "restarting the VPN core failed", e)
+                    }
+                    main.post {
+                        if (on && !disconnecting && usesVpn(this) && !startTunnel()) {
+                            turnOff(this)
+                        }
+                    }
+                }
+            }
+            return START_STICKY
+        }
         if (intent?.action == ACTION_RECONNECT) {
             // New settings: the apps left out of the VPN, or the mode.
             if (on) {
@@ -453,6 +472,10 @@ class CoreService : VpnService() {
             this, 1, Intent(this, CoreService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
+        val restart = PendingIntent.getService(
+            this, 2, Intent(this, CoreService::class.java).setAction(ACTION_RESTART),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL)
         } else {
@@ -468,12 +491,14 @@ class CoreService : VpnService() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null, getString(R.string.notification_stop), stop).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.notification_restart), restart).build())
             .build()
     }
 
     companion object {
         const val ACTION_STOP = "com.vista.vpn.STOP"
         private const val ACTION_RECONNECT = "com.vista.vpn.RECONNECT"
+        private const val ACTION_RESTART = "com.vista.vpn.RESTART"
         private const val PREFS = "vpn"
         private const val MODE = "app_mode"
         const val MODE_EXCLUDE = "exclude"
@@ -515,6 +540,9 @@ class CoreService : VpnService() {
 
         private val disconnectExecutor = Executors.newSingleThreadExecutor { task ->
             Thread(task, "vista-vpn-disconnect").apply { isDaemon = true }
+        }
+        private val restartExecutor = Executors.newSingleThreadExecutor { task ->
+            Thread(task, "vista-vpn-restart").apply { isDaemon = true }
         }
         private val disconnectMain = Handler(Looper.getMainLooper())
 
