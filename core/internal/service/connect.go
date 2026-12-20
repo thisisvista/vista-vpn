@@ -25,8 +25,17 @@ const (
 	connectRetryDelay = 2 * time.Second
 )
 
-func explicitConnectWindow(mode string) time.Duration {
-	switch mode {
+// explicitConnectWindow mirrors Arman's warpWanted policy: the longer
+// window applies only when WARP is actually available and can be used
+// (not when an upstream proxy is active).
+func explicitConnectWindow(cfg config.Config, aetherAvailable bool) time.Duration {
+	warpWanted := aetherAvailable &&
+		cfg.Network.UpstreamProxyInUse() == "" &&
+		cfg.Warp.Mode != config.WarpModeOff
+	if !warpWanted {
+		return connectWindow
+	}
+	switch cfg.Warp.Mode {
 	case config.WarpModeOnly, config.WarpModeAlways:
 		return connectWindowWarpOnly
 	case config.WarpModeFallback:
@@ -69,7 +78,7 @@ func (d *Daemon) Restart() {
 // connect starts an explicit attempt. When stale is non-nil, it is the engine
 // that Restart is replacing and must not complete the new connection.
 func (d *Daemon) connect(stale *proxyEngine) {
-	ctx, cancel := context.WithTimeout(context.Background(), explicitConnectWindow(d.config().Warp.Mode))
+	ctx, cancel := context.WithTimeout(context.Background(), explicitConnectWindow(d.config(), d.aetherBinaryPath != ""))
 	attempt := &connectAttempt{ctx: ctx, cancel: cancel, stale: stale}
 	d.mu.Lock()
 	d.endConnectLocked()
