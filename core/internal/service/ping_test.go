@@ -54,7 +54,10 @@ func TestOffProxyPingWARPPolicy(t *testing.T) {
 		want bool
 	}{
 		{name: "remembered WARP network starts through WARP", mode: "fallback", remembered: true, aether: true, want: true},
+		{name: "remembered WARP operator starts through WARP", mode: "fallback", remembered: true, aether: true, want: true},
 		{name: "unanswered Direct round retries through WARP", mode: "fallback", directFailed: true, aether: true, want: true},
+		{name: "WARP Always starts through WARP", mode: "always", aether: true, want: true},
+		{name: "WARP Always without Aether cannot start WARP", mode: "always", want: false},
 		{name: "successful Direct does not start WARP", mode: "fallback", aether: true, want: false},
 		{name: "WARP off does not start WARP", mode: "off", directFailed: true, aether: true, want: false},
 		{name: "missing Aether does not start WARP", mode: "fallback", directFailed: true, want: false},
