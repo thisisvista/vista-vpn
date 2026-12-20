@@ -180,7 +180,12 @@ func shouldTryOffPingWarp(mode string, rememberedNeed, directFailed, aetherAvail
 // It does not create a Mozilla proxy engine or change the app's connected
 // state. The sidecar is stopped as soon as the measurement finishes.
 func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, operatorKey, token string, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time, bool) {
-	if ctx.Err() != nil || d.aetherBinaryPath == "" {
+	// Serialize the temporary sidecar with the supervisor's off -> on
+	// transition. The caller may have observed engine=nil just before Connect
+	// published the new engine; recheck after taking the lock.
+	d.warpProcessMu.Lock()
+	defer d.warpProcessMu.Unlock()
+	if ctx.Err() != nil || d.aetherBinaryPath == "" || !d.isOff() || d.currentEngine() != nil {
 		return nil, time.Time{}, false
 	}
 	// The five-minute idle hold may still own the normal Aether manager while
