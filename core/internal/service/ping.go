@@ -23,6 +23,7 @@ const (
 	// to time out repeatedly. Automatic tests keep their last result briefly.
 	slowPingMS   = int64(210)
 	slowPingSkip = 10 * time.Minute
+	pingGiveUp = 8
 )
 
 // PingProgress receives the measured order and each location as it completes.
@@ -58,7 +59,7 @@ func (d *Daemon) PingAllWithProgress(ctx context.Context, codes []string, fresh 
 		if err != nil {
 			return nil, time.Time{}, err
 		}
-		results, at := d.measureLocations(ctx, token, codes, fresh, progress)
+		results, at := d.measureLocations(ctx, token, codes, fresh, progress, nil, 0)
 		return results, at, nil
 	}
 	// A real-delay test wakes a sleeping proxy and keeps it awake.
@@ -75,7 +76,11 @@ func (d *Daemon) PingAllWithProgress(ctx context.Context, codes []string, fresh 
 	if err != nil {
 		return nil, time.Time{}, err
 	}
-	results, at := d.measureLocations(ctx, token, codes, fresh, progress, dialer)
+	giveUpAfter := 0
+	if dialer == nil && engine.cfg.Warp.Mode == config.WarpModeFallback {
+		giveUpAfter = pingGiveUp
+	}
+	results, at := d.measureLocations(ctx, token, codes, fresh, progress, dialer, giveUpAfter)
 	results, at = d.retryPingThroughWarp(ctx, engine, token, codes, fresh, progress, results, at, dialer != nil)
 	return results, at, nil
 }
@@ -104,7 +109,7 @@ func (d *Daemon) retryPingThroughWarp(ctx context.Context, engine *proxyEngine, 
 		return direct, directAt
 	}
 	logx.Info("retrying location latency through WARP")
-	return d.measureLocations(ctx, token, codes, fresh, progress, manager.DialContext)
+	return d.measureLocations(ctx, token, codes, fresh, progress, manager.DialContext, 0)
 }
 
 func pingHasAnswer(results []proxy.LocationPing) bool {
@@ -216,7 +221,7 @@ func pingSkipActive(fresh bool, now, until time.Time, found bool) bool {
 // measureLocations measures the given locations (all when codes is empty).
 // Automatic runs skip recently slow/unanswered locations; a manual fresh run
 // tests every location. The old values remain visible and are marked Cached.
-func (d *Daemon) measureLocations(ctx context.Context, token string, codes []string, fresh bool, progress PingProgress, scopedDialers ...func(context.Context, string, string) (net.Conn, error)) ([]proxy.LocationPing, time.Time) {
+func (d *Daemon) measureLocations(ctx context.Context, token string, codes []string, fresh bool, progress PingProgress, scopedDialer func(context.Context, string, string) (net.Conn, error), giveUpAfter int) ([]proxy.LocationPing, time.Time) {
 	d.pingMu.Lock()
 	defer d.pingMu.Unlock()
 
@@ -230,10 +235,6 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 
 
 
-	var scopedDialer func(context.Context, string, string) (net.Conn, error)
-	if len(scopedDialers) > 0 {
-		scopedDialer = scopedDialers[0]
-	}
 	networkKey := pingRouteKey(d.pingNetworkKey(), scopedDialer != nil)
 	if networkKey != d.pingSkipNetwork {
 		d.pingSkip = nil
@@ -285,8 +286,9 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 	}
 	logx.Info("testing the real delay through %s locations=%d skipped_slow=%d target=%s", route, len(measure), len(targets)-len(measure), proxy.PingTarget)
 	measured := proxy.PingLocationsWithRun(ctx, measure, proxy.PingRun{
-		Meter:    proxy.TunnelMeter(token, scopedDialer),
-		OnUpdate: progress.Update,
+		Meter:       proxy.TunnelMeter(token, scopedDialer),
+		OnUpdate:    progress.Update,
+		GiveUpAfter: giveUpAfter,
 	})
 	now = time.Now()
 
@@ -375,8 +377,12 @@ func (d *Daemon) resolveFastestCountry(ctx context.Context, token string) string
 			logx.Warn("cannot measure the active WARP route: %s", logx.Err(routeErr))
 			return ""
 		}
+		giveUpAfter := 0
+		if dialer == nil && d.config().Warp.Mode == config.WarpModeFallback {
+			giveUpAfter = pingGiveUp
+		}
 		var measuredAt time.Time
-		results, measuredAt = d.measureLocations(ctx, token, nil, false, PingProgress{}, dialer)
+		results, measuredAt = d.measureLocations(ctx, token, nil, false, PingProgress{}, dialer, giveUpAfter)
 		results, _ = d.retryPingThroughWarp(ctx, engine, token, nil, false, PingProgress{}, results, measuredAt, dialer != nil)
 	}
 	best, ok := proxy.FastestLocation(results)
