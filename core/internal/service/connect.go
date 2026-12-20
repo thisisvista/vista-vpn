@@ -39,6 +39,8 @@ func explicitConnectWindow(mode string) time.Duration {
 type connectAttempt struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
+	// stale is the engine Restart replaces; it cannot complete this attempt.
+	stale    *proxyEngine
 	failures int // guarded by Daemon.mu
 }
 
@@ -81,7 +83,7 @@ func (d *Daemon) connect(stale *proxyEngine) {
 // markConnected completes an explicit connect only for the current engine.
 func (d *Daemon) markConnected(engine *proxyEngine, attempt *connectAttempt) {
 	d.mu.Lock()
-	if d.connectAttempt == attempt && d.engine == engine && !d.off {
+	if d.connectAttempt == attempt && d.engine == engine && engine != attempt.stale && !d.off {
 		d.endConnectLocked()
 	}
 	d.mu.Unlock()
@@ -114,7 +116,7 @@ func (d *Daemon) retryConnect(attempt *connectAttempt) {
 	ticker := time.NewTicker(connectPoll)
 	defer ticker.Stop()
 	for attempt.ctx.Err() == nil {
-		if engine := d.currentEngine(); engine != nil {
+		if engine := d.currentEngine(); engine != nil && engine != attempt.stale {
 			if _, release, err := d.useController(engine, wakeForClient); err == nil {
 				release()
 				d.markConnected(engine, attempt)
