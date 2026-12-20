@@ -169,6 +169,9 @@ type Manager struct {
 	probe        func(context.Context, string) error
 	eventMu      sync.Mutex
 	noGateway    chan struct{}
+	shortTunnel  chan struct{}
+	tunnelUpAt   time.Time // guarded by eventMu
+	shortTunnelEnds int    // guarded by eventMu
 	supervisorCancel context.CancelFunc
 	supervisorDone chan struct{}
 	supervisorActive bool
@@ -356,8 +359,12 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 			logx.Warn("Aether: could not prepare remembered gateways: %s", logx.Err(err))
 		}
 		noGateway := make(chan struct{}, 1)
+		shortTunnel := make(chan struct{}, 1)
 		m.eventMu.Lock()
 		m.noGateway = noGateway
+		m.shortTunnel = shortTunnel
+		m.tunnelUpAt = time.Time{}
+		m.shortTunnelEnds = 0
 		m.eventMu.Unlock()
 		m.tunnelReady.Store(false)
 		// Disconnect may arrive during SNI or remembered-gateway preflight.
@@ -501,11 +508,13 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		close(finished)
 	}()
 	attempt := 0
+	methodRotations := 0
 	for {
 		m.mu.Lock()
-		child, processDone, startedAt := m.child, m.done, m.processStartedAt
+		child, processDone, startedAt, activeWay := m.child, m.done, m.processStartedAt, m.activeWay
 		m.eventMu.Lock()
 		noGateway := m.noGateway
+		shortTunnel := m.shortTunnel
 		m.eventMu.Unlock()
 		m.mu.Unlock()
 
@@ -521,6 +530,11 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 				return
 			case <-processDone:
 			case <-noGateway:
+				_ = child.Kill()
+				<-processDone
+			case <-shortTunnel:
+				// Match Arman's cut-short policy: three tunnel losses soon
+				// after readiness end this Aether process so Auto can rotate.
 				_ = child.Kill()
 				<-processDone
 			}
@@ -547,23 +561,41 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 			}
 		}
 		lifetime := time.Since(startedAt)
+		methodChanged := false
 		if networkRestart {
 			// The child was intentionally rebound to a new physical network.
 		} else if !startedAt.IsZero() && lifetime >= 5*time.Minute {
 			attempt = 0
 			m.shortTunnelCuts = 0
+		} else if cutShort && options.Way == "" {
+			if next := nextAutomaticWay(activeWay, options); next != "" {
+				options.PreferredWay = next
+				m.shortTunnelCuts = 0
+				methodRotations++
+				// Give every automatic method one turn before applying backoff.
+				if methodRotations < len(startupWays(options)) {
+					methodChanged = true
+				} else {
+					methodRotations = 0
+					logx.Warn("Aether: all automatic methods had repeated short-lived tunnels; restarting the method cycle with backoff")
+				}
+				logx.Warn("Aether: rotating automatic tunnel method after repeated short-lived tunnels; next=%s", next)
+			}
 		} else if !startedAt.IsZero() && lifetime < time.Minute && options.Way == "" {
+			// Keep the process-exit fallback for unexpected early child exits.
 			m.shortTunnelCuts++
 			if m.shortTunnelCuts >= 3 {
 				if next := nextAutomaticWay(m.activeWay, options); next != "" {
 					options.PreferredWay = next
-					logx.Warn("Aether: rotating automatic tunnel method after three short-lived connections; next=%s", next)
+					logx.Warn("Aether: rotating automatic tunnel method after three short-lived process exits; next=%s", next)
 				}
 				m.shortTunnelCuts = 0
 			}
 		}
 		if networkRestart {
 			// Skip the ordinary crash backoff for a physical-network change.
+		} else if methodChanged {
+			// The previous method's tunnel was cut short; try the next now.
 		} else {
 			delay := m.restartDelay
 			if delay == nil {
@@ -724,10 +756,13 @@ func (m *Manager) noteAetherLine(line string) {
 	switch {
 	case strings.Contains(lower, "socks5 server listening"),
 		strings.Contains(lower, "using cloudflare edge"):
-		// Upstream Aether emits its SOCKS listener-ready event only after
-		// its MASQUE tunnel has been established. A successful local SOCKS5
-		// greeting alone is not enough to set this state.
+		// Upstream Aether emits these events only after a MASQUE tunnel has
+		// been established. Track its lifetime so Auto can leave a method
+		// whose tunnels repeatedly die within Arman's one-minute window.
 		m.tunnelReady.Store(true)
+		m.eventMu.Lock()
+		m.tunnelUpAt = time.Now()
+		m.eventMu.Unlock()
 	case strings.Contains(lower, "no usable masque gateway"):
 		m.tunnelReady.Store(false)
 		m.eventMu.Lock()
@@ -739,10 +774,37 @@ func (m *Manager) noteAetherLine(line string) {
 			default:
 			}
 		}
-	case strings.Contains(lower, "tunnel ended"),
-		strings.Contains(lower, "reconnecting"):
+	case strings.Contains(lower, "tunnel ended"):
+		m.tunnelReady.Store(false)
+		m.noteTunnelEnded(time.Now())
+	case strings.Contains(lower, "reconnecting"):
 		m.tunnelReady.Store(false)
 	}
+}
+
+// noteTunnelEnded mirrors Arman's cut-short rule: a tunnel ending within one
+// minute of readiness (or before readiness) counts; three consecutive short
+// endings ask the lifetime supervisor to rotate the automatic method.
+func (m *Manager) noteTunnelEnded(now time.Time) bool {
+	m.eventMu.Lock()
+	defer m.eventMu.Unlock()
+	if m.tunnelUpAt.IsZero() || now.Sub(m.tunnelUpAt) < time.Minute {
+		m.shortTunnelEnds++
+	} else {
+		m.shortTunnelEnds = 0
+	}
+	m.tunnelUpAt = time.Time{}
+	if m.shortTunnelEnds < 3 {
+		return false
+	}
+	m.shortTunnelEnds = 0
+	if m.shortTunnel != nil {
+		select {
+		case m.shortTunnel <- struct{}{}:
+		default:
+		}
+	}
+	return true
 }
 
 // DialContext opens a TCP connection through the running Aether SOCKS5
