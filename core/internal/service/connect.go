@@ -57,7 +57,7 @@ func (d *Daemon) Restart() {
 	// If the proxy is already off, its supervisor may be holding a ready
 	// WARP sidecar for the idle grace period. A manual Restart must discard
 	// that sidecar too, just as Arman does.
-	if d.isOff() {
+	if d.idleWarpHeld.Load() {
 		d.restartDropIdleWarp.Store(true)
 	}
 	d.warpChosen.Store(false)
