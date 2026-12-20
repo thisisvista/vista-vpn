@@ -191,7 +191,7 @@ func TestWarpStartupFailureDoesNotHideMozillaFailures(t *testing.T) {
 		{name: "MASQUE tunnel not ready", attempted: true, code: proxy.FailureNoNetwork, tunnelReady: false, want: true},
 		{name: "healthy WARP but Mozilla failed", attempted: true, code: proxy.FailureOther, tunnelReady: true, want: false},
 		{name: "quota remains a quota when WARP startup failed", attempted: true, code: proxy.FailureQuota, startErr: errors.New("Aether failed"), want: false},
-		{name: "sign-in remains a sign-in error when WARP is unavailable", attempted: true, code: proxy.FailureSignIn, managerRunning: false, want: false},
+		{name: "sign-in remains a sign-in error when WARP is unavailable", attempted: true, code: proxy.FailureSignIn, want: false},
 		{name: "server refusal remains a server refusal", attempted: true, code: proxy.FailureRefused, startErr: errors.New("Aether failed"), want: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
