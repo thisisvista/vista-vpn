@@ -134,8 +134,12 @@ func (d *Daemon) pingWarpDialer(engine *proxyEngine) (func(context.Context, stri
 		return nil, false, nil
 	}
 	controller := engine.currentController()
-	usingWarp := controller != nil && controller.UsesScopedUpstream()
-	if !usingWarp && engine.warpAttempted.Load() {
+	usingWarp := false
+	if controller != nil {
+		// Once a controller exists, its actual route is authoritative. A
+		// prewarm or Guardian retry must not relabel a Direct controller.
+		usingWarp = controller.UsesScopedUpstream()
+	} else if engine.warpAttempted.Load() {
 		engine.warpMu.Lock()
 		manager := engine.warpManager
 		engine.warpMu.Unlock()
