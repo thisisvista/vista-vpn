@@ -44,6 +44,37 @@ func TestSetLocationEndpoint(t *testing.T) {
 	}
 }
 
+func TestPingWarpOnlyPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		mode string
+		temporary bool
+		engineOnly bool
+		want bool
+	}{
+		{mode: "only", want: true},
+		{mode: "fallback", temporary: true, want: true},
+		{mode: "fallback", engineOnly: true, want: true},
+		{mode: "fallback", want: false},
+		{mode: "off", want: false},
+	} {
+		if got := pingIsWarpOnly(tc.mode, tc.temporary, tc.engineOnly); got != tc.want {
+			t.Errorf("pingIsWarpOnly(%q, %t, %t) = %t, want %t", tc.mode, tc.temporary, tc.engineOnly, got, tc.want)
+		}
+	}
+}
+
+func TestPingHasAnswer(t *testing.T) {
+	if pingHasAnswer(nil) {
+		t.Fatal("empty result has no answer")
+	}
+	if pingHasAnswer([]proxy.LocationPing{{Code: "NL", Error: "timeout"}}) {
+		t.Fatal("failed result is not an answer")
+	}
+	if !pingHasAnswer([]proxy.LocationPing{{Code: "NL", PingMS: 42}}) {
+		t.Fatal("successful result should count as an answer")
+	}
+}
+
 func TestPingRouteKeySeparatesDirectAndWarp(t *testing.T) {
 	const network = "wifi-fingerprint"
 	if got := pingRouteKey(network, false); got != network {
