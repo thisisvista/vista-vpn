@@ -1,6 +1,6 @@
 package service
 
-import (
+import (\n\t"errors"
 	"context"
 	"testing"
 	"time"
@@ -171,5 +171,30 @@ func TestConfigureAPIRelayUsesTheUpstreamProxyOnlyWhileOn(t *testing.T) {
 		if got := resolver.UpstreamProxy(); got != want {
 			t.Fatalf("on = %v: %q", on, got)
 		}
+	}
+}
+
+
+func TestWarpStartupFailureDoesNotHideMozillaFailures(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		attempted bool
+		startErr error
+		managerRunning bool
+		tunnelReady bool
+		want bool
+	}{
+		{name: "not attempted", want: false},
+		{name: "Aether startup error", attempted: true, startErr: errors.New("Aether failed"), want: true},
+		{name: "Aether process missing", attempted: true, want: true},
+		{name: "MASQUE tunnel not ready", attempted: true, managerRunning: true, want: true},
+		{name: "healthy WARP but Mozilla failed", attempted: true, managerRunning: true, tunnelReady: true, want: false},
+		{name: "account error with healthy WARP", attempted: true, managerRunning: true, tunnelReady: true, want: false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := warpStartupFailure(test.attempted, test.startErr, test.managerRunning, test.tunnelReady); got != test.want {
+				t.Fatalf("warpStartupFailure()=%t, want %t", got, test.want)
+			}
+		})
 	}
 }
