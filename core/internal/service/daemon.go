@@ -908,6 +908,8 @@ func (d *Daemon) waitWhileOff() bool {
 	d.setState(PhaseOff, "Proxy off", time.Time{})
 	select {
 	case <-d.restart:
+		// No reusable WARP manager was held while the proxy was off.
+		d.restartDropIdleWarp.Store(false)
 		return true
 	case <-d.stop:
 		return false
