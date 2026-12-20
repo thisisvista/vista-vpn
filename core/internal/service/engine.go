@@ -273,6 +273,10 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 		if !warpCanHelp(directErr) {
 			return nil, fmt.Errorf("WARP cannot help with this upstream failure (reason=%s): %w", proxy.FailureCode(directErr), directErr)
 		}
+		// From this point the wake has selected the WARP fallback route.
+		// If prewarm or the first scoped dial fails, do not charge it as a
+		// second Direct/Guardian failure in the explicit-connect retry budget.
+		e.warpAttempted.Store(true)
 		ready := d.prewarmWarp(e)
 		waitCtx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer cancel()
