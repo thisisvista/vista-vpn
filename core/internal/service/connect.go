@@ -78,6 +78,7 @@ func (d *Daemon) Restart() {
 // connect starts an explicit attempt. When stale is non-nil, it is the engine
 // that Restart is replacing and must not complete the new connection.
 func (d *Daemon) connect(stale *proxyEngine) {
+	d.cancelOffWarpPing()
 	ctx, cancel := context.WithTimeout(context.Background(), explicitConnectWindow(d.config(), d.aetherBinaryPath != ""))
 	attempt := &connectAttempt{ctx: ctx, cancel: cancel, stale: stale}
 	d.mu.Lock()
