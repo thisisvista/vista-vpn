@@ -757,15 +757,15 @@ func (m *Manager) noteAetherLine(line string) {
 	}
 	m.infoMu.Unlock()
 	switch {
-	case strings.Contains(lower, "socks5 server listening"),
-		strings.Contains(lower, "using cloudflare edge"):
-		// Upstream Aether emits these events only after a MASQUE tunnel has
-		// been established. Track its lifetime so Auto can leave a method
-		// whose tunnels repeatedly die within Arman's one-minute window.
+	case strings.Contains(lower, "socks5 server listening"):
+		// Match Arman's lifetime measurement: the one-minute clock starts
+		// when Aether has exposed its local SOCKS endpoint after tunnel setup.
 		m.tunnelReady.Store(true)
 		m.eventMu.Lock()
 		m.tunnelUpAt = time.Now()
 		m.eventMu.Unlock()
+	case strings.Contains(lower, "using cloudflare edge"):
+		m.tunnelReady.Store(true)
 	case strings.Contains(lower, "no usable masque gateway"):
 		m.tunnelReady.Store(false)
 		m.eventMu.Lock()
