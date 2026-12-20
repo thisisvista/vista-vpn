@@ -458,14 +458,11 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		}
 	}
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-	var auth *runtimeAuth
-	var pass *guardian.ProxyPassInfo
-	var err error
-	if cfg.Warp.Mode == config.WarpModeAlways {
-		auth, pass, err = d.pool.AcquirePassWithTransport(passCtx, e.upstream.Guardian, preferredTransport)
-	} else {
-		auth, pass, _, err = d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
-	}
+	auth, pass, _, err := d.pool.AcquirePassForMode(
+		passCtx, e.upstream.Guardian, preferredTransport,
+		knownWarp || cfg.Warp.Mode == config.WarpModeAlways,
+		cfg.Warp.Mode == config.WarpModeAlways,
+	)
 	cancel()
 	if err != nil && !errors.Is(err, errNoAccounts) && warpCanHelp(err) &&
 		(cfg.Warp.Mode == config.WarpModeFallback || cfg.Warp.Mode == config.WarpModeAlways) && !warpPassAttempted {
@@ -862,14 +859,11 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		}
 	}
 	passCtx, cancel := context.WithTimeout(ctx, proxy.PassRenewTimeout)
-	var auth *runtimeAuth
-	var pass *guardian.ProxyPassInfo
-	var err error
-	if e.cfg.Warp.Mode == config.WarpModeAlways {
-		auth, pass, err = d.pool.AcquirePassWithTransport(passCtx, e.upstream.Guardian, preferredTransport)
-	} else {
-		auth, pass, _, err = d.pool.AcquirePassPreferred(passCtx, e.upstream.Guardian, preferredTransport, knownWarp)
-	}
+	auth, pass, _, err := d.pool.AcquirePassForMode(
+		passCtx, e.upstream.Guardian, preferredTransport,
+		knownWarp || e.cfg.Warp.Mode == config.WarpModeAlways,
+		e.cfg.Warp.Mode == config.WarpModeAlways,
+	)
 	cancel()
 	if err != nil && (e.cfg.Warp.Mode == config.WarpModeFallback || e.cfg.Warp.Mode == config.WarpModeAlways) && !warpPassAttempted && warpCanHelp(err) {
 		logx.Warn("Guardian pass renewal failed; waiting for automatic WARP startup before retrying direct Guardian access err=%s", logx.Err(err))
