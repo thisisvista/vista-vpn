@@ -76,7 +76,44 @@ func (d *Daemon) PingAllWithProgress(ctx context.Context, codes []string, fresh 
 		return nil, time.Time{}, err
 	}
 	results, at := d.measureLocations(ctx, token, codes, fresh, progress, dialer)
+	results, at = d.retryPingThroughWarp(ctx, engine, token, codes, fresh, progress, results, dialer != nil)
 	return results, at, nil
+}
+
+// retryPingThroughWarp matches Arman's second measurement attempt: when
+// Direct cannot reach any Mozilla location, Automatic brings up Aether and
+// retries the list through its scoped tunnel. A prewarmed tunnel is not
+// treated as the active route until this explicit second pass.
+func (d *Daemon) retryPingThroughWarp(ctx context.Context, engine *proxyEngine, token string, codes []string, fresh bool, progress PingProgress, direct []proxy.LocationPing, alreadyWarp bool) ([]proxy.LocationPing, time.Time) {
+	if engine == nil || alreadyWarp || engine.warpOnly || engine.cfg.Warp.Mode != config.WarpModeFallback || pingHasAnswer(direct) {
+		return direct, time.Time{}
+	}
+	logx.Info("no location answered directly; preparing a WARP latency retry")
+	ready := d.prewarmWarp(engine)
+	waitCtx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	if err := d.waitWarpPrewarm(waitCtx, engine, ready); err != nil {
+		logx.Warn("WARP latency retry unavailable: %s", logx.Err(err))
+		return direct, time.Time{}
+	}
+	engine.warpMu.Lock()
+	manager := engine.warpManager
+	engine.warpMu.Unlock()
+	if manager == nil || !manager.Running() || !manager.TunnelReady() {
+		logx.Warn("WARP latency retry skipped because its tunnel is not ready")
+		return direct, time.Time{}
+	}
+	logx.Info("retrying location latency through WARP")
+	return d.measureLocations(ctx, token, codes, fresh, progress, manager.DialContext)
+}
+
+func pingHasAnswer(results []proxy.LocationPing) bool {
+	for _, result := range results {
+		if result.OK() {
+			return true
+		}
+	}
+	return false
 }
 
 // offPassMargin is how long before its expiry a kept pass is replaced.
@@ -327,12 +364,13 @@ func (d *Daemon) resolveFastestCountry(ctx context.Context, token string) string
 	d.pingMu.Unlock()
 	if time.Since(at) > pingReuseAge || !sameRoute {
 		engine := d.currentEngine()
-	dialer, _, routeErr := d.pingWarpDialer(engine)
-	if routeErr != nil {
-		logx.Warn("cannot measure the active WARP route: %s", logx.Err(routeErr))
-		return ""
-	}
-	results, _ = d.measureLocations(ctx, token, nil, false, PingProgress{}, dialer)
+		dialer, _, routeErr := d.pingWarpDialer(engine)
+		if routeErr != nil {
+			logx.Warn("cannot measure the active WARP route: %s", logx.Err(routeErr))
+			return ""
+		}
+		results, _ = d.measureLocations(ctx, token, nil, false, PingProgress{}, dialer)
+		results, _ = d.retryPingThroughWarp(ctx, engine, token, nil, false, PingProgress{}, results, dialer != nil)
 	}
 	best, ok := proxy.FastestLocation(results)
 	if !ok {
