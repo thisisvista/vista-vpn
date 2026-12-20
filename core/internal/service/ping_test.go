@@ -215,6 +215,14 @@ func TestWarpAllowedMatchesArmanEligibility(t *testing.T) {
 	if !d.warpAllowed(config.Config{}) {
 		t.Fatal("WARP should be available on a direct network when Aether is bundled")
 	}
+	if !d.warpOnlyAvailable(config.Config{Warp: config.Warp{Mode: config.WarpModeOnly}, Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}) {
+		t.Fatal("WARP Only must remain available with an upstream proxy, matching Arman's warpOnly")
+	}
+	d.warpChosen.Store(true)
+	if !d.warpOnlyAvailable(config.Config{Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}) {
+		t.Fatal("the temporary WARP choice must remain available with an upstream proxy")
+	}
+	d.warpChosen.Store(false)
 	cfg := config.Config{Network: config.Network{
 		UpstreamProxyEnabled: true,
 		UpstreamProxy: "127.0.0.1:1080",
