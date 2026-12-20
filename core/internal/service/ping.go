@@ -237,6 +237,12 @@ func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, opera
 			}
 		}
 	}
+	// Connect may have arrived while the idle sidecar was being released.
+	// Recheck under warpProcessMu before registering or starting a temporary
+	// Aether process.
+	if !d.canStartOffWarpPing() {
+		return nil, time.Time{}, false
+	}
 	upstreamURL, err := aetherUpstreamURL(cfg.Network)
 	if err != nil {
 		logx.Warn("WARP latency retry cannot use the configured upstream: %s", logx.Err(err))
