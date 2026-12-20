@@ -203,3 +203,30 @@ func operatorKeyFromASN(asn string) string {
 	sum := sha256.Sum256([]byte("vista-warp-operator-v1:" + asn))
 	return hex.EncodeToString(sum[:])
 }
+
+
+// cachedNetworkOperator reuses the operator lookup while Android reports the
+// same physical network, like Arman's daemon-level operator cache. The key is
+// an opaque digest; raw ASN and ISP details are never persisted.
+func (d *Daemon) cachedNetworkOperator(ctx context.Context) (string, string, error) {
+	identity := d.currentNetworkIdentity()
+	if !validNetworkIdentity(identity) {
+		return detectNetworkOperator(ctx)
+	}
+	d.operatorCacheMu.Lock()
+	defer d.operatorCacheMu.Unlock()
+	if d.operatorCacheNetwork == identity && validNetworkIdentity(d.operatorCacheKey) {
+		return d.operatorCacheKey, d.operatorCacheCountry, nil
+	}
+	key, country, err := detectNetworkOperator(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	if d.currentNetworkIdentity() != identity {
+		return "", "", context.Canceled
+	}
+	d.operatorCacheNetwork = identity
+	d.operatorCacheKey = key
+	d.operatorCacheCountry = country
+	return key, country, nil
+}
