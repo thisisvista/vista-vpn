@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
+	"sync"\n\t"sync/atomic"
 	"testing"
 	"time"
 )
@@ -726,5 +726,64 @@ func TestLongTunnelResetsShortTunnelStreak(t *testing.T) {
 	manager.eventMu.Unlock()
 	if got != 0 {
 		t.Fatalf("short tunnel streak=%d, want 0 after a stable tunnel", got)
+	}
+}
+
+
+// Stop must cancel a supervisor-driven Start while that Start holds m.mu
+// waiting for a replacement tunnel. Otherwise disconnect can block for the
+// full Aether startup deadline after an unexpected child exit.
+func TestStopCancelsSupervisorRestartDuringStartup(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "aether")
+	if err := os.WriteFile(binary, []byte("test executable placeholder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager := New(binary, filepath.Join(dir, "private"))
+	manager.restartDelay = func(int) time.Duration { return time.Millisecond }
+
+	first := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	second := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	first.onStart = func() {
+		manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
+	}
+	var calls atomic.Int32
+	manager.startProcess = func(_ string, _, _ []string) process {
+		if calls.Add(1) == 1 {
+			return first
+		}
+		return second
+	}
+	var probes atomic.Int32
+	manager.probe = func(ctx context.Context, _ string) error {
+		if probes.Add(1) == 1 {
+			return nil
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if _, err := manager.Start(context.Background(), Options{Way: "plain", StartupTimeout: 10 * time.Second}); err != nil {
+		t.Fatalf("initial Start: %v", err)
+	}
+	first.once.Do(func() { close(first.exited) })
+
+	select {
+	case <-second.waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("supervisor did not begin its replacement Start")
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- manager.Stop() }()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, ErrNotRunning) {
+			t.Fatalf("Stop: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop waited for the replacement tunnel startup deadline instead of cancelling it")
+	}
+	if manager.Running() {
+		t.Fatal("manager should be stopped after cancelling replacement startup")
 	}
 }
