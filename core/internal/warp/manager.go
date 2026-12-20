@@ -481,6 +481,18 @@ func (m *Manager) Stop() error {
 		m.startCancelMu.Unlock()
 	}()
 
+	// Drain any Start already in flight or queued before stopping the child.
+	// New Start calls see stopRequested and return without spawning Aether.
+	m.startMu.Lock()
+	startLocked := true
+	unlockStart := func() {
+		if startLocked {
+			m.startMu.Unlock()
+			startLocked = false
+		}
+	}
+	defer unlockStart()
+
 	m.mu.Lock()
 	if m.supervisorCancel != nil {
 		m.supervisorCancel()
@@ -489,6 +501,7 @@ func (m *Manager) Stop() error {
 	child, done := m.child, m.done
 	if child == nil {
 		m.mu.Unlock()
+		unlockStart()
 		if supervisorDone != nil {
 			<-supervisorDone
 			return nil
@@ -505,6 +518,7 @@ func (m *Manager) Stop() error {
 			// The child may have exited between the caller's state check
 			// and Kill. A completed Wait means there is nothing left to stop.
 		case <-time.After(2 * time.Second):
+			unlockStart()
 			return fmt.Errorf("stop WARP engine: %w", err)
 		}
 	} else {
@@ -516,6 +530,7 @@ func (m *Manager) Stop() error {
 		m.tunnelReady.Store(false)
 	}
 	m.mu.Unlock()
+	unlockStart()
 	if supervisorDone != nil {
 		<-supervisorDone
 	}
