@@ -107,7 +107,7 @@ func (d *Daemon) engineWarpOperatorKey(ctx context.Context, e *proxyEngine) stri
 	e.warpOperatorCountry = ""
 	e.warpOperatorNetwork = identity
 	e.warpMu.Unlock()
-	key, country, err := detectNetworkOperator(ctx)
+	key, country, err := d.cachedNetworkOperator(ctx)
 	if err != nil { return "" }
 	d.setEngineWarpOperatorKey(e, key, country)
 	return key
