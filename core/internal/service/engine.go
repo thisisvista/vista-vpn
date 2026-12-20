@@ -141,12 +141,23 @@ func (d *Daemon) forgetEngineNeedsWarp(e *proxyEngine) {
 	d.rememberDirectRoute(operatorKey)
 }
 
+// warpAllowed mirrors Arman's warpWanted: WARP cannot be used when the
+// build has no Aether engine or the user's own upstream proxy is active.
+func (d *Daemon) warpAllowed(cfg config.Config) bool {
+	return d.aetherBinaryPath != "" && cfg.Network.UpstreamProxyInUse() == ""
+}
+
 // startEngine opens the SOCKS5/HTTP listener and returns an engine that
 // sleeps until first used; it sends nothing to Mozilla. It fails for a
 // taken listen address, with no account, or when every account waits for
 // a quota reset or a new sign-in (read from the local account state).
 func (d *Daemon) startEngine(reuseWarp *warp.Manager) (*proxyEngine, error) {
 	cfg := d.config()
+	if !d.warpAllowed(cfg) {
+		// Match Arman's warpWanted: an active upstream proxy disables the
+		// WARP route even if the user's saved WARP preference remains on.
+		cfg.Warp.Mode = config.WarpModeOff
+	}
 	// A taken listen address is reported first, whatever the accounts.
 	ln, err := listenTCP(ListenerProxy, cfg.Proxy.Listen)
 	if err != nil {
@@ -163,7 +174,7 @@ func (d *Daemon) startEngine(reuseWarp *warp.Manager) (*proxyEngine, error) {
 
 	engine := &proxyEngine{
 		cfg: cfg,
-		warpOnly: cfg.Warp.Mode == config.WarpModeOnly || d.warpChosen.Load(),
+		warpOnly: d.warpAllowed(cfg) && (cfg.Warp.Mode == config.WarpModeOnly || d.warpChosen.Load()),
 		upstream: proxy.ControllerConfig{
 			Guardian:   cfg.Network.GuardianEndpoint,
 			Timeout:    connectTimeout,
