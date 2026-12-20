@@ -210,3 +210,21 @@ func TestADaemonSetOffSaysOffBeforeItRuns(t *testing.T) {
 		t.Fatalf("state %q %q before the run", d.state.Phase, d.state.Message)
 	}
 }
+
+
+func TestManualRestartDoesNotPreserveActiveWarp(t *testing.T) {
+	engine := &proxyEngine{cfg: config.Config{
+		Network: config.Network{},
+		Warp: config.Warp{Mode: config.WarpModeAlways},
+	}}
+	current := engine.cfg
+	if shouldPreserveWarpAfterStop(false, true, current, engine) {
+		t.Fatal("manual Restart must discard the active WARP sidecar")
+	}
+	if !shouldPreserveWarpAfterStop(false, false, current, engine) {
+		t.Fatal("ordinary reconnect should preserve a matching WARP sidecar")
+	}
+	if shouldPreserveWarpAfterStop(true, false, current, engine) {
+		t.Fatal("shutdown must not preserve the WARP sidecar")
+	}
+}
