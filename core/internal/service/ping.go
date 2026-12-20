@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
@@ -44,6 +45,10 @@ func (d *Daemon) PingAll(ctx context.Context, codes []string) ([]proxy.LocationP
 // PingAllWithProgress optionally reports individual results to a streaming client.
 func (d *Daemon) PingAllWithProgress(ctx context.Context, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time, error) {
 	engine := d.currentEngine()
+	cfg := d.config()
+	if cfg.Warp.Mode == config.WarpModeOnly || d.warpChosen.Load() || (engine != nil && engine.warpOnly) {
+		return nil, time.Time{}, errPingWarpOnly
+	}
 	if engine == nil {
 		token, err := d.offPass(ctx)
 		if err != nil {
@@ -62,7 +67,11 @@ func (d *Daemon) PingAllWithProgress(ctx context.Context, codes []string, fresh 
 	if token == "" {
 		return nil, time.Time{}, errPingNeedsProxy
 	}
-	results, at := d.measureLocations(ctx, token, codes, fresh, progress)
+	dialer, _, err := d.pingWarpDialer(engine)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	results, at := d.measureLocations(ctx, token, codes, fresh, progress, dialer)
 	return results, at, nil
 }
 
@@ -103,12 +112,49 @@ func (d *Daemon) pingNetworkKey() string {
 	return fmt.Sprintf("generation:%d", d.networkChanges.Load())
 }
 
-// Location latency probes always use the phone's direct network route.
-// WARP is a fallback for the VPN's upstream connection, not the default
-// transport for measuring Mozilla locations. Keeping the key network-only
-// also prevents cached measurements from being split by transient WARP state.
+// pingRouteKey keeps Direct and WARP measurements separate on the same
+// physical network, so a slow Direct result cannot suppress a WARP probe.
+func pingRouteKey(networkKey string, viaWarp bool) string {
+	if viaWarp {
+		return networkKey + " via WARP"
+	}
+	return networkKey
+}
+
+// pingWarpDialer returns Aether's scoped dialer only when the active
+// upstream actually uses WARP. A merely prewarmed tunnel must not change
+// the measured route. If the selected WARP route has gone down, fail rather
+// than silently reporting a Direct measurement as a WARP measurement.
+func (d *Daemon) pingWarpDialer(engine *proxyEngine) (func(context.Context, string, string) (net.Conn, error), bool, error) {
+	if engine == nil {
+		return nil, false, nil
+	}
+	controller := engine.currentController()
+	usingWarp := controller != nil && controller.UsesScopedUpstream()
+	if !usingWarp && engine.warpAttempted.Load() {
+		engine.warpMu.Lock()
+		manager := engine.warpManager
+		engine.warpMu.Unlock()
+		usingWarp = manager != nil && manager.Running() && manager.TunnelReady()
+	}
+	if !usingWarp {
+		return nil, false, nil
+	}
+	engine.warpMu.Lock()
+	manager := engine.warpManager
+	engine.warpMu.Unlock()
+	if manager == nil || !manager.Running() || !manager.TunnelReady() {
+		return nil, true, errors.New("the active WARP route is not ready for latency measurement")
+	}
+	return manager.DialContext, true, nil
+}
+
+// currentPingNetworkKey includes the actual upstream route, not just the
+// physical network. Direct and WARP latency caches must never be mixed.
 func (d *Daemon) currentPingNetworkKey() string {
-	return d.pingNetworkKey()
+	engine := d.currentEngine()
+	_, viaWarp, _ := d.pingWarpDialer(engine)
+	return pingRouteKey(d.pingNetworkKey(), viaWarp)
 }
 
 // pingSkipActive reports whether an automatic run should keep a prior result.
@@ -119,7 +165,7 @@ func pingSkipActive(fresh bool, now, until time.Time, found bool) bool {
 // measureLocations measures the given locations (all when codes is empty).
 // Automatic runs skip recently slow/unanswered locations; a manual fresh run
 // tests every location. The old values remain visible and are marked Cached.
-func (d *Daemon) measureLocations(ctx context.Context, token string, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time) {
+func (d *Daemon) measureLocations(ctx context.Context, token string, codes []string, fresh bool, progress PingProgress, scopedDialers ...func(context.Context, string, string) (net.Conn, error)) ([]proxy.LocationPing, time.Time) {
 	d.pingMu.Lock()
 	defer d.pingMu.Unlock()
 
@@ -133,7 +179,11 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 
 
 
-	networkKey := d.pingNetworkKey()
+	var scopedDialer func(context.Context, string, string) (net.Conn, error)
+	if len(scopedDialers) > 0 {
+		scopedDialer = scopedDialers[0]
+	}
+	networkKey := pingRouteKey(d.pingNetworkKey(), scopedDialer != nil)
 	if networkKey != d.pingSkipNetwork {
 		d.pingSkip = nil
 		d.pingSkipNetwork = networkKey
@@ -178,9 +228,13 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 		}
 		progress.Start(order)
 	}
-	logx.Info("testing the real delay directly locations=%d skipped_slow=%d target=%s", len(measure), len(targets)-len(measure), proxy.PingTarget)
+	route := "Direct"
+	if scopedDialer != nil {
+		route = "WARP"
+	}
+	logx.Info("testing the real delay through %s locations=%d skipped_slow=%d target=%s", route, len(measure), len(targets)-len(measure), proxy.PingTarget)
 	measured := proxy.PingLocationsWithRun(ctx, measure, proxy.PingRun{
-		Meter:    proxy.TunnelMeter(token),
+		Meter:    proxy.TunnelMeter(token, scopedDialer),
 		OnUpdate: progress.Update,
 	})
 	now = time.Now()
@@ -264,7 +318,13 @@ func (d *Daemon) resolveFastestCountry(ctx context.Context, token string) string
 	sameRoute := d.pingSkipNetwork == routeKey
 	d.pingMu.Unlock()
 	if time.Since(at) > pingReuseAge || !sameRoute {
-		results, _ = d.measureLocations(ctx, token, nil, false, PingProgress{})
+		engine := d.currentEngine()
+	dialer, _, routeErr := d.pingWarpDialer(engine)
+	if routeErr != nil {
+		logx.Warn("cannot measure the active WARP route: %s", logx.Err(routeErr))
+		return ""
+	}
+	results, _ = d.measureLocations(ctx, token, nil, false, PingProgress{}, dialer)
 	}
 	best, ok := proxy.FastestLocation(results)
 	if !ok {
