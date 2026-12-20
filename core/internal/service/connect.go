@@ -89,6 +89,9 @@ func (d *Daemon) connect(stale *proxyEngine) {
 
 // markConnected completes an explicit connect only for the current engine.
 func (d *Daemon) markConnected(engine *proxyEngine, attempt *connectAttempt) {
+	if attempt == nil {
+		return
+	}
 	d.mu.Lock()
 	if d.connectAttempt == attempt && d.engine == engine && engine != attempt.stale && !d.off {
 		d.endConnectLocked()
