@@ -74,7 +74,6 @@ func (d *Daemon) Restart() {
 	if d.idleWarpHeld.Load() {
 		d.restartDropIdleWarp.Store(true)
 	}
-	d.warpChosen.Store(false)
 	stale := d.currentEngine()
 	if stale != nil {
 		// Arman's Restart discards the old WARP engine rather than reusing it.
