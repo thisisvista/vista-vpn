@@ -67,6 +67,7 @@ type proxyEngine struct {
 	// lastController retains the adaptive transport choice while the engine sleeps.
 	lastController atomic.Pointer[proxy.Controller]
 	warpWatchStarted atomic.Bool
+	warpAttempted atomic.Bool // whether this wake actually used a WARP path
 	startedAt    time.Time
 	// selected and selectionSource are guarded by idle.mu: before the
 	// first wake they show the expected choice (expectedSelection), which
@@ -353,6 +354,7 @@ func (d *Daemon) stopUnusedWarpPrewarm(e *proxyEngine) {
 // builds the controller with its first H2/H3 session. idle.wakeMu is held.
 func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
 	cfg := e.cfg
+	e.warpAttempted.Store(false)
 	if e.warpOnly {
 		return d.connectWarpOnly(ctx, e)
 	}
@@ -397,6 +399,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 		warpReady = d.prewarmWarp(e)
 	}
 	if cfg.Warp.Mode == config.WarpModeAlways {
+		e.warpAttempted.Store(true)
 		// Always must bring Aether up alongside Guardian acquisition. Otherwise a
 		// blocked/slow direct pass can prevent prepareWarp from ever being reached.
 		logx.Info("WARP Always: preparing Aether before Guardian pass acquisition")
@@ -588,6 +591,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			e.warpMu.Unlock()
 			if manager != nil {
 				withPass.DialUpstream = manager.DialContext
+				e.warpAttempted.Store(true)
 				if knownWarp {
 					logx.Info("reusing the saved network/operator WARP preference for the Mozilla upstream")
 				} else {
@@ -642,6 +646,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			e.warpMu.Unlock()
 			warpConfig := withPass
 			warpConfig.DialUpstream = manager.DialContext
+			e.warpAttempted.Store(true)
 			// Arman's connectWithWarp runs the connection path again after WARP
 			// becomes ready. Reproduce its location decision here: the original
 			// Direct attempt may have selected Mozilla's anycast endpoint before
@@ -746,6 +751,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 // and session for the same server (or the one the failover moved to),
 // without selecting or measuring again. idle.wakeMu is held.
 func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
+	e.warpAttempted.Store(false)
 	if e.warpOnly {
 		return d.connectWarpOnly(ctx, e)
 	}
@@ -785,6 +791,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		warpReady = d.prewarmWarp(e)
 	}
 	if e.cfg.Warp.Mode == config.WarpModeAlways {
+		e.warpAttempted.Store(true)
 		logx.Info("WARP Always: preparing Aether before Guardian pass renewal")
 		warpReady = d.prewarmWarp(e)
 	}
@@ -868,6 +875,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			e.warpMu.Unlock()
 			if manager != nil {
 				cfg.DialUpstream = manager.DialContext
+				e.warpAttempted.Store(true)
 			}
 		}
 	}
@@ -897,6 +905,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			e.warpMu.Unlock()
 			warpConfig := cfg
 			warpConfig.DialUpstream = manager.DialContext
+			e.warpAttempted.Store(true)
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
 				controller, err = alternate, nil
 				d.rememberEngineNeedsWarp(e)
