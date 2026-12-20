@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"sort"
 	"strings"
 	"time"
@@ -32,6 +33,9 @@ type PingProgress struct {
 
 // errPingNeedsProxy reports a latency measurement without a running proxy.
 var errPingNeedsProxy = errors.New("start the proxy first: latency is measured through the tunnel with the active account's proxy pass")
+
+// errPingWarpOnly mirrors Arman: WARP-only mode has no Mozilla location to measure.
+var errPingWarpOnly = errors.New("through WARP alone no Mozilla location is used, so none is measured")
 
 // PingAll measures the current server list through the running proxy's
 // pass and keeps the result for the dashboard and the terminal screen.
