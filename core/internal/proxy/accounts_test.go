@@ -23,6 +23,12 @@ import (
 
 const testGiB = int64(1) << 30
 
+type testRoundTripper func(*http.Request) (*http.Response, error)
+
+func (f testRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
 var quotaReset = time.Now().Add(72 * time.Hour).UTC().Truncate(time.Second)
 
 func accountJWT(sub string) string {
@@ -447,5 +453,28 @@ func TestNoteTrafficCountsTheTrafficSinceTheLastReading(t *testing.T) {
 	case <-controller.quotaCheckNow:
 		t.Fatal("expected a new reading to reset the traffic since the last one")
 	default:
+	}
+}
+
+
+func TestAcquirePassForModeDoesNotFallBackWhenRouteIsRequired(t *testing.T) {
+	pool, _ := newTestAccountPool(t, "a")
+	var directRequests atomic.Int32
+	setCoreControlPlane(t, func(r *http.Request) (*http.Response, error) {
+		directRequests.Add(1)
+		return coreResponse(r, http.StatusOK, `{"token":"`+accountJWT("a")+ `"}`, quotaHeader(1)), nil
+	})
+	warpRoute := testRoundTripper(func(*http.Request) (*http.Response, error) {
+		return nil, errors.New("WARP route unavailable")
+	})
+
+	_, _, usedPreferred, err := pool.AcquirePassForMode(
+		context.Background(), "https://guardian.invalid", warpRoute, true, true,
+	)
+	if err == nil || !usedPreferred {
+		t.Fatalf("required WARP route should fail without falling back: used=%t err=%v", usedPreferred, err)
+	}
+	if directRequests.Load() != 0 {
+		t.Fatalf("required WARP route fell back to Direct %d times", directRequests.Load())
 	}
 }
