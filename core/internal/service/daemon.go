@@ -205,6 +205,7 @@ type Daemon struct {
 	warpChosen        atomic.Bool // WARP selected temporarily from the Servers page.
 	idleWarpHeld       atomic.Bool
 	restartDropIdleWarp atomic.Bool
+	restartDropWarp     atomic.Bool
 	pathWatch         pathWatch
 	// warpDirectRecovered remembers that Direct recovered while WARP carried traffic.
 	// The next fallback reconnect gets an immediate WARP prewarm, matching Arman's policy.
@@ -471,9 +472,8 @@ func (d *Daemon) superviseEngine() {
 			d.mu.Unlock()
 			close(engineStopped)
 			current := d.config()
-			preserveWarp := !stopping &&
-				current.Warp.Mode != config.WarpModeOff &&
-				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
+			dropWarpForRestart := d.restartDropWarp.Swap(false)
+			preserveWarp := shouldPreserveWarpAfterStop(stopping, dropWarpForRestart, current, engine)
 			reusableWarp = engine.stop(preserveWarp)
 			if d.isOff() && reusableWarp != nil {
 				d.idleWarpHeld.Store(true)
@@ -1307,4 +1307,13 @@ func dashboardExposedWithoutLogin(cfg config.Config) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip == nil || !ip.IsLoopback()
+}
+
+
+// shouldPreserveWarpAfterStop keeps a matching sidecar for ordinary reconnects,
+// but not for shutdown or an explicit manual Restart.
+func shouldPreserveWarpAfterStop(stopping, dropForRestart bool, current config.Config, engine *proxyEngine) bool {
+	return !stopping && !dropForRestart && engine != nil &&
+		current.Warp.Mode != config.WarpModeOff &&
+		engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
 }
