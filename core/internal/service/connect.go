@@ -168,7 +168,7 @@ func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt
 		return
 	}
 	d.mu.Lock()
-	if d.connectAttempt != attempt || d.engine != engine || d.off || attempt.ctx.Err() != nil {
+	if d.connectAttempt != attempt || d.engine != engine || engine == attempt.stale || d.off || attempt.ctx.Err() != nil {
 		d.mu.Unlock()
 		return
 	}
