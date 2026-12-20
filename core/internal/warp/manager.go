@@ -832,7 +832,9 @@ func (m *Manager) noteAetherLine(line string) {
 		m.tunnelUpAt = time.Now()
 		m.eventMu.Unlock()
 	case strings.Contains(lower, "using cloudflare edge"):
-		m.tunnelReady.Store(true)
+		// This only identifies the selected gateway. Aether emits it before
+		// TLS, Connect-IP, and end-to-end data-plane validation; it is not a
+		// readiness signal. Wait for the SOCKS listener event below.
 	case strings.Contains(lower, "no usable masque gateway"):
 		m.tunnelReady.Store(false)
 		m.eventMu.Lock()
