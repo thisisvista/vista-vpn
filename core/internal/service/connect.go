@@ -20,7 +20,8 @@ var (
 )
 
 const (
-	connectPoll       = time.Second
+	connectWakeLimit  = 2
+	connectPoll       = 200 * time.Millisecond
 	connectRetryDelay = 2 * time.Second
 )
 
@@ -38,6 +39,7 @@ func explicitConnectWindow(mode string) time.Duration {
 type connectAttempt struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
+	failures int // guarded by Daemon.mu
 }
 
 // Connect turns the proxy on and retries within the mode's bounded window,
@@ -142,7 +144,8 @@ func (d *Daemon) watchConnect(attempt *connectAttempt) {
 	d.failConnect(attempt, reason)
 }
 
-// noteConnectFailure ends the attempt only for a non-retryable account or quota error.
+// noteConnectFailure counts actual failed wakes. WARP startup or tunnel-loss
+// failures do not consume the limited Direct/Guardian retries.
 func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt, code string, lasting bool) {
 	if attempt == nil {
 		return
@@ -152,7 +155,10 @@ func (d *Daemon) noteConnectFailure(engine *proxyEngine, attempt *connectAttempt
 		d.mu.Unlock()
 		return
 	}
-	done := lasting
+	if code != proxy.FailureWarp {
+		attempt.failures++
+	}
+	done := lasting || attempt.failures >= connectWakeLimit
 	d.mu.Unlock()
 	if done {
 		d.failConnect(attempt, code)
