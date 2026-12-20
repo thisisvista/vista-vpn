@@ -54,7 +54,12 @@ func (d *Daemon) PingAll(ctx context.Context, codes []string) ([]proxy.LocationP
 func (d *Daemon) PingAllWithProgress(ctx context.Context, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time, error) {
 	engine := d.currentEngine()
 	cfg := d.config()
-	if pingIsWarpOnly(cfg.Warp.Mode, d.warpChosen.Load(), engine != nil && engine.warpOnly) {
+	warpMode := cfg.Warp.Mode
+	warpChosen := d.warpChosen.Load() && d.warpAllowed(cfg)
+	if !d.warpAllowed(cfg) {
+		warpMode = config.WarpModeOff
+	}
+	if pingIsWarpOnly(warpMode, warpChosen, engine != nil && engine.warpOnly) {
 		return nil, time.Time{}, errPingWarpOnly
 	}
 	if engine == nil {
@@ -136,7 +141,7 @@ func pingIsWarpOnly(mode string, temporarilyChosen, engineOnly bool) bool {
 // A network with a recent WARP-required history starts with WARP instead.
 func (d *Daemon) measureOff(ctx context.Context, token string, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time) {
 	cfg := d.config()
-	if (cfg.Warp.Mode != config.WarpModeFallback && cfg.Warp.Mode != config.WarpModeAlways) || d.aetherBinaryPath == "" {
+	if !d.warpAllowed(cfg) || (cfg.Warp.Mode != config.WarpModeFallback && cfg.Warp.Mode != config.WarpModeAlways) {
 		return d.measureLocations(ctx, token, codes, fresh, progress, nil, 0)
 	}
 	operatorKey, operatorErr := detectNetworkOperatorKey(ctx)
@@ -192,7 +197,7 @@ func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, opera
 	// published the new engine; recheck after taking the lock.
 	d.warpProcessMu.Lock()
 	defer d.warpProcessMu.Unlock()
-	if ctx.Err() != nil || d.aetherBinaryPath == "" || !d.canStartOffWarpPing() {
+	if ctx.Err() != nil || !d.warpAllowed(cfg) || !d.canStartOffWarpPing() {
 		return nil, time.Time{}, false
 	}
 	// The five-minute idle hold may still own the normal Aether manager while
