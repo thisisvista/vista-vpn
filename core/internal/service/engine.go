@@ -420,6 +420,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			if manager != nil {
 				preferredTransport = controlplane.NewTransport(manager.DialContext)
 				warpPassAttempted = true
+				e.warpAttempted.Store(true)
 				logx.Info("this network previously needed WARP; requesting the Guardian pass through WARP first")
 			}
 		} else {
@@ -460,6 +461,7 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 					// Persist the WARP requirement only after the Mozilla controller
 					// itself has connected successfully through this route.
 					warpPassAttempted = true
+				e.warpAttempted.Store(true)
 				}
 			}
 			if err != nil {
@@ -805,6 +807,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			if manager != nil {
 				preferredTransport = controlplane.NewTransport(manager.DialContext)
 				warpPassAttempted = true
+				e.warpAttempted.Store(true)
 				logx.Info("this network previously needed WARP; renewing the Guardian pass through WARP first")
 			}
 		} else {
@@ -836,6 +839,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 				retryCancel()
 				if err == nil {
 					warpPassAttempted = true
+				e.warpAttempted.Store(true)
 				}
 			}
 			if err != nil {
