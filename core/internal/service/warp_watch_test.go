@@ -115,18 +115,18 @@ func TestAutomaticWarpWatchCountsLostTunnelAsUnhealthy(t *testing.T) {
 		t.Fatalf("healthy tunnel result = (%d, %v), want (0, false)", failures, restart)
 	}
 }
-func TestDirectPathFailureRequiresFreshTLSProbeFailure(t *testing.T) {
+func TestDirectPathFailureRequiresFreshHTTP2ProbeFailure(t *testing.T) {
 	original := directMozillaReaches
 	defer func() { directMozillaReaches = original }()
 
 	directMozillaReaches = func(string) bool { return true }
 	if directPathFailureConfirmed("mozilla.example:443") {
-		t.Fatal("a successful fresh TLS probe must not be classified as a Direct-path failure")
+		t.Fatal("a successful fresh HTTP/2 probe must not be classified as a Direct-path failure")
 	}
 
 	directMozillaReaches = func(string) bool { return false }
 	if !directPathFailureConfirmed("mozilla.example:443") {
-		t.Fatal("a failed fresh TLS probe must confirm the Direct path is unavailable")
+		t.Fatal("a failed fresh HTTP/2 probe must confirm the Direct path is unavailable")
 	}
 	if directPathFailureConfirmed("") {
 		t.Fatal("an empty server address is inconclusive")
