@@ -214,6 +214,16 @@ func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, opera
 	// published the new engine; recheck after taking the lock.
 	d.warpProcessMu.Lock()
 	defer d.warpProcessMu.Unlock()
+	ctx, cancelPing := context.WithCancel(ctx)
+	d.offWarpPingMu.Lock()
+	d.offWarpPingCancel = cancelPing
+	d.offWarpPingMu.Unlock()
+	defer func() {
+		cancelPing()
+		d.offWarpPingMu.Lock()
+		d.offWarpPingCancel = nil
+		d.offWarpPingMu.Unlock()
+	}()
 	if ctx.Err() != nil || !d.warpAllowed(cfg) || !d.canStartOffWarpPing() {
 		return nil, time.Time{}, false
 	}
@@ -573,4 +583,17 @@ func (d *Daemon) resolveFastestCountry(ctx context.Context, token string) string
 	}
 	logx.Info("fastest location selected country_code=%s ping_ms=%d", best.Code, best.PingMS)
 	return best.Code
+}
+
+
+// cancelOffWarpPing stops a temporary off-proxy WARP measurement before the
+// supervisor starts a regular connection engine. The manager's deferred Stop
+// runs before warpProcessMu is released.
+func (d *Daemon) cancelOffWarpPing() {
+	d.offWarpPingMu.Lock()
+	cancel := d.offWarpPingCancel
+	d.offWarpPingMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
