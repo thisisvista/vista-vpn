@@ -80,7 +80,15 @@ func (d *Daemon) blameServer(err error) bool {
 	}
 	w.mu.Unlock()
 	if !w.noteDirectFailure(now) { return true }
-	logx.Warn("Mozilla direct path failed %d times within %s; rebuilding before blaming its server", pathStrikes, pathWindow)
+	server, _ := engine.selection()
+	if !directPathFailureConfirmed(server.Addr) {
+		// Three failed tunnels can come from one dead HTTP/2 session while
+		// the physical Direct route is still usable. Confirm the route with
+		// a fresh TLS connection before dropping every active client tunnel.
+		logx.Warn("Mozilla upstream session failed repeatedly, but a fresh Direct TLS probe still succeeds; keeping Direct and treating this as a session/server failure")
+		return true
+	}
+	logx.Warn("Mozilla direct path failed %d times within %s and a fresh TLS probe failed; rebuilding through the fallback route", pathStrikes, pathWindow)
 	go d.rebuildAfterDirectPathStrikes(engine)
 	return false
 }
@@ -355,6 +363,13 @@ func cloudflareTraceConfirmsWarp(body string) bool {
 		}
 	}
 	return false
+}
+
+// directPathFailureConfirmed distinguishes a failed persistent upstream session
+// from a Direct route that cannot establish a fresh TLS connection. An empty
+// server address is inconclusive and must not trigger a disruptive WARP switch.
+func directPathFailureConfirmed(addr string) bool {
+	return strings.TrimSpace(addr) != "" && !directMozillaReaches(addr)
 }
 
 // directMozillaReaches performs a TLS handshake directly, outside both the
