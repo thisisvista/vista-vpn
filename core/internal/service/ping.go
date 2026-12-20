@@ -144,22 +144,39 @@ func (d *Daemon) measureOff(ctx context.Context, token string, codes []string, f
 	if !d.warpAllowed(cfg) || (cfg.Warp.Mode != config.WarpModeFallback && cfg.Warp.Mode != config.WarpModeAlways) {
 		return d.measureLocations(ctx, token, codes, fresh, progress, nil, 0)
 	}
-	operatorKey, operatorErr := detectNetworkOperatorKey(ctx)
-	if operatorErr != nil {
-		logx.Debug("WARP ping: operator memory lookup unavailable: %s", logx.Err(operatorErr))
-	}
-	rememberedNeed := d.networkNeedsWarp() || d.operatorNeedsWarp(operatorKey)
-	if shouldTryOffPingWarp(cfg.Warp.Mode, rememberedNeed, false, d.aetherBinaryPath != "") {
-		if results, at, ok := d.measureOffViaWarp(ctx, cfg, operatorKey, token, codes, fresh, progress); ok {
-			return results, at
+	available := d.warpAllowed(cfg)
+	operatorKey := ""
+	// Always means WARP first. In Automatic, only a network-specific recent
+	// WARP requirement skips the Direct probe; operator history is looked up
+	// after a failed Direct round so a successful Direct ping is not delayed
+	// by an external ASN metadata request.
+	if cfg.Warp.Mode == config.WarpModeAlways || d.networkNeedsWarp() {
+		key, _, err := d.cachedNetworkOperator(ctx)
+		if err != nil {
+			logx.Debug("WARP ping: operator memory lookup unavailable: %s", logx.Err(err))
+		} else {
+			operatorKey = key
+		}
+		if shouldTryOffPingWarp(cfg.Warp.Mode, d.networkNeedsWarp() || d.operatorNeedsWarp(operatorKey), false, available) {
+			if results, at, ok := d.measureOffViaWarp(ctx, cfg, operatorKey, token, codes, fresh, progress); ok {
+				return results, at
+			}
 		}
 	}
 	direct, at := d.measureLocations(ctx, token, codes, fresh, progress, nil, pingGiveUp)
 	if ctx.Err() != nil || pingHasAnswer(direct) {
 		return direct, at
 	}
-	if !shouldTryOffPingWarp(cfg.Warp.Mode, false, true, d.aetherBinaryPath != "") {
+	if !shouldTryOffPingWarp(cfg.Warp.Mode, false, true, available) {
 		return direct, at
+	}
+	if operatorKey == "" {
+		key, _, err := d.cachedNetworkOperator(ctx)
+		if err != nil {
+			logx.Debug("WARP ping: operator memory lookup unavailable: %s", logx.Err(err))
+		} else {
+			operatorKey = key
+		}
 	}
 	if results, warpAt, ok := d.measureOffViaWarp(ctx, cfg, operatorKey, token, codes, fresh, progress); ok {
 		return results, warpAt
