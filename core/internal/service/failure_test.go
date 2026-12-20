@@ -180,20 +180,23 @@ func TestWarpStartupFailureDoesNotHideMozillaFailures(t *testing.T) {
 	for _, test := range []struct {
 		name string
 		attempted bool
+		code string
 		startErr error
 		managerRunning bool
 		tunnelReady bool
 		want bool
 	}{
-		{name: "not attempted", want: false},
-		{name: "Aether startup error", attempted: true, startErr: errors.New("Aether failed"), want: true},
-		{name: "Aether process missing", attempted: true, want: true},
-		{name: "MASQUE tunnel not ready", attempted: true, managerRunning: true, want: true},
-		{name: "healthy WARP but Mozilla failed", attempted: true, managerRunning: true, tunnelReady: true, want: false},
-		{name: "account error with healthy WARP", attempted: true, managerRunning: true, tunnelReady: true, want: false},
+		{name: "not attempted", code: proxy.FailureOther, want: false},
+		{name: "Aether startup error", attempted: true, code: proxy.FailureOther, startErr: errors.New("Aether failed"), want: true},
+		{name: "Aether process missing", attempted: true, code: proxy.FailureUnreachable, want: true},
+		{name: "MASQUE tunnel not ready", attempted: true, code: proxy.FailureNoNetwork, managerRunning: true, want: true},
+		{name: "healthy WARP but Mozilla failed", attempted: true, code: proxy.FailureOther, managerRunning: true, tunnelReady: true, want: false},
+		{name: "quota remains a quota when WARP startup failed", attempted: true, code: proxy.FailureQuota, startErr: errors.New("Aether failed"), want: false},
+		{name: "sign-in remains a sign-in error when WARP is unavailable", attempted: true, code: proxy.FailureSignIn, managerRunning: false, want: false},
+		{name: "server refusal remains a server refusal", attempted: true, code: proxy.FailureRefused, startErr: errors.New("Aether failed"), want: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := warpStartupFailure(test.attempted, test.startErr, test.managerRunning, test.tunnelReady); got != test.want {
+			if got := warpStartupFailure(test.attempted, test.code, test.startErr, test.managerRunning, test.tunnelReady); got != test.want {
 				t.Fatalf("warpStartupFailure()=%t, want %t", got, test.want)
 			}
 		})
