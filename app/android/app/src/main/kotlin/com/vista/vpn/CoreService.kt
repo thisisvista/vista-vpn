@@ -305,8 +305,14 @@ class CoreService : VpnService() {
         // turnOff() owns tunnel shutdown on the disconnect executor. Calling
         // stopTunnel() again here would make Android's main thread wait on
         // Tun2Socks' synchronized native join, defeating the non-blocking
-        // disconnect path. Other service-destruction paths still clean up.
-        if (!disconnecting) stopTunnel()
+        // disconnect path. Keep reconnect blocked until both that worker and
+        // this service's destruction have completed.
+        if (!disconnecting) {
+            stopTunnel()
+        } else {
+            disconnectServiceDestroyed = true
+            finishDisconnectIfReady()
+        }
         on = false
         connected = false
         QuickTile.refresh(this)
@@ -492,6 +498,21 @@ class CoreService : VpnService() {
         // run that join on Android's main thread.
         @Volatile
         private var disconnecting = false
+        // Reconnect is allowed only after the native tunnel worker has exited
+        // and Android has finished destroying the old VPN service instance.
+        @Volatile
+        private var disconnectWorkerDone = false
+        @Volatile
+        private var disconnectServiceDestroyed = false
+
+        private fun finishDisconnectIfReady() {
+            if (disconnectWorkerDone && disconnectServiceDestroyed) {
+                disconnecting = false
+                disconnectWorkerDone = false
+                disconnectServiceDestroyed = false
+            }
+        }
+
         private val disconnectExecutor = Executors.newSingleThreadExecutor { task ->
             Thread(task, "vista-vpn-disconnect").apply { isDaemon = true }
         }
@@ -666,6 +687,8 @@ class CoreService : VpnService() {
             connected = false
             if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
             disconnecting = true
+            disconnectWorkerDone = false
+            disconnectServiceDestroyed = false
             val app = context.applicationContext
 
             // TProxyStopService joins a native worker. Running it on the
@@ -678,8 +701,14 @@ class CoreService : VpnService() {
                     Log.e(TAG, "stopping the VPN tunnel failed", e)
                 } finally {
                     disconnectMain.post {
-                        if (!on) app.stopService(Intent(app, CoreService::class.java))
-                        disconnecting = false
+                        disconnectWorkerDone = true
+                        if (!on) {
+                            val stopped = app.stopService(Intent(app, CoreService::class.java))
+                            if (!stopped) disconnectServiceDestroyed = true
+                        } else {
+                            disconnectServiceDestroyed = true
+                        }
+                        finishDisconnectIfReady()
                         QuickTile.refresh(app)
                         ConnectWidget.updateAll(app)
                     }
