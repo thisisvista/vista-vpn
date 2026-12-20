@@ -55,8 +55,8 @@ func (d *Daemon) PingAllWithProgress(ctx context.Context, codes []string, fresh 
 	engine := d.currentEngine()
 	cfg := d.config()
 	warpMode := cfg.Warp.Mode
-	warpChosen := d.warpChosen.Load() && d.warpAllowed(cfg)
-	if !d.warpAllowed(cfg) {
+	warpChosen := d.warpAvailable() && d.warpChosen.Load()
+	if !d.warpAvailable() || (cfg.Network.UpstreamProxyInUse() != "" && warpMode != config.WarpModeOnly) {
 		warpMode = config.WarpModeOff
 	}
 	if pingIsWarpOnly(warpMode, warpChosen, engine != nil && engine.warpOnly) {
