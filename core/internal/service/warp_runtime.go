@@ -138,10 +138,9 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	if d.aetherBinaryPath == "" {
 		return nil, errors.New("WARP-only mode requires the packaged Aether engine")
 	}
-	upstreamURL, err := aetherUpstreamURL(e.cfg.Network)
-	if err != nil {
-		return nil, fmt.Errorf("WARP cannot use the configured upstream proxy: %w", err)
-	}
+	// Match Arman's warpOnly: the explicit WARP-only route bypasses the
+	// user's Mozilla upstream proxy and sends TCP/UDP directly through Aether.
+	upstreamURL := ""
 
 	e.idle.mu.Lock()
 	stopped := e.idle.stopped
