@@ -4,25 +4,46 @@ import (
 	"context"
 	"time"
 
+	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
+	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
-// Explicit connects remain pending through temporary network and upstream failures.
-// Permanent account or quota failures are still surfaced immediately.
+// Match Arman's bounded explicit-connect windows: a normal route gets one
+// minute, Automatic WARP fallback gets three, and WARP-only/Always gets ten.
+// A WARP startup or gateway search must not consume the shorter Direct window.
+var (
+	connectWindow         = time.Minute
+	connectWindowWarp     = 3 * time.Minute
+	connectWindowWarpOnly = 10 * time.Minute
+)
+
 const (
 	connectPoll       = time.Second
 	connectRetryDelay = 2 * time.Second
 )
+
+func explicitConnectWindow(mode string) time.Duration {
+	switch mode {
+	case config.WarpModeOnly, config.WarpModeAlways:
+		return connectWindowWarpOnly
+	case config.WarpModeFallback:
+		return connectWindowWarp
+	default:
+		return connectWindow
+	}
+}
 
 type connectAttempt struct {
 	ctx      context.Context
 	cancel   context.CancelFunc
 }
 
-// Connect turns the proxy on and keeps the attempt pending until it succeeds,
-// the user cancels it, or a non-retryable account/quota error occurs.
+// Connect turns the proxy on and retries within the mode's bounded window,
+// unless it succeeds or the user cancels it.
 func (d *Daemon) Connect() {
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), explicitConnectWindow(d.config().Warp.Mode))
 	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
 	d.mu.Lock()
 	d.endConnectLocked()
@@ -37,6 +58,7 @@ func (d *Daemon) Connect() {
 		d.RequestRestart()
 	}
 	go d.retryConnect(attempt)
+	go d.watchConnect(attempt)
 }
 
 // markConnected completes an explicit connect only for the current engine.
@@ -90,6 +112,34 @@ func (d *Daemon) retryConnect(attempt *connectAttempt) {
 		case <-ticker.C:
 		}
 	}
+}
+
+// watchConnect gives up only when the explicit-connect window expires. A
+// network outage is reported distinctly; temporary upstream errors remain
+// retryable until the mode-specific deadline.
+func (d *Daemon) watchConnect(attempt *connectAttempt) {
+	select {
+	case <-d.stop:
+		attempt.cancel()
+		return
+	case <-attempt.ctx.Done():
+	}
+	if attempt.ctx.Err() != context.DeadlineExceeded {
+		return
+	}
+	d.mu.Lock()
+	reason := proxy.FailureOther
+	switch d.state.Code {
+	case CodeWaitingForNetwork:
+		reason = proxy.FailureNoNetwork
+	case CodeNoAccounts, CodeNoUsableAccount:
+		reason = proxy.FailureNoAccount
+	}
+	d.mu.Unlock()
+	if netstate.ReportedDown() {
+		reason = proxy.FailureNoNetwork
+	}
+	d.failConnect(attempt, reason)
 }
 
 // noteConnectFailure ends the attempt only for a non-retryable account or quota error.
