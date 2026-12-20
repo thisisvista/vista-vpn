@@ -193,6 +193,9 @@ type Daemon struct {
 	networkIdentityMu sync.RWMutex
 	networkIdentity   string
 	networkMemoryMu   sync.Mutex
+	// warpProcessMu serializes temporary off-proxy WARP pings against the
+	// supervisor's transition from an off state to a live proxy engine.
+	warpProcessMu sync.Mutex
 	warpChosen        atomic.Bool // WARP selected temporarily from the Servers page.
 	idleWarpHeld       atomic.Bool
 	restartDropIdleWarp atomic.Bool
@@ -421,6 +424,10 @@ func (d *Daemon) superviseEngine() {
 			continue
 		}
 		d.setState(PhaseStarting, "Starting the proxy", time.Time{})
+		// An off-proxy Ping may own a temporary Aether process in the same
+		// private data directory. Publish the new engine while holding the
+		// ownership lock so a late off-proxy Ping cannot start beside it.
+		d.warpProcessMu.Lock()
 		engine, err := d.startEngine(reusableWarp)
 		if err == nil {
 			reusableWarp = nil
@@ -429,6 +436,9 @@ func (d *Daemon) superviseEngine() {
 			// The public IP is found again once the new engine connects.
 			d.exit = nil
 			d.mu.Unlock()
+		}
+		d.warpProcessMu.Unlock()
+		if err == nil {
 			d.setState(PhaseRunning, "Proxy running", time.Time{})
 			engineStopped := make(chan struct{})
 			go d.sleepWhenIdle(engine, engineStopped)
