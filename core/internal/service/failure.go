@@ -84,3 +84,11 @@ func insideVPN() bool {
 	s.Unlock()
 	return inside
 }
+
+
+// warpStartupFailure distinguishes an Aether startup/data-plane failure from
+// an unrelated Mozilla/account failure that happened while WARP was selected.
+// Merely attempting WARP must not hide quota, sign-in, or server failures.
+func warpStartupFailure(attempted bool, startErr error, managerRunning, tunnelReady bool) bool {
+	return attempted && (startErr != nil || !managerRunning || !tunnelReady)
+}
