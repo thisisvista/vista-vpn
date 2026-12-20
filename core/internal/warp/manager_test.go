@@ -439,14 +439,18 @@ func TestDialContextFailsClosedWhenStoppedOrUDPRequested(t *testing.T) {
 	}
 }
 
-func TestTunnelReadyRequiresCloudflareEdgeSignal(t *testing.T) {
+func TestTunnelReadyRequiresSOCKSListenerSignal(t *testing.T) {
 	manager := New("/unused", "/unused")
 	if manager.TunnelReady() {
 		t.Fatal("new manager must not report a ready tunnel")
 	}
+	manager.noteAetherLine("[+] using cloudflare edge 162.159.198.33:443")
+	if manager.TunnelReady() {
+		t.Fatal("selecting a Cloudflare gateway must not mark the MASQUE data path ready")
+	}
 	manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
 	if !manager.TunnelReady() {
-		t.Fatal("Aether tunnel-ready event should mark the tunnel ready")
+		t.Fatal("SOCKS listener after MASQUE setup should mark the tunnel ready")
 	}
 	manager.noteAetherLine("reconnecting")
 	if manager.TunnelReady() {
