@@ -265,7 +265,7 @@ const _latinBase = {
 String failureCodeText(AppLocalizations l, String code) {
   return switch (code) {
     Failure.noNetwork => l.failNoInternet,
-    Failure.unreachable => l.failUnreachable,
+    Failure.unreachable || Failure.warp => l.failUnreachable,
     Failure.upstreamProxy => l.failUpstreamProxy,
     Failure.insideVpn => l.failInsideVpn,
     Failure.refused => l.failRefused,
