@@ -670,8 +670,8 @@ func TestRestartForNetworkChangeRestartsSupervisedTunnel(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("supervisor applied crash backoff instead of restarting immediately after the network changed")
 	}
-	if manager.shortTunnelCuts != 2 {
-		t.Fatalf("network rebind counted as a short tunnel failure: cuts=%d, want 2", manager.shortTunnelCuts)
+	if manager.shortTunnelCuts != 0 {
+		t.Fatalf("network rebind must reset the old path's short-tunnel streak: cuts=%d, want 0", manager.shortTunnelCuts)
 	}
 	if !manager.Running() || !manager.TunnelReady() {
 		t.Fatal("replacement Aether process should be running and tunnel-ready")
