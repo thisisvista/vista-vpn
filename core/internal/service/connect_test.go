@@ -61,6 +61,7 @@ func TestExplicitConnectWindowMatchesArman(t *testing.T) {
 // the attempt or consume its retry budget while the supervisor replaces it.
 func TestRestartWaitsForFreshEngine(t *testing.T) {
 	d := newTestDaemon(t)
+	d.warpChosen.Store(true)
 	stale := &proxyEngine{}
 	d.mu.Lock()
 	d.engine = stale
@@ -75,6 +76,9 @@ func TestRestartWaitsForFreshEngine(t *testing.T) {
 	d.mu.Unlock()
 	if attempt == nil || attempt.stale != stale {
 		t.Fatal("Restart did not retain the engine it is replacing")
+	}
+	if !d.warpChosen.Load() {
+		t.Fatal("Restart must preserve the user's temporary WARP choice")
 	}
 	select {
 	case <-d.restart:
