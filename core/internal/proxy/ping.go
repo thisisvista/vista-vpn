@@ -143,6 +143,9 @@ type PingRun struct {
 	Meter pingMeter
 	// OnUpdate receives each location as soon as its result is known.
 	OnUpdate func(LocationPing)
+	// GiveUpAfter ends a direct probe round once this many locations fail
+	// without any answer. Automatic can then retry the round through WARP.
+	GiveUpAfter int
 }
 
 // PingLocations keeps the simple batch API used by existing callers and tests.
@@ -167,6 +170,8 @@ func PingLocationsWithRun(ctx context.Context, targets []Candidate, run PingRun)
 		}
 	}
 	var updateMu sync.Mutex
+	var countMu sync.Mutex
+	failed, answered := 0, false
 	next := make(chan int)
 	var wg sync.WaitGroup
 	for range min(pingParallel, len(targets)) {
@@ -180,6 +185,18 @@ func PingLocationsWithRun(ctx context.Context, targets []Candidate, run PingRun)
 					results[i].Error = pingErrorText(err)
 				} else {
 					results[i].PingMS = max(1, latency.Milliseconds())
+				}
+				if run.GiveUpAfter > 0 {
+					countMu.Lock()
+					if results[i].OK() {
+						answered = true
+					} else {
+						failed++
+					}
+					if !answered && failed >= run.GiveUpAfter {
+						cancel()
+					}
+					countMu.Unlock()
 				}
 				if run.OnUpdate != nil {
 					updateMu.Lock()
