@@ -588,3 +588,20 @@ func TestRememberedWarpRoutePrecedence(t *testing.T) {
 		})
 	}
 }
+
+
+func TestRememberedPlainMethodFallsBackToAutomaticOrder(t *testing.T) {
+	dir := t.TempDir()
+	networkID := strings.Repeat("a", 64)
+	operatorID := strings.Repeat("b", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: networkID}
+
+	d.rememberCurrentNetworkWarpWay("plain")
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "" {
+		t.Fatalf("remembered plain network method = %q, want automatic order", got)
+	}
+	d.rememberOperatorWarpSession(operatorID, "plain", warp.Info{}, true)
+	if got := d.rememberedOperatorWarpWay(operatorID); got != "" {
+		t.Fatalf("remembered plain operator method = %q, want automatic order", got)
+	}
+}
