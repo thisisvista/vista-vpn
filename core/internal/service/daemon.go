@@ -194,6 +194,7 @@ type Daemon struct {
 	networkIdentity   string
 	networkMemoryMu   sync.Mutex
 	warpChosen        atomic.Bool // WARP selected temporarily from the Servers page.
+	idleWarpHeld       atomic.Bool
 	restartDropIdleWarp atomic.Bool
 	pathWatch         pathWatch
 	// warpDirectRecovered remembers that Direct recovered while WARP carried traffic.
@@ -398,7 +399,9 @@ func (d *Daemon) superviseEngine() {
 		}
 		if d.isOff() {
 			if reusableWarp != nil {
+				d.idleWarpHeld.Store(true)
 				restart, keep := d.waitWhileOffWithWarp(reusableWarp)
+				d.idleWarpHeld.Store(false)
 				if !keep {
 					reusableWarp = nil
 				}
