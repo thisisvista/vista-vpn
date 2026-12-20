@@ -76,6 +76,10 @@ func (d *Daemon) Restart() {
 	}
 	d.warpChosen.Store(false)
 	stale := d.currentEngine()
+	if stale != nil {
+		// Arman's Restart discards the old WARP engine rather than reusing it.
+		d.restartDropWarp.Store(true)
+	}
 	proxy.ForgetEdgeFailures()
 	d.connect(stale)
 }
