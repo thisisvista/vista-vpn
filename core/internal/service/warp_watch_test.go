@@ -9,17 +9,17 @@ import (
 func TestUnreadyWarpRouteDoesNotBlameMozillaServer(t *testing.T) {
 	cases := []struct {
 		name string
-		present, running, ready bool
+		present, ready bool
 		want bool
 	}{
-		{name: "missing manager", present: false, running: false, ready: false, want: false},
-		{name: "stopped manager", present: true, running: false, ready: false, want: false},
-		{name: "reconnecting tunnel", present: true, running: true, ready: false, want: false},
-		{name: "healthy tunnel", present: true, running: true, ready: true, want: true},
+		{name: "missing manager", present: false, ready: false, want: false},
+		{name: "stopped manager", present: true, ready: false, want: false},
+		{name: "reconnecting tunnel", present: true, ready: false, want: false},
+		{name: "healthy tunnel", present: true, ready: true, want: true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := warpTunnelReadyForServerBlame(tc.present, tc.running, tc.ready); got != tc.want {
+			if got := warpTunnelReadyForServerBlame(tc.present, tc.ready); got != tc.want {
 				t.Fatalf("ready for server blame = %v, want %v", got, tc.want)
 			}
 		})
