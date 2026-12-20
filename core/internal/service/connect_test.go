@@ -232,3 +232,23 @@ func TestManualRestartDoesNotPreserveActiveWarp(t *testing.T) {
 		t.Fatal("shutdown must not preserve the WARP sidecar")
 	}
 }
+
+
+func TestRestartDuringStartupForcesFreshEngine(t *testing.T) {
+	d := newTestDaemon(t)
+	d.mu.Lock()
+	d.off = false
+	d.engine = nil
+	d.mu.Unlock()
+
+	d.Restart()
+	t.Cleanup(d.endConnect)
+	if !d.restartDropWarp.Load() {
+		t.Fatal("Restart during startup must discard any in-progress WARP engine")
+	}
+	select {
+	case <-d.restart:
+	default:
+		t.Fatal("Restart during startup did not wake the supervisor")
+	}
+}
