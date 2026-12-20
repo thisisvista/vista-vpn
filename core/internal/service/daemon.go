@@ -440,6 +440,7 @@ func (d *Daemon) superviseEngine() {
 			// The public IP is found again once the new engine connects.
 			d.exit = nil
 			d.mu.Unlock()
+			d.idleWarpHeld.Store(false)
 		}
 		d.warpProcessMu.Unlock()
 		if err == nil {
@@ -453,6 +454,10 @@ func (d *Daemon) superviseEngine() {
 			case <-d.stop:
 				stopping = true
 			}
+			// Serialize engine teardown with an off-proxy Ping. Publish the
+			// idle-sidecar flag before releasing the ownership lock so a Ping
+			// cannot slip into the gap between engine.stop and the idle hold.
+			d.warpProcessMu.Lock()
 			d.mu.Lock()
 			d.engine = nil
 			d.mu.Unlock()
@@ -462,6 +467,12 @@ func (d *Daemon) superviseEngine() {
 				current.Warp.Mode != config.WarpModeOff &&
 				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
 			reusableWarp = engine.stop(preserveWarp)
+			if d.isOff() && reusableWarp != nil {
+				d.idleWarpHeld.Store(true)
+			} else {
+				d.idleWarpHeld.Store(false)
+			}
+			d.warpProcessMu.Unlock()
 			d.noteEngineUsage(engine)
 			if stopping {
 				return
