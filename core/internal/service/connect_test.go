@@ -135,10 +135,10 @@ func TestConnectRetriesBeforePublishingFailure(t *testing.T) {
 	if view, _ := d.StatusView(); !view.ConnectPending || view.ConnectFailure != "" || !d.IsOn() {
 		t.Fatalf("the first failure must leave the connect pending: pending=%t failure=%q", view.ConnectPending, view.ConnectFailure)
 	}
-	waitForCondition(t, 8*time.Second, func() bool { return f.passes.Load() >= 3 })
+	waitForCondition(t, 8*time.Second, func() bool { return !d.IsOn() })
 	view, _ := d.StatusView()
-	if got := f.passes.Load(); got < 3 || !view.ConnectPending || view.ConnectFailure != "" || !d.IsOn() {
-		t.Fatalf("after transient retries: %d pass requests, pending=%t, failure=%q", got, view.ConnectPending, view.ConnectFailure)
+	if got := f.passes.Load(); got != connectWakeLimit || view.ConnectPending || view.ConnectFailure != proxy.FailureOther {
+		t.Fatalf("after bounded retries: %d pass requests, pending=%t, failure=%q", got, view.ConnectPending, view.ConnectFailure)
 	}
 }
 
