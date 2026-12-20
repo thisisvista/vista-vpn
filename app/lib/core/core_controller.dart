@@ -460,7 +460,7 @@ class CoreController extends ChangeNotifier {
     final test = lastTest;
     final at = test?.at;
     if (!onScreen || _measuringDelay || testing || switchingProxy) return;
-    if (at == null || !s.confirmedBy(test)) return;
+    if (test == null || at == null || !s.confirmedBy(test)) return;
     final now = DateTime.now();
     final age = now.difference(at);
     final minimumInterval = test.responseMs >= delayGoodMs
