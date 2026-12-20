@@ -517,6 +517,7 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		shortTunnel := m.shortTunnel
 		m.eventMu.Unlock()
 		m.mu.Unlock()
+		cutShort := false
 
 		if child == nil || processDone == nil {
 			select {
@@ -535,6 +536,7 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 			case <-shortTunnel:
 				// Match Arman's cut-short policy: three tunnel losses soon
 				// after readiness end this Aether process so Auto can rotate.
+				cutShort = true
 				_ = child.Kill()
 				<-processDone
 			}
@@ -566,6 +568,7 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 			// The child was intentionally rebound to a new physical network.
 		} else if !startedAt.IsZero() && lifetime >= 5*time.Minute {
 			attempt = 0
+			methodRotations = 0
 			m.shortTunnelCuts = 0
 		} else if cutShort && options.Way == "" {
 			if next := nextAutomaticWay(activeWay, options); next != "" {
@@ -585,7 +588,7 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 			// Keep the process-exit fallback for unexpected early child exits.
 			m.shortTunnelCuts++
 			if m.shortTunnelCuts >= 3 {
-				if next := nextAutomaticWay(m.activeWay, options); next != "" {
+				if next := nextAutomaticWay(activeWay, options); next != "" {
 					options.PreferredWay = next
 					logx.Warn("Aether: rotating automatic tunnel method after three short-lived process exits; next=%s", next)
 				}
