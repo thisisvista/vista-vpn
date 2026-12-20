@@ -94,14 +94,14 @@ func (d *Daemon) retryPingThroughWarp(ctx context.Context, engine *proxyEngine, 
 	defer cancel()
 	if err := d.waitWarpPrewarm(waitCtx, engine, ready); err != nil {
 		logx.Warn("WARP latency retry unavailable: %s", logx.Err(err))
-		return direct, time.Time{}
+		return direct, directAt
 	}
 	engine.warpMu.Lock()
 	manager := engine.warpManager
 	engine.warpMu.Unlock()
 	if manager == nil || !manager.Running() || !manager.TunnelReady() {
 		logx.Warn("WARP latency retry skipped because its tunnel is not ready")
-		return direct, time.Time{}
+		return direct, directAt
 	}
 	logx.Info("retrying location latency through WARP")
 	return d.measureLocations(ctx, token, codes, fresh, progress, manager.DialContext)
