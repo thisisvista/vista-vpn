@@ -76,7 +76,7 @@ func (d *Daemon) PingAllWithProgress(ctx context.Context, codes []string, fresh 
 		return nil, time.Time{}, err
 	}
 	results, at := d.measureLocations(ctx, token, codes, fresh, progress, dialer)
-	results, at = d.retryPingThroughWarp(ctx, engine, token, codes, fresh, progress, results, dialer != nil)
+	results, at = d.retryPingThroughWarp(ctx, engine, token, codes, fresh, progress, results, at, dialer != nil)
 	return results, at, nil
 }
 
@@ -84,9 +84,9 @@ func (d *Daemon) PingAllWithProgress(ctx context.Context, codes []string, fresh 
 // Direct cannot reach any Mozilla location, Automatic brings up Aether and
 // retries the list through its scoped tunnel. A prewarmed tunnel is not
 // treated as the active route until this explicit second pass.
-func (d *Daemon) retryPingThroughWarp(ctx context.Context, engine *proxyEngine, token string, codes []string, fresh bool, progress PingProgress, direct []proxy.LocationPing, alreadyWarp bool) ([]proxy.LocationPing, time.Time) {
+func (d *Daemon) retryPingThroughWarp(ctx context.Context, engine *proxyEngine, token string, codes []string, fresh bool, progress PingProgress, direct []proxy.LocationPing, directAt time.Time, alreadyWarp bool) ([]proxy.LocationPing, time.Time) {
 	if engine == nil || alreadyWarp || engine.warpOnly || engine.cfg.Warp.Mode != config.WarpModeFallback || pingHasAnswer(direct) {
-		return direct, time.Time{}
+		return direct, directAt
 	}
 	logx.Info("no location answered directly; preparing a WARP latency retry")
 	ready := d.prewarmWarp(engine)
@@ -375,8 +375,9 @@ func (d *Daemon) resolveFastestCountry(ctx context.Context, token string) string
 			logx.Warn("cannot measure the active WARP route: %s", logx.Err(routeErr))
 			return ""
 		}
-		results, _ = d.measureLocations(ctx, token, nil, false, PingProgress{}, dialer)
-		results, _ = d.retryPingThroughWarp(ctx, engine, token, nil, false, PingProgress{}, results, dialer != nil)
+		var measuredAt time.Time
+		results, measuredAt = d.measureLocations(ctx, token, nil, false, PingProgress{}, dialer)
+		results, _ = d.retryPingThroughWarp(ctx, engine, token, nil, false, PingProgress{}, results, measuredAt, dialer != nil)
 	}
 	best, ok := proxy.FastestLocation(results)
 	if !ok {
