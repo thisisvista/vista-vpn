@@ -29,6 +29,7 @@ import (
 var (
 	ErrAlreadyRunning = errors.New("WARP engine is already running")
 	ErrNotRunning     = errors.New("WARP engine is not running")
+	ErrTunnelNotReady = errors.New("WARP MASQUE data path is not ready")
 )
 
 const (
@@ -886,6 +887,9 @@ func (m *Manager) DialContext(ctx context.Context, network, address string) (net
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, fmt.Errorf("WARP SOCKS5 route supports TCP only, not %s", network)
 	}
+	if !m.TunnelReady() {
+		return nil, ErrTunnelNotReady
+	}
 	m.mu.Lock()
 	endpoint := m.endpoint
 	m.mu.Unlock()
@@ -900,7 +904,18 @@ func (m *Manager) DialContext(ctx context.Context, network, address string) (net
 	if !ok {
 		return nil, errors.New("WARP SOCKS5 dialer does not support context cancellation")
 	}
-	return contextDialer.DialContext(ctx, "tcp", address)
+	conn, err := contextDialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	// The tunnel can drop while the local SOCKS5 handshake is in flight.
+	// Never hand a newly opened upstream connection to callers after Aether
+	// has already announced that its MASQUE path is reconnecting.
+	if !m.TunnelReady() {
+		_ = conn.Close()
+		return nil, ErrTunnelNotReady
+	}
+	return conn, nil
 }
 
 func (m *Manager) validate() error {
