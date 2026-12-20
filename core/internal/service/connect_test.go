@@ -61,6 +61,7 @@ func TestConnectGivesUpWhenNoAttemptCompletes(t *testing.T) {
 	if got := connectFailure(t, d); got != "" {
 		t.Fatalf("the old failure remains after a new connect: %q", got)
 	}
+	d.endConnect()
 }
 
 // An offline phone also gets a bounded attempt, with a specific no-network reason.
