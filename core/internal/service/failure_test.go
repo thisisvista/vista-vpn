@@ -182,21 +182,20 @@ func TestWarpStartupFailureDoesNotHideMozillaFailures(t *testing.T) {
 		attempted bool
 		code string
 		startErr error
-		managerRunning bool
 		tunnelReady bool
 		want bool
 	}{
 		{name: "not attempted", code: proxy.FailureOther, want: false},
 		{name: "Aether startup error", attempted: true, code: proxy.FailureOther, startErr: errors.New("Aether failed"), want: true},
 		{name: "Aether process missing", attempted: true, code: proxy.FailureUnreachable, want: true},
-		{name: "MASQUE tunnel not ready", attempted: true, code: proxy.FailureNoNetwork, managerRunning: true, want: true},
-		{name: "healthy WARP but Mozilla failed", attempted: true, code: proxy.FailureOther, managerRunning: true, tunnelReady: true, want: false},
+		{name: "MASQUE tunnel not ready", attempted: true, code: proxy.FailureNoNetwork, tunnelReady: false, want: true},
+		{name: "healthy WARP but Mozilla failed", attempted: true, code: proxy.FailureOther, tunnelReady: true, want: false},
 		{name: "quota remains a quota when WARP startup failed", attempted: true, code: proxy.FailureQuota, startErr: errors.New("Aether failed"), want: false},
 		{name: "sign-in remains a sign-in error when WARP is unavailable", attempted: true, code: proxy.FailureSignIn, managerRunning: false, want: false},
 		{name: "server refusal remains a server refusal", attempted: true, code: proxy.FailureRefused, startErr: errors.New("Aether failed"), want: false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := warpStartupFailure(test.attempted, test.code, test.startErr, test.managerRunning, test.tunnelReady); got != test.want {
+			if got := warpStartupFailure(test.attempted, test.code, test.startErr, test.tunnelReady); got != test.want {
 				t.Fatalf("warpStartupFailure()=%t, want %t", got, test.want)
 			}
 		})
