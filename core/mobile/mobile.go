@@ -180,6 +180,17 @@ func Connect() {
 	}
 }
 
+// Restart drops the current engine and starts a fresh connection attempt.
+// It is used by the Android notification when the connection appears stuck.
+func Restart() {
+	mu.Lock()
+	d := running
+	mu.Unlock()
+	if d != nil {
+		d.Restart()
+	}
+}
+
 // IsOn reports whether the proxy is on; false once the core gave up a
 // connect, which the app then turns off with its VPN.
 func IsOn() bool {
