@@ -87,7 +87,7 @@ func TestConnectKeepsGoingWhileWarpSearches(t *testing.T) {
 	attempt, engine := d.connectAttempt, d.engine
 	d.mu.Unlock()
 	for range 3 {
-		d.noteConnectFailure(engine, attempt, proxy.FailureWarp, false)
+		d.noteConnectFailure(engine, attempt, failureWarp, false)
 	}
 	if !d.IsOn() {
 		t.Fatal("WARP failures ended the explicit connect")
