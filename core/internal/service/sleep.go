@@ -220,6 +220,9 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	}
 	if err != nil {
 		code := failureCode(err)
+		if e.warpAttempted.Load() {
+			code = failureWarp
+		}
 		now := time.Now()
 		e.idle.mu.Lock()
 		e.idle.wakeFailures++
@@ -247,6 +250,7 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	if !d.runController(e, controller) {
 		return errProxyNotRunning
 	}
+	e.warpAttempted.Store(false)
 	d.markConnected(e, attempt)
 	if !first {
 		logx.Info("proxy woke up for a connection account=%s took=%s", logx.Email(d.pool.ActiveName()), time.Since(started).Round(time.Millisecond))
