@@ -628,6 +628,10 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		methodChanged := false
 		if networkRestart {
 			// The child was intentionally rebound to a new physical network.
+			// Short-tunnel and method-rotation history belongs to the old path;
+			// do not carry it into the new network's independent attempt cycle.
+			methodRotations = 0
+			m.shortTunnelCuts = 0
 		} else if !startedAt.IsZero() && lifetime >= 5*time.Minute {
 			attempt = 0
 			methodRotations = 0
