@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/netcheck"
 	"github.com/thisisvista/vista-vpn/core/internal/netstate"
+	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
 func connectFailure(t *testing.T, d *Daemon) string {
@@ -19,34 +21,58 @@ func connectFailure(t *testing.T, d *Daemon) string {
 	return view.ConnectFailure
 }
 
-// A temporary upstream failure does not turn an explicit connect off.
-func TestConnectRemainsPendingAfterTransientFailures(t *testing.T) {
-	netstate.Report(true)
-	d := newTestDaemon(t) // no supervisor, so no wake can complete
-	d.Connect()
-	time.Sleep(3 * connectPoll)
-	if !d.IsOn() || !d.ConnectPending() {
-		t.Fatalf("connect ended after transient failure: on=%t pending=%t failure=%q", d.IsOn(), d.ConnectPending(), connectFailure(t, d))
-	}
-	if got := connectFailure(t, d); got != "" {
-		t.Fatalf("unexpected failure reason %q", got)
+func shortConnectWindows(t *testing.T) {
+	t.Helper()
+	oldNormal, oldFallback, oldWarpOnly := connectWindow, connectWindowWarp, connectWindowWarpOnly
+	connectWindow, connectWindowWarp, connectWindowWarpOnly = 150*time.Millisecond, 150*time.Millisecond, 150*time.Millisecond
+	t.Cleanup(func() {
+		connectWindow, connectWindowWarp, connectWindowWarpOnly = oldNormal, oldFallback, oldWarpOnly
+	})
+}
+
+// The explicit-connect deadline follows Arman's mode-specific policy.
+func TestExplicitConnectWindowMatchesArman(t *testing.T) {
+	for _, test := range []struct {
+		mode string
+		want time.Duration
+	}{
+		{config.WarpModeOff, time.Minute},
+		{config.WarpModeFallback, 3 * time.Minute},
+		{config.WarpModeAlways, 10 * time.Minute},
+		{config.WarpModeOnly, 10 * time.Minute},
+	} {
+		if got := explicitConnectWindow(test.mode); got != test.want {
+			t.Errorf("mode %q window=%s, want %s", test.mode, got, test.want)
+		}
 	}
 }
 
-// An offline phone keeps the explicit connect pending until the network returns.
-func TestConnectWaitsIndefinitelyWhileOffline(t *testing.T) {
+// A connect that never reaches Mozilla is given up within the selected window.
+func TestConnectGivesUpWhenNoAttemptCompletes(t *testing.T) {
+	netstate.Report(true)
+	shortConnectWindows(t)
+	d := newTestDaemon(t) // no supervisor, so no wake can complete
+	d.Connect()
+	waitForCondition(t, time.Second, func() bool { return !d.IsOn() })
+	if got := connectFailure(t, d); got != proxy.FailureOther {
+		t.Fatalf("reason %q, want %q", got, proxy.FailureOther)
+	}
+	d.Connect()
+	if got := connectFailure(t, d); got != "" {
+		t.Fatalf("the old failure remains after a new connect: %q", got)
+	}
+}
+
+// An offline phone also gets a bounded attempt, with a specific no-network reason.
+func TestConnectGivesUpWhenOffline(t *testing.T) {
 	netstate.Report(false)
 	t.Cleanup(func() { netstate.Report(true) })
+	shortConnectWindows(t)
 	d := newTestDaemon(t)
 	d.Connect()
-	time.Sleep(3 * connectPoll)
-	if !d.IsOn() || !d.ConnectPending() {
-		t.Fatalf("offline connect ended: on=%t pending=%t failure=%q", d.IsOn(), d.ConnectPending(), connectFailure(t, d))
-	}
-	netstate.Report(true)
-	time.Sleep(3 * connectPoll)
-	if !d.IsOn() || !d.ConnectPending() {
-		t.Fatalf("connect ended after network returned without upstream: on=%t pending=%t failure=%q", d.IsOn(), d.ConnectPending(), connectFailure(t, d))
+	waitForCondition(t, time.Second, func() bool { return !d.IsOn() })
+	if got := connectFailure(t, d); got != proxy.FailureNoNetwork {
+		t.Fatalf("reason %q, want %q", got, proxy.FailureNoNetwork)
 	}
 }
 
