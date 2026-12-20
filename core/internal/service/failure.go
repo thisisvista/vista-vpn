@@ -11,6 +11,10 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/resolver"
 )
 
+// failureWarp is a service-level failure class: the WARP route itself failed.
+// It is deliberately separate from Mozilla's proxy failure codes.
+const failureWarp = "warp"
+
 // failureCode is proxy.FailureCode for err, made sure for failures that may
 // be this device's own: no route or name (no_network), no answer
 // (unreachable), or anything unknown (other). The internet is then checked
