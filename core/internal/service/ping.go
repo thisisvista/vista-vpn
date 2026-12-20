@@ -139,7 +139,7 @@ func (d *Daemon) measureOff(ctx context.Context, token string, codes []string, f
 	if cfg.Warp.Mode != config.WarpModeFallback || d.aetherBinaryPath == "" {
 		return d.measureLocations(ctx, token, codes, fresh, progress, nil, 0)
 	}
-	if d.networkNeedsWarp() {
+	if shouldTryOffPingWarp(cfg.Warp.Mode, d.networkNeedsWarp(), false, d.aetherBinaryPath != "") {
 		if results, at, ok := d.measureOffViaWarp(ctx, cfg, token, codes, fresh, progress); ok {
 			return results, at
 		}
@@ -148,10 +148,17 @@ func (d *Daemon) measureOff(ctx context.Context, token string, codes []string, f
 	if ctx.Err() != nil || pingHasAnswer(direct) {
 		return direct, at
 	}
+	if !shouldTryOffPingWarp(cfg.Warp.Mode, false, true, d.aetherBinaryPath != "") {
+		return direct, at
+	}
 	if results, warpAt, ok := d.measureOffViaWarp(ctx, cfg, token, codes, fresh, progress); ok {
 		return results, warpAt
 	}
 	return direct, at
+}
+
+func shouldTryOffPingWarp(mode string, rememberedNeed, directFailed, aetherAvailable bool) bool {
+	return mode == config.WarpModeFallback && aetherAvailable && (rememberedNeed || directFailed)
 }
 
 // measureOffViaWarp starts a short-lived WARP manager for an off-proxy ping.
