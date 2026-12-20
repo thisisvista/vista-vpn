@@ -200,8 +200,8 @@ func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, opera
 	manager.SetNetworkAvailable(netstate.Connected())
 	options := warpOptions(cfg.Warp, upstreamURL)
 	options.StartupTimeout = 45 * time.Second
+	options.OperatorKey = operatorKey
 	if options.Way == "" {
-		options.OperatorKey = operatorKey
 		options.PreferredWay = d.rememberedCurrentNetworkWarpWay()
 		if options.PreferredWay == "" {
 			options.PreferredWay = d.rememberedOperatorWarpWay(operatorKey)
