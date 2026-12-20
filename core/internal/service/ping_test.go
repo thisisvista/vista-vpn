@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
@@ -224,5 +225,19 @@ func TestWarpAllowedMatchesArmanEligibility(t *testing.T) {
 	d.aetherBinaryPath = ""
 	if d.warpAllowed(config.Config{}) {
 		t.Fatal("WARP must be unavailable when Aether is not bundled")
+	}
+}
+
+
+func TestCancelOffWarpPingCancelsActiveMeasurement(t *testing.T) {
+	d := newTestDaemon(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	d.offWarpPingMu.Lock()
+	d.offWarpPingCancel = cancel
+	d.offWarpPingMu.Unlock()
+
+	d.cancelOffWarpPing()
+	if ctx.Err() == nil {
+		t.Fatal("active off-proxy WARP Ping was not cancelled")
 	}
 }
