@@ -460,9 +460,13 @@ class CoreController extends ChangeNotifier {
     if (!onScreen || _measuringDelay || testing || switchingProxy) return;
     if (at == null || !s.confirmedBy(test)) return;
     final age = DateTime.now().difference(at);
+    // A passing test confirms the route only at that moment. Keep checking
+    // the real HTTPS data path while the home screen is visible, even when
+    // latency is already good; otherwise a stale success can look connected
+    // indefinitely after the upstream stops carrying traffic.
     final due = test!.responseMs >= delayGoodMs
         ? age >= _highDelayAgain
-        : looked && age >= _oldDelay;
+        : age >= _healthCheckAgain || (looked && age >= _oldDelay);
     if (!due) return;
     _measuringDelay = true;
     unawaited(_measureDelay());
@@ -482,6 +486,7 @@ class CoreController extends ChangeNotifier {
   bool _measuringDelay = false;
   static const _highDelayAgain = Duration(seconds: 10);
   static const _oldDelay = Duration(minutes: 1);
+  static const _healthCheckAgain = Duration(minutes: 1);
 
   CoreApi _require() {
     final api = _api;
