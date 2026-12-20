@@ -227,6 +227,10 @@ func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, opera
 	if ctx.Err() != nil || !d.warpAllowed(cfg) || !d.canStartOffWarpPing() {
 		return nil, time.Time{}, false
 	}
+	// A background registration can outlive the Mozilla session that started
+	// it. Cancel and join that helper before another Aether process touches the
+	// same identity/config files.
+	d.stopWarpProvision()
 	// The five-minute idle hold may still own the normal Aether manager while
 	// the VPN is off. Do not start a second process against the same private
 	// data directory (identity and gateway/config files). Ask the supervisor
