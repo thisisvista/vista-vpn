@@ -71,13 +71,14 @@ func (d *Daemon) Restart() {
 	// If the proxy is already off, its supervisor may be holding a ready
 	// WARP sidecar for the idle grace period. A manual Restart must discard
 	// that sidecar too, just as Arman does.
-	if d.idleWarpHeld.Load() {
+	stale := d.currentEngine()
+	// Discard the active engine, or the reusable idle/prewarming sidecar when
+	// there is no published engine yet. This also covers Restart during startup.
+	if stale != nil {
+		d.restartDropWarp.Store(true)
+	} else {
 		d.restartDropIdleWarp.Store(true)
 	}
-	stale := d.currentEngine()
-	// A manual Restart always asks the supervisor for a fresh engine, even
-	// while the first engine is still starting and currentEngine is nil.
-	d.restartDropWarp.Store(true)
 	proxy.ForgetEdgeFailures()
 	d.connect(stale)
 }
@@ -96,7 +97,7 @@ func (d *Daemon) connect(stale *proxyEngine) {
 	wasOff := d.off
 	d.off = false
 	d.mu.Unlock()
-	if wasOff || stale != nil || d.restartDropWarp.Load() {
+	if wasOff || stale != nil || d.restartDropWarp.Load() || d.restartDropIdleWarp.Load() {
 		if wasOff {
 			logx.Info("proxy turned on=true")
 		}
