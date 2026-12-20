@@ -193,6 +193,10 @@ type Daemon struct {
 	networkIdentityMu sync.RWMutex
 	networkIdentity   string
 	networkMemoryMu   sync.Mutex
+	operatorCacheMu sync.Mutex
+	operatorCacheNetwork string
+	operatorCacheKey string
+	operatorCacheCountry string
 	// warpProcessMu serializes temporary off-proxy WARP pings against the
 	// supervisor's transition from an off state to a live proxy engine.
 	warpProcessMu sync.Mutex
