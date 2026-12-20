@@ -136,7 +136,7 @@ func pingIsWarpOnly(mode string, temporarilyChosen, engineOnly bool) bool {
 // A network with a recent WARP-required history starts with WARP instead.
 func (d *Daemon) measureOff(ctx context.Context, token string, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time) {
 	cfg := d.config()
-	if cfg.Warp.Mode != config.WarpModeFallback || d.aetherBinaryPath == "" {
+	if (cfg.Warp.Mode != config.WarpModeFallback && cfg.Warp.Mode != config.WarpModeAlways) || d.aetherBinaryPath == "" {
 		return d.measureLocations(ctx, token, codes, fresh, progress, nil, 0)
 	}
 	operatorKey, operatorErr := detectNetworkOperatorKey(ctx)
@@ -163,7 +163,17 @@ func (d *Daemon) measureOff(ctx context.Context, token string, codes []string, f
 }
 
 func shouldTryOffPingWarp(mode string, rememberedNeed, directFailed, aetherAvailable bool) bool {
-	return mode == config.WarpModeFallback && aetherAvailable && (rememberedNeed || directFailed)
+	if !aetherAvailable {
+		return false
+	}
+	switch mode {
+	case config.WarpModeAlways:
+		return true
+	case config.WarpModeFallback:
+		return rememberedNeed || directFailed
+	default:
+		return false
+	}
 }
 
 // measureOffViaWarp starts a short-lived WARP manager for an off-proxy ping.
