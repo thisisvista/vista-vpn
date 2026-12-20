@@ -77,6 +77,29 @@ func TestConnectGivesUpWhenOffline(t *testing.T) {
 	}
 }
 
+// WARP gateway searches and lost-tunnel recoveries do not consume the
+// limited Guardian/Direct wake retries; two other failed wakes end Connect.
+func TestConnectKeepsGoingWhileWarpSearches(t *testing.T) {
+	netstate.Report(true)
+	d := newTestDaemon(t)
+	d.Connect()
+	d.mu.Lock()
+	attempt, engine := d.connectAttempt, d.engine
+	d.mu.Unlock()
+	for range 3 {
+		d.noteConnectFailure(engine, attempt, proxy.FailureWarp, false)
+	}
+	if !d.IsOn() {
+		t.Fatal("WARP failures ended the explicit connect")
+	}
+	for range connectWakeLimit {
+		d.noteConnectFailure(engine, attempt, proxy.FailureOther, false)
+	}
+	if d.IsOn() || d.ConnectPending() {
+		t.Fatalf("non-WARP failures did not end connect: on=%t pending=%t", d.IsOn(), d.ConnectPending())
+	}
+}
+
 // One connection to Mozilla is enough; the proxy stays on after.
 func TestConnectThatReachedMozillaStaysOn(t *testing.T) {
 	d, f := runLazyDaemon(t)
