@@ -44,6 +44,19 @@ func TestSetLocationEndpoint(t *testing.T) {
 	}
 }
 
+func TestPingRouteKeySeparatesDirectAndWarp(t *testing.T) {
+	const network = "wifi-fingerprint"
+	if got := pingRouteKey(network, false); got != network {
+		t.Fatalf("Direct route key = %q, want %q", got, network)
+	}
+	if got := pingRouteKey(network, true); got != network+" via WARP" {
+		t.Fatalf("WARP route key = %q", got)
+	}
+	if pingRouteKey(network, false) == pingRouteKey(network, true) {
+		t.Fatal("Direct and WARP measurements must not share the slow-location cache")
+	}
+}
+
 func TestPingSkipActive(t *testing.T) {
 	now := time.Now()
 	until := now.Add(time.Minute)
