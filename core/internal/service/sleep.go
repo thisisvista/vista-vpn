@@ -223,9 +223,11 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		e.warpMu.Lock()
 		startErr, manager := e.warpStartErr, e.warpManager
 		e.warpMu.Unlock()
-		managerRunning := manager != nil && manager.Running()
+		// Running() takes the manager mutex, which Start holds for its full
+		// readiness wait. Never call it on this error path: a slow Aether
+		// prewarm must not block Direct failure handling or the Connect deadline.
 		tunnelReady := manager != nil && manager.TunnelReady()
-		if warpStartupFailure(e.warpAttempted.Load(), code, startErr, managerRunning, tunnelReady) {
+		if warpStartupFailure(e.warpAttempted.Load(), code, startErr, tunnelReady) {
 			code = failureWarp
 		}
 		now := time.Now()
