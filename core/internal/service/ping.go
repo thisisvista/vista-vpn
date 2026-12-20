@@ -139,8 +139,13 @@ func (d *Daemon) measureOff(ctx context.Context, token string, codes []string, f
 	if cfg.Warp.Mode != config.WarpModeFallback || d.aetherBinaryPath == "" {
 		return d.measureLocations(ctx, token, codes, fresh, progress, nil, 0)
 	}
-	if shouldTryOffPingWarp(cfg.Warp.Mode, d.networkNeedsWarp(), false, d.aetherBinaryPath != "") {
-		if results, at, ok := d.measureOffViaWarp(ctx, cfg, token, codes, fresh, progress); ok {
+	operatorKey, operatorErr := detectNetworkOperatorKey(ctx)
+	if operatorErr != nil {
+		logx.Debug("WARP ping: operator memory lookup unavailable: %s", logx.Err(operatorErr))
+	}
+	rememberedNeed := d.networkNeedsWarp() || d.operatorNeedsWarp(operatorKey)
+	if shouldTryOffPingWarp(cfg.Warp.Mode, rememberedNeed, false, d.aetherBinaryPath != "") {
+		if results, at, ok := d.measureOffViaWarp(ctx, cfg, operatorKey, token, codes, fresh, progress); ok {
 			return results, at
 		}
 	}
@@ -151,7 +156,7 @@ func (d *Daemon) measureOff(ctx context.Context, token string, codes []string, f
 	if !shouldTryOffPingWarp(cfg.Warp.Mode, false, true, d.aetherBinaryPath != "") {
 		return direct, at
 	}
-	if results, warpAt, ok := d.measureOffViaWarp(ctx, cfg, token, codes, fresh, progress); ok {
+	if results, warpAt, ok := d.measureOffViaWarp(ctx, cfg, operatorKey, token, codes, fresh, progress); ok {
 		return results, warpAt
 	}
 	return direct, at
@@ -164,7 +169,7 @@ func shouldTryOffPingWarp(mode string, rememberedNeed, directFailed, aetherAvail
 // measureOffViaWarp starts a short-lived WARP manager for an off-proxy ping.
 // It does not create a Mozilla proxy engine or change the app's connected
 // state. The sidecar is stopped as soon as the measurement finishes.
-func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, token string, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time, bool) {
+func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, operatorKey, token string, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time, bool) {
 	if ctx.Err() != nil || d.aetherBinaryPath == "" {
 		return nil, time.Time{}, false
 	}
@@ -186,10 +191,22 @@ func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, token
 	options := warpOptions(cfg.Warp, upstreamURL)
 	options.StartupTimeout = 45 * time.Second
 	if options.Way == "" {
+		options.OperatorKey = operatorKey
 		options.PreferredWay = d.rememberedCurrentNetworkWarpWay()
-		options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
+		if options.PreferredWay == "" {
+			options.PreferredWay = d.rememberedOperatorWarpWay(operatorKey)
+		}
+		options.PreferredGateways = mergePreferredWarpGateways(
+			d.rememberedCurrentNetworkWarpGateways(),
+			d.rememberedOperatorWarpGateways(operatorKey),
+		)
 		options.PreferredProfile, options.PreferredCarrier = d.rememberedCurrentNetworkWarpGatewayProfile()
-		options.OperatorKey, _ = detectNetworkOperatorKey(ctx)
+		if options.PreferredProfile == "" && options.PreferredCarrier == "" {
+			options.PreferredProfile, options.PreferredCarrier = d.rememberedOperatorWarpGatewayProfile(operatorKey)
+		}
+		if options.SNI == "" {
+			options.PreferredSNI = d.rememberedOperatorSNI(operatorKey)
+		}
 	}
 	options.OnGatewayCheck = func(answered, silent []string) {
 		d.recordCurrentNetworkWarpGatewayCheck(answered, silent)
