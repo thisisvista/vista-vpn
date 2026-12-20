@@ -47,6 +47,41 @@ func TestExplicitConnectWindowMatchesArman(t *testing.T) {
 	}
 }
 
+// Restart must wait for a fresh engine: the old engine cannot complete
+// the attempt or consume its retry budget while the supervisor replaces it.
+func TestRestartWaitsForFreshEngine(t *testing.T) {
+	d := newTestDaemon(t)
+	stale := &proxyEngine{}
+	d.mu.Lock()
+	d.engine = stale
+	d.off = false
+	d.mu.Unlock()
+
+	d.Restart()
+	t.Cleanup(d.endConnect)
+
+	d.mu.Lock()
+	attempt := d.connectAttempt
+	d.mu.Unlock()
+	if attempt == nil || attempt.stale != stale {
+		t.Fatal("Restart did not retain the engine it is replacing")
+	}
+	select {
+	case <-d.restart:
+	default:
+		t.Fatal("Restart did not wake the engine supervisor")
+	}
+
+	d.markConnected(stale, attempt)
+	d.noteConnectFailure(stale, attempt, proxy.FailureOther, false)
+	d.mu.Lock()
+	pending, failures := d.connectAttempt == attempt, attempt.failures
+	d.mu.Unlock()
+	if !pending || failures != 0 {
+		t.Fatalf("stale engine affected restarted attempt: pending=%t failures=%d", pending, failures)
+	}
+}
+
 // A connect that never reaches Mozilla is given up within the selected window.
 func TestConnectGivesUpWhenNoAttemptCompletes(t *testing.T) {
 	netstate.Report(true)
