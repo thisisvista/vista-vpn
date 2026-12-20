@@ -192,7 +192,7 @@ func TestWarpStartupFailureDoesNotHideMozillaFailures(t *testing.T) {
 		{name: "Aether process missing", attempted: true, code: proxy.FailureUnreachable, startErr: errors.New("Aether process unavailable"), want: true},
 		{name: "prewarm still pending", attempted: true, code: proxy.FailureUnreachable, managerPresent: true, want: false},
 		{name: "completed prewarm without a tunnel", attempted: true, code: proxy.FailureOther, managerPresent: true, startupComplete: true, tunnelReady: false, want: true},
-		{name: "MASQUE tunnel not ready", attempted: true, code: proxy.FailureNoNetwork, tunnelReady: false, want: true},
+		{name: "MASQUE tunnel not ready", attempted: true, code: proxy.FailureNoNetwork, managerPresent: true, startupComplete: true, tunnelReady: false, want: true},
 		{name: "healthy WARP but Mozilla failed", attempted: true, code: proxy.FailureOther, managerPresent: true, startupComplete: true, tunnelReady: true, want: false},
 		{name: "no WARP manager and no startup error", attempted: true, code: proxy.FailureOther, want: false},
 		{name: "quota remains a quota when WARP startup failed", attempted: true, code: proxy.FailureQuota, startErr: errors.New("Aether failed"), want: false},
