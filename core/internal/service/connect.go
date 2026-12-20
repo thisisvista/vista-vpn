@@ -93,7 +93,7 @@ func (d *Daemon) markConnected(engine *proxyEngine, attempt *connectAttempt) {
 		return
 	}
 	d.mu.Lock()
-	if d.connectAttempt == attempt && d.engine == engine && engine != attempt.stale && !d.off {
+	if attempt != nil && d.connectAttempt == attempt && d.engine == engine && engine != attempt.stale && !d.off {
 		d.endConnectLocked()
 	}
 	d.mu.Unlock()
