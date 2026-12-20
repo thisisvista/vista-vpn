@@ -183,6 +183,26 @@ func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, opera
 	if ctx.Err() != nil || d.aetherBinaryPath == "" {
 		return nil, time.Time{}, false
 	}
+	// The five-minute idle hold may still own the normal Aether manager while
+	// the VPN is off. Do not start a second process against the same private
+	// data directory (identity and gateway/config files). Ask the supervisor
+	// to drop that sidecar and wait until ownership has been released.
+	if d.idleWarpHeld.Load() {
+		logx.Info("WARP ping: releasing the idle WARP sidecar before temporary ping")
+		d.restartDropIdleWarp.Store(true)
+		d.RequestRestart()
+		ticker := time.NewTicker(50 * time.Millisecond)
+		defer ticker.Stop()
+		for d.idleWarpHeld.Load() {
+			select {
+			case <-ctx.Done():
+				return nil, time.Time{}, false
+			case <-d.stop:
+				return nil, time.Time{}, false
+			case <-ticker.C:
+			}
+		}
+	}
 	upstreamURL, err := aetherUpstreamURL(cfg.Network)
 	if err != nil {
 		logx.Warn("WARP latency retry cannot use the configured upstream: %s", logx.Err(err))
