@@ -93,19 +93,31 @@ func (p *AccountPool) ActiveName() string {
 // outage, region refusal) are returned without trying other accounts. An
 // account set aside at the switch threshold goes on with the pass it
 // supplied when no other account supplies one after all.
-// AcquirePassPreferred tries the supplied route first when prefer is true,
-// then falls back to the ordinary control-plane route. The account-pool
-// selection and retry policy remain shared by both attempts.
-func (p *AccountPool) AcquirePassPreferred(ctx context.Context, endpoint string, transport http.RoundTripper, prefer bool) (*runtimeAuth, *guardian.ProxyPassInfo, bool, error) {
+// AcquirePassForMode applies the route policy selected by the connection
+// mode. A required route (WARP Always) must not silently fall back to Direct;
+// a preferred route (remembered Automatic) may fall back when it is unavailable.
+func (p *AccountPool) AcquirePassForMode(ctx context.Context, endpoint string, transport http.RoundTripper, prefer, require bool) (*runtimeAuth, *guardian.ProxyPassInfo, bool, error) {
 	if prefer && transport != nil {
 		auth, pass, err := p.AcquirePassWithTransport(ctx, endpoint, transport)
 		if err == nil {
 			return auth, pass, true, nil
 		}
+		if require {
+			return nil, nil, true, err
+		}
 		logx.Warn("preferred Guardian route failed; retrying with the default route err=%s", logx.Err(err))
+	}
+	if require {
+		return nil, nil, true, errors.New("required Guardian route is unavailable")
 	}
 	auth, pass, err := p.AcquirePass(ctx, endpoint)
 	return auth, pass, false, err
+}
+
+// AcquirePassPreferred tries the supplied route first when prefer is true,
+// then falls back to the ordinary control-plane route.
+func (p *AccountPool) AcquirePassPreferred(ctx context.Context, endpoint string, transport http.RoundTripper, prefer bool) (*runtimeAuth, *guardian.ProxyPassInfo, bool, error) {
+	return p.AcquirePassForMode(ctx, endpoint, transport, prefer, false)
 }
 
 func (p *AccountPool) AcquirePass(ctx context.Context, endpoint string) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
