@@ -162,6 +162,13 @@ func (d *Daemon) measureOff(ctx context.Context, token string, codes []string, f
 	return direct, at
 }
 
+// canStartOffWarpPing is checked while warpProcessMu is held. A Ping that
+// observed engine=nil before Connect must not start a sidecar after the
+// supervisor has published the new engine.
+func (d *Daemon) canStartOffWarpPing() bool {
+	return d.isOff() && d.currentEngine() == nil
+}
+
 func shouldTryOffPingWarp(mode string, rememberedNeed, directFailed, aetherAvailable bool) bool {
 	if !aetherAvailable {
 		return false
@@ -185,7 +192,7 @@ func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, opera
 	// published the new engine; recheck after taking the lock.
 	d.warpProcessMu.Lock()
 	defer d.warpProcessMu.Unlock()
-	if ctx.Err() != nil || d.aetherBinaryPath == "" || !d.isOff() || d.currentEngine() != nil {
+	if ctx.Err() != nil || d.aetherBinaryPath == "" || !d.canStartOffWarpPing() {
 		return nil, time.Time{}, false
 	}
 	// The five-minute idle hold may still own the normal Aether manager while
