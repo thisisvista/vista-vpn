@@ -44,9 +44,24 @@ type connectAttempt struct {
 
 // Connect turns the proxy on and retries within the mode's bounded window,
 // unless it succeeds or the user cancels it.
-func (d *Daemon) Connect() {
+func (d *Daemon) Connect() { d.connect(nil) }
+
+// Restart drops the current engine and starts a fresh connection attempt.
+// The stale engine cannot satisfy the new attempt while the supervisor is
+// replacing it. This mirrors Arman's notification Restart behavior.
+func (d *Daemon) Restart() {
+	logx.Info("the connection restarts from a fresh engine, as requested")
+	d.endAutoConnect()
+	stale := d.currentEngine()
+	proxy.ForgetEdgeFailures()
+	d.connect(stale)
+}
+
+// connect starts an explicit attempt. When stale is non-nil, it is the engine
+// that Restart is replacing and must not complete the new connection.
+func (d *Daemon) connect(stale *proxyEngine) {
 	ctx, cancel := context.WithTimeout(context.Background(), explicitConnectWindow(d.config().Warp.Mode))
-	attempt := &connectAttempt{ctx: ctx, cancel: cancel}
+	attempt := &connectAttempt{ctx: ctx, cancel: cancel, stale: stale}
 	d.mu.Lock()
 	d.endConnectLocked()
 	d.autoConnect = nil
@@ -55,7 +70,7 @@ func (d *Daemon) Connect() {
 	wasOff := d.off
 	d.off = false
 	d.mu.Unlock()
-	if wasOff {
+	if wasOff || stale != nil {
 		logx.Info("proxy turned on=true")
 		d.RequestRestart()
 	}
