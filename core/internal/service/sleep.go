@@ -227,7 +227,7 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		// readiness wait. Never call it on this error path: a slow Aether
 		// prewarm must not block Direct failure handling or the Connect deadline.
 		tunnelReady := manager != nil && manager.TunnelReady()
-		if warpStartupFailure(e.warpAttempted.Load(), code, startErr, tunnelReady) {
+		if warpStartupFailure(e.warpAttempted.Load(), code, startErr, manager != nil, tunnelReady) {
 			code = failureWarp
 		}
 		now := time.Now()
