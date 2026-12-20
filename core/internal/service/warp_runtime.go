@@ -134,6 +134,7 @@ func (d *Daemon) beginWarpStartup(e *proxyEngine, parent context.Context) (conte
 // dial destinations through WARP directly. UDP is routed separately by the
 // RoutedOpener through Aether's SOCKS5 UDP association. No Mozilla pass is used.
 func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
+	e.warpAttempted.Store(true)
 	if d.aetherBinaryPath == "" {
 		return nil, errors.New("WARP-only mode requires the packaged Aether engine")
 	}
