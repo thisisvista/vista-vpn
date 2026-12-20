@@ -57,8 +57,11 @@ func (w *pathWatch) noteDirectFailure(now time.Time) bool {
 }
 // warpTunnelReadyForServerBlame reports whether a failed Mozilla session can
 // be counted against its server while the request route is scoped through WARP.
-func warpTunnelReadyForServerBlame(managerPresent, running, tunnelReady bool) bool {
-	return managerPresent && running && tunnelReady
+// TunnelReady is atomic and is cleared as soon as the tunnel drops. Avoid
+// Manager.Running here: Start holds the manager mutex while waiting for a
+// replacement tunnel, and request failure handling must not block on it.
+func warpTunnelReadyForServerBlame(managerPresent, tunnelReady bool) bool {
+	return managerPresent && tunnelReady
 }
 
 // blameServer prevents server failover from penalizing Mozilla when the active network path failed.
@@ -70,14 +73,14 @@ func (d *Daemon) blameServer(err error) bool {
 	viaWarp := controller != nil && controller.UsesScopedUpstream()
 	if !viaWarp && mode == config.WarpModeAlways {
 		engine.warpMu.Lock(); manager := engine.warpManager; engine.warpMu.Unlock()
-		viaWarp = manager != nil && manager.Running() && manager.TunnelReady()
+		viaWarp = manager != nil && manager.TunnelReady()
 	}
 	if !viaWarp && (mode != config.WarpModeFallback || d.aetherBinaryPath == "") { return true }
 	if viaWarp {
 		engine.warpMu.Lock()
 		manager := engine.warpManager
 		engine.warpMu.Unlock()
-		if !warpTunnelReadyForServerBlame(manager != nil, manager != nil && manager.Running(), manager != nil && manager.TunnelReady()) {
+		if !warpTunnelReadyForServerBlame(manager != nil, manager != nil && manager.TunnelReady()) {
 			// A failure from a scoped WARP route while Aether is reconnecting
 			// is not evidence against the Mozilla server. Do not accumulate
 			// server strikes during this known-unready interval.
