@@ -50,7 +50,7 @@ func (d *Daemon) PingAll(ctx context.Context, codes []string) ([]proxy.LocationP
 func (d *Daemon) PingAllWithProgress(ctx context.Context, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time, error) {
 	engine := d.currentEngine()
 	cfg := d.config()
-	if cfg.Warp.Mode == config.WarpModeOnly || d.warpChosen.Load() || (engine != nil && engine.warpOnly) {
+	if pingIsWarpOnly(cfg.Warp.Mode, d.warpChosen.Load(), engine != nil && engine.warpOnly) {
 		return nil, time.Time{}, errPingWarpOnly
 	}
 	if engine == nil {
@@ -114,6 +114,12 @@ func pingHasAnswer(results []proxy.LocationPing) bool {
 		}
 	}
 	return false
+}
+
+// pingIsWarpOnly reports modes where Mozilla locations are not part of
+// the active route, including the temporary Servers-page WARP selection.
+func pingIsWarpOnly(mode string, temporarilyChosen, engineOnly bool) bool {
+	return mode == config.WarpModeOnly || temporarilyChosen || engineOnly
 }
 
 // offPassMargin is how long before its expiry a kept pass is replaced.
