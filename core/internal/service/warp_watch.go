@@ -89,7 +89,7 @@ func (d *Daemon) blameServer(err error) bool {
 		logx.Warn("Mozilla upstream session failed repeatedly, but a fresh Direct HTTP/2 probe still succeeds; keeping Direct and treating this as a session/server failure")
 		return true
 	}
-	logx.Warn("Mozilla direct path failed %d times within %s and a fresh TLS probe failed; rebuilding through the fallback route", pathStrikes, pathWindow)
+	logx.Warn("Mozilla direct path failed %d times within %s and a fresh HTTP/2 probe failed; rebuilding through the fallback route", pathStrikes, pathWindow)
 	go d.rebuildAfterDirectPathStrikes(engine)
 	return false
 }
