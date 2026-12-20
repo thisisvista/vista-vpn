@@ -78,6 +78,7 @@ class CoreController extends ChangeNotifier {
 
   /// When the phone may test the connection again (_retestUnconfirmed).
   DateTime? _retestAt;
+  DateTime? _delayMeasuredAt;
 
   /// The wait before the next unconfirmed test: it doubles from 5 seconds
   /// to a minute while tests keep failing, so an unreachable Mozilla is not
@@ -425,6 +426,7 @@ class CoreController extends ChangeNotifier {
       _seenConnection = connection;
       _retestAt = null;
       _retestDelay = _retestFirst;
+      _delayMeasuredAt = null;
     }
     if (!s.proxyOn ||
         s.state.phase != Phase.running ||
@@ -459,7 +461,15 @@ class CoreController extends ChangeNotifier {
     final at = test?.at;
     if (!onScreen || _measuringDelay || testing || switchingProxy) return;
     if (at == null || !s.confirmedBy(test)) return;
-    final age = DateTime.now().difference(at);
+    final now = DateTime.now();
+    final age = now.difference(at);
+    final minimumInterval = test!.responseMs >= delayGoodMs
+        ? _highDelayAgain
+        : _healthCheckAgain;
+    if (_delayMeasuredAt != null &&
+        now.difference(_delayMeasuredAt!) < minimumInterval) {
+      return;
+    }
     // A passing test confirms the route only at that moment. Keep checking
     // the real HTTPS data path while the home screen is visible, even when
     // latency is already good; otherwise a stale success can look connected
@@ -469,6 +479,7 @@ class CoreController extends ChangeNotifier {
         : age >= _healthCheckAgain || (looked && age >= _oldDelay);
     if (!due) return;
     _measuringDelay = true;
+    _delayMeasuredAt = now;
     unawaited(_measureDelay());
   }
 
