@@ -44,6 +44,29 @@ func TestSetLocationEndpoint(t *testing.T) {
 	}
 }
 
+func TestOffProxyPingWARPPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode string
+		remembered bool
+		directFailed bool
+		aether bool
+		want bool
+	}{
+		{name: "remembered WARP network starts through WARP", mode: "fallback", remembered: true, aether: true, want: true},
+		{name: "unanswered Direct round retries through WARP", mode: "fallback", directFailed: true, aether: true, want: true},
+		{name: "successful Direct does not start WARP", mode: "fallback", aether: true, want: false},
+		{name: "WARP off does not start WARP", mode: "off", directFailed: true, aether: true, want: false},
+		{name: "missing Aether does not start WARP", mode: "fallback", directFailed: true, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldTryOffPingWarp(tc.mode, tc.remembered, tc.directFailed, tc.aether); got != tc.want {
+				t.Fatalf("shouldTryOffPingWarp() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPingWarpOnlyPolicy(t *testing.T) {
 	for _, tc := range []struct {
 		mode string
