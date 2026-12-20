@@ -437,6 +437,15 @@ func (d *Daemon) superviseEngine() {
 			continue
 		}
 		d.setState(PhaseStarting, "Starting the proxy", time.Time{})
+		// If Connect arrived while the supervisor was between engine teardown
+		// and the idle hold, discard the sidecar before starting the new engine.
+		if d.restartDropIdleWarp.Swap(false) && reusableWarp != nil {
+			if err := reusableWarp.Stop(); err != nil && !errors.Is(err, warp.ErrNotRunning) {
+				logx.Warn("stopping WARP sidecar requested for Restart failed: %s", logx.Err(err))
+			}
+			reusableWarp = nil
+			d.idleWarpHeld.Store(false)
+		}
 		// An off-proxy Ping may own a temporary Aether process in the same
 		// private data directory. Publish the new engine while holding the
 		// ownership lock so a late off-proxy Ping cannot start beside it.
@@ -473,7 +482,8 @@ func (d *Daemon) superviseEngine() {
 			close(engineStopped)
 			current := d.config()
 			dropWarpForRestart := d.restartDropWarp.Swap(false)
-			preserveWarp := shouldPreserveWarpAfterStop(stopping, dropWarpForRestart, current, engine)
+			dropIdleWarpForRestart := d.restartDropIdleWarp.Swap(false)
+			preserveWarp := shouldPreserveWarpAfterStop(stopping, dropWarpForRestart || dropIdleWarpForRestart, current, engine)
 			reusableWarp = engine.stop(preserveWarp)
 			if d.isOff() && reusableWarp != nil {
 				d.idleWarpHeld.Store(true)
