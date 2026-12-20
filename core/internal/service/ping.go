@@ -5,13 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 const (
@@ -59,7 +62,7 @@ func (d *Daemon) PingAllWithProgress(ctx context.Context, codes []string, fresh 
 		if err != nil {
 			return nil, time.Time{}, err
 		}
-		results, at := d.measureLocations(ctx, token, codes, fresh, progress, nil, 0)
+		results, at := d.measureOff(ctx, token, codes, fresh, progress)
 		return results, at, nil
 	}
 	// A real-delay test wakes a sleeping proxy and keeps it awake.
@@ -125,6 +128,90 @@ func pingHasAnswer(results []proxy.LocationPing) bool {
 // the active route, including the temporary Servers-page WARP selection.
 func pingIsWarpOnly(mode string, temporarilyChosen, engineOnly bool) bool {
 	return mode == config.WarpModeOnly || temporarilyChosen || engineOnly
+}
+
+// measureOff mirrors Arman's off-proxy measurement policy: try the
+// physical route first, stop early when it is clearly filtered, and retry
+// through a temporary Aether tunnel when Automatic has no Direct answer.
+// A network with a recent WARP-required history starts with WARP instead.
+func (d *Daemon) measureOff(ctx context.Context, token string, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time) {
+	cfg := d.config()
+	if cfg.Warp.Mode != config.WarpModeFallback || d.aetherBinaryPath == "" {
+		return d.measureLocations(ctx, token, codes, fresh, progress, nil, 0)
+	}
+	if d.networkNeedsWarp() {
+		if results, at, ok := d.measureOffViaWarp(ctx, cfg, token, codes, fresh, progress); ok {
+			return results, at
+		}
+	}
+	direct, at := d.measureLocations(ctx, token, codes, fresh, progress, nil, pingGiveUp)
+	if ctx.Err() != nil || pingHasAnswer(direct) {
+		return direct, at
+	}
+	if results, warpAt, ok := d.measureOffViaWarp(ctx, cfg, token, codes, fresh, progress); ok {
+		return results, warpAt
+	}
+	return direct, at
+}
+
+// measureOffViaWarp starts a short-lived WARP manager for an off-proxy ping.
+// It does not create a Mozilla proxy engine or change the app's connected
+// state. The sidecar is stopped as soon as the measurement finishes.
+func (d *Daemon) measureOffViaWarp(ctx context.Context, cfg config.Config, token string, codes []string, fresh bool, progress PingProgress) ([]proxy.LocationPing, time.Time, bool) {
+	if ctx.Err() != nil || d.aetherBinaryPath == "" {
+		return nil, time.Time{}, false
+	}
+	upstreamURL, err := aetherUpstreamURL(cfg.Network)
+	if err != nil {
+		logx.Warn("WARP latency retry cannot use the configured upstream: %s", logx.Err(err))
+		return nil, time.Time{}, false
+	}
+	dir := filepath.Join(d.paths.Dir, "warp")
+	registerCtx, registerCancel := context.WithTimeout(ctx, warpProvisionTimeout)
+	_, err = warp.RegisterWithFallback(registerCtx, d.aetherBinaryPath, dir, upstreamURL)
+	registerCancel()
+	if err != nil {
+		logx.Warn("WARP latency retry could not prepare its MASQUE identity: %s", logx.Err(err))
+		return nil, time.Time{}, false
+	}
+	manager := warp.New(d.aetherBinaryPath, dir)
+	manager.SetNetworkAvailable(netstate.Connected())
+	options := warpOptions(cfg.Warp, upstreamURL)
+	options.StartupTimeout = 45 * time.Second
+	if options.Way == "" {
+		options.PreferredWay = d.rememberedCurrentNetworkWarpWay()
+		options.PreferredGateways = d.rememberedCurrentNetworkWarpGateways()
+		options.PreferredProfile, options.PreferredCarrier = d.rememberedCurrentNetworkWarpGatewayProfile()
+		options.OperatorKey, _ = detectNetworkOperatorKey(ctx)
+	}
+	options.OnGatewayCheck = func(answered, silent []string) {
+		d.recordCurrentNetworkWarpGatewayCheck(answered, silent)
+		d.recordOperatorWarpGatewayCheck(options.OperatorKey, answered, silent)
+	}
+	options.OnReady = func(way string, info warp.Info) {
+		d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
+		if options.OperatorKey != "" {
+			if options.SNI == "" {
+				d.rememberOperatorSNI(options.OperatorKey, info.SNI)
+			}
+			d.rememberOperatorWarpSession(options.OperatorKey, way, info, options.Way == "")
+		}
+	}
+	if _, err := manager.Start(ctx, options); err != nil {
+		logx.Warn("WARP latency retry could not establish a tunnel: %s", logx.Err(err))
+		return nil, time.Time{}, false
+	}
+	defer func() {
+		if err := manager.Stop(); err != nil {
+			logx.Warn("stopping temporary WARP latency tunnel failed: %s", logx.Err(err))
+		}
+	}()
+	if !manager.Running() || !manager.TunnelReady() {
+		return nil, time.Time{}, false
+	}
+	logx.Info("retrying off-proxy location latency through WARP")
+	results, at := d.measureLocations(ctx, token, codes, fresh, progress, manager.DialContext, 0)
+	return results, at, true
 }
 
 // offPassMargin is how long before its expiry a kept pass is replaced.
