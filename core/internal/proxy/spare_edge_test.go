@@ -1,7 +1,12 @@
 package proxy
 
 import (
+	"context"
+	"errors"
+	"net"
 	"net/netip"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -78,5 +83,55 @@ func TestOwnEdgeFailureIsRemembered(t *testing.T) {
 	stallEdge(host+":2499", netip.Addr{})
 	if !ownEdgeFailedRecently(host) {
 		t.Fatal("failed own edge was not remembered")
+	}
+}
+
+
+func TestSpareEdgeAttemptsUseTheActiveUpstreamDialer(t *testing.T) {
+	host := "us.m1.fastly-masque.net"
+	workingSpareEdges.Delete(host)
+	t.Cleanup(func() {
+		workingSpareEdges.Delete(host)
+		ownFailedSpareEdges.Delete(host)
+		stalledSpareEdges.Delete(host + "|23.235.42.4")
+	})
+
+	var mu sync.Mutex
+	var attempted []string
+	dialer := func(_ context.Context, network, address string) (net.Conn, error) {
+		mu.Lock()
+		attempted = append(attempted, address)
+		mu.Unlock()
+		if strings.Contains(address, host) {
+			return nil, errors.New("own edge unavailable")
+		}
+		client, peer := net.Pipe()
+		go peer.Close()
+		return client, nil
+	}
+	shake := func(_ context.Context, conn net.Conn, _ string) (net.Conn, error) {
+		return conn, nil
+	}
+
+	conn, raw, err := upstreamHandshakeWithSpares(context.Background(), host+":2499", host, shake, dialer)
+	if err != nil {
+		t.Fatalf("spare edge handshake failed: %v", err)
+	}
+	if raw != nil {
+		defer raw.Close()
+	} else if conn != nil {
+		defer conn.Close()
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	foundSpare := false
+	for _, address := range attempted {
+		if address == "23.235.42.4:2499" {
+			foundSpare = true
+		}
+	}
+	if !foundSpare {
+		t.Fatalf("active dialer was not used for a spare edge; attempts=%v", attempted)
 	}
 }
