@@ -504,6 +504,40 @@ func TestDialContextRejectsKnownUnreadyTunnel(t *testing.T) {
 	_ = listener.Close()
 }
 
+func TestWaitTunnelReadyBridgesBriefReconnect(t *testing.T) {
+	manager := New("/unused", "/unused")
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		manager.tunnelReady.Store(true)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := manager.waitTunnelReady(ctx, 300*time.Millisecond); err != nil {
+		t.Fatalf("waitTunnelReady should bridge a brief reconnect: %v", err)
+	}
+}
+
+func TestWaitTunnelReadyFailsClosedAfterGracePeriod(t *testing.T) {
+	manager := New("/unused", "/unused")
+	started := time.Now()
+	err := manager.waitTunnelReady(context.Background(), 30*time.Millisecond)
+	if !errors.Is(err, ErrTunnelNotReady) {
+		t.Fatalf("waitTunnelReady error = %v, want ErrTunnelNotReady", err)
+	}
+	if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
+		t.Fatalf("bounded readiness wait took too long: %s", elapsed)
+	}
+}
+
+func TestWaitTunnelReadyHonorsCallerCancellation(t *testing.T) {
+	manager := New("/unused", "/unused")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := manager.waitTunnelReady(ctx, time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatalf("waitTunnelReady error = %v, want context.Canceled", err)
+	}
+}
+
 func TestTunnelReadyRequiresSOCKSListenerSignal(t *testing.T) {
 	manager := New("/unused", "/unused")
 	if manager.TunnelReady() {
