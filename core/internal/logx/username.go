@@ -7,8 +7,6 @@ import (
 	"sync"
 )
 
-// hiddenUser stands in for the account name carried by home-directory paths
-// in logs that users may share publicly.
 const hiddenUser = "****"
 
 var userMask = sync.OnceValue(func() *strings.Replacer {
@@ -20,8 +18,6 @@ var userMask = sync.OnceValue(func() *strings.Replacer {
 	return newUserMask(names)
 })
 
-// newUserMask replaces account names only when they follow a home-folder
-// parent; ordinary words and unrelated path components remain unchanged.
 func newUserMask(names []string) *strings.Replacer {
 	var pairs []string
 	seen := map[string]bool{}
@@ -30,7 +26,7 @@ func newUserMask(names []string) *strings.Replacer {
 			continue
 		}
 		seen[name] = true
-		for _, parent := range []string{\`\\Users\\\`, \`/Users/\`, \`/home/\`, \`\\users\\\`} {
+		for _, parent := range []string{"\\Users\\", "/Users/", "/home/", "\\users\\"} {
 			pairs = append(pairs, parent+name, parent+hiddenUser)
 		}
 	}
