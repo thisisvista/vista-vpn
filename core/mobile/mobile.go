@@ -123,10 +123,12 @@ func Start(dataDir string, on bool) error {
 	if err := useAndroidDashboardPort(paths.Config); err != nil {
 		return err
 	}
+	crashes := catchCrashes(paths.Dir)
 	d, err := service.NewDaemonWithAetherBinaryPath(paths, false, aetherBinaryPath)
 	if err != nil {
 		return err
 	}
+	logCrashes(crashes)
 	// Every app on the phone can reach its loopback: the API answers only
 	// this app (the local token) and a browser it signs in.
 	d.RequireLocalToken()
@@ -154,6 +156,11 @@ func Start(dataDir string, on bool) error {
 		mu.Unlock()
 	}()
 	return nil
+}
+
+// Note adds a short Android lifecycle or device event to the core log.
+func Note(message string) {
+	logx.Info("android: %s", message)
 }
 
 // Stop shuts the daemon down and waits for it (bounded by the daemon).
