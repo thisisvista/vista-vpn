@@ -312,10 +312,22 @@ class CoreService : VpnService() {
 
     /** Another VPN took over, or the user ended this one in the settings. */
     override fun onRevoke() {
+        CrashReport.note("Android revoked the VPN (another VPN or the system settings)")
         turnOff(this)
     }
 
+    override fun onTrimMemory(level: Int) {
+        CrashReport.noteTrim("the VPN service", level)
+        super.onTrimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        CrashReport.note("Android reports low memory in the VPN service")
+        super.onLowMemory()
+    }
+
     override fun onDestroy() {
+        CrashReport.note("the VPN service is being destroyed")
         destroyed = true
         main.removeCallbacks(watchCountry)
         // A notification posted at the last moment goes too.
@@ -798,7 +810,9 @@ class CoreService : VpnService() {
         /** Starts the core, with the proxy [on] or off, if it does not run. */
         @Synchronized
         fun startCore(context: Context, on: Boolean) {
+            CrashReport.install(context)
             if (mobile.Mobile.running()) return
+            CrashReport.collectExits(context)
             if ((context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
                 importFromComputer(context)
             } else {
@@ -816,6 +830,7 @@ class CoreService : VpnService() {
                 val aetherBinary = File(context.applicationInfo.nativeLibraryDir, "libaether.so")
                 mobile.Mobile.setAetherBinaryPath(if (aetherBinary.isFile) aetherBinary.absolutePath else "")
                 mobile.Mobile.start(dataDir(context).absolutePath, on)
+                CrashReport.noteDevice(context)
             } catch (e: Exception) {
                 Log.e(TAG, "the core did not start", e)
             }
