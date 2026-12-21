@@ -611,6 +611,7 @@ class _DesktopHome extends StatelessWidget {
         const SizedBox(height: 24),
         _UpdateNotice(core: core, settings: settings, palette: p),
         _UdpNotice(status: status, settings: settings, palette: p),
+        _UpstreamLoopNotice(status: status, palette: p),
         _Notices(notices: homeNotices(status.notices)),
         _LowQuotaNotice(
           core: core,
@@ -2678,6 +2679,52 @@ class _LowQuotaNoticeState extends State<_LowQuotaNotice> {
                       startAddAccount(context, widget.core, widget.settings),
                   icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
                   label: Text(l.addAccount),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+/// Warns when a local upstream proxy could not be excluded from desktop TUN.
+/// Its connections would otherwise loop back into the VPN and then into itself.
+class _UpstreamLoopNotice extends StatelessWidget {
+  const _UpstreamLoopNotice({required this.status, required this.palette});
+
+  final CoreStatus status;
+  final _HomePalette palette;
+
+  @override
+  Widget build(BuildContext context) {
+    final tun = status.tun;
+    final address = status.tunMode && tun != null && tun.on ? tun.upstreamLoop : '';
+    if (address.isEmpty) return const SizedBox.shrink();
+    final l = AppLocalizations.of(context);
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Material(
+        color: StatusColors.busy.withValues(alpha: palette.dark ? 0.16 : 0.12),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(18),
+          side: BorderSide(color: StatusColors.busy.withValues(alpha: 0.4)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              const Icon(Icons.warning_amber_rounded, color: StatusColors.busy),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  tun!.programsSupported
+                      ? l.upstreamLoopBody(ltr(address))
+                      : l.upstreamLoopBodyMac(ltr(address)),
+                  style: theme.textTheme.bodyMedium?.copyWith(color: palette.text),
                 ),
               ),
             ],
