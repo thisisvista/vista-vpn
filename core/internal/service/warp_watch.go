@@ -175,7 +175,6 @@ func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
 		go d.rebuildAfterWarpPathFailure(engine, controller)
 	}
 }
-}
 
 // rebuildAfterWarpPathFailure drops a controller that is still pinned to a
 // failed WARP SOCKS route. The next wake makes a fresh Direct/WARP decision,
