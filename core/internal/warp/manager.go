@@ -167,6 +167,10 @@ type Manager struct {
 	stopRequested  bool
 
 	mu           sync.Mutex
+	// endpointMu keeps loopback endpoint reads independent of mu: Start holds
+	// mu while waiting for Aether readiness, but in-flight DialContext calls
+	// must still be able to observe the old/new endpoint and honor their context.
+	endpointMu   sync.RWMutex
 	infoMu       sync.Mutex
 	info         Info
 	binary       string
@@ -414,7 +418,8 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 			continue
 		}
 		done := make(chan error, 1)
-		m.child, m.done, m.endpoint = child, done, endpoint
+		m.child, m.done = child, done
+		m.setEndpoint(endpoint)
 		m.running.Store(true)
 		go func() {
 			waitErr := child.Wait()
@@ -426,7 +431,8 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 			close(done)
 			m.mu.Lock()
 			if m.child == child {
-				m.child, m.done, m.endpoint = nil, nil, ""
+				m.child, m.done = nil, nil
+				m.setEndpoint("")
 				m.tunnelReady.Store(false)
 			}
 			m.mu.Unlock()
@@ -450,7 +456,8 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		_ = child.Kill()
 		<-done
 		if m.child == child {
-			m.child, m.done, m.endpoint = nil, nil, ""
+			m.child, m.done = nil, nil
+			m.setEndpoint("")
 		}
 		m.tunnelReady.Store(false)
 		if startupCtx.Err() != nil {
@@ -519,7 +526,7 @@ func (m *Manager) Stop() error {
 		}
 		return ErrNotRunning
 	}
-	m.endpoint = ""
+	m.setEndpoint("")
 	m.tunnelReady.Store(false)
 	m.mu.Unlock()
 
@@ -537,7 +544,8 @@ func (m *Manager) Stop() error {
 	}
 	m.mu.Lock()
 	if m.child == child {
-		m.child, m.done, m.endpoint = nil, nil, ""
+		m.child, m.done = nil, nil
+		m.setEndpoint("")
 		m.tunnelReady.Store(false)
 	}
 	m.mu.Unlock()
@@ -779,9 +787,7 @@ func (m *Manager) Binary() string { return m.binary }
 
 // Endpoint returns the active loopback SOCKS5 address, or empty when stopped.
 func (m *Manager) Endpoint() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.endpoint
+	return m.currentEndpoint()
 }
 
 // Running reports whether the child process is still owned by the manager.
@@ -954,9 +960,7 @@ func (m *Manager) DialContext(ctx context.Context, network, address string) (net
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, fmt.Errorf("WARP SOCKS5 route supports TCP only, not %s", network)
 	}
-	m.mu.Lock()
-	endpoint := m.endpoint
-	m.mu.Unlock()
+	endpoint := m.currentEndpoint()
 	if endpoint == "" {
 		return nil, ErrNotRunning
 	}
@@ -1002,10 +1006,20 @@ func (m *Manager) DialContext(ctx context.Context, network, address string) (net
 
 // endpointIsCurrent prevents a DialContext call that waited through a
 // reconnect from using the previous process's loopback SOCKS address.
+func (m *Manager) setEndpoint(endpoint string) {
+	m.endpointMu.Lock()
+	m.endpoint = endpoint
+	m.endpointMu.Unlock()
+}
+
+func (m *Manager) currentEndpoint() string {
+	m.endpointMu.RLock()
+	defer m.endpointMu.RUnlock()
+	return m.endpoint
+}
+
 func (m *Manager) endpointIsCurrent(endpoint string) bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return endpoint != "" && m.endpoint == endpoint
+	return endpoint != "" && m.currentEndpoint() == endpoint
 }
 
 func (m *Manager) validate() error {
