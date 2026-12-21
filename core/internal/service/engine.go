@@ -303,17 +303,11 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 			return nil, errors.New("WARP engine is unavailable")
 		}
 		logx.Warn("direct upstream session failed; preparing TCP and UDP sessions to use WARP fallback err=%s", logx.Err(directErr))
-		// Do not persist a WARP requirement merely because the tunnel started:
-		// Arman records a strike only after the WARP route actually carries a
-		// connection. Record it on the first successful scoped dial instead.
-		var rememberOnce sync.Once
-		return func(ctx context.Context, network, address string) (net.Conn, error) {
-			conn, dialErr := manager.DialContext(ctx, network, address)
-			if dialErr == nil {
-				rememberOnce.Do(func() { d.rememberEngineNeedsWarp(e) })
-			}
-			return conn, dialErr
-		}, nil
+		// Do not persist a WARP requirement at TCP-dial time: the TLS
+		// handshake and Mozilla upstream session may still fail. The
+		// successful session-rebuild callback records it after dialSession
+		// has established a complete upstream session.
+		return manager.DialContext, nil
 	}
 }
 
@@ -1154,6 +1148,11 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 	// Set before the loops start, which may rebuild the session.
 	controller.OnSessionRebuilt = func() {
 		if engine.currentController() == controller && d.currentEngine() == engine {
+			if engine.cfg.Warp.Mode == config.WarpModeFallback && controller.UsesScopedUpstream() {
+				// Match Arman's NetworkNote(false): only a complete replacement
+				// Mozilla session proves this network actually needs WARP.
+				d.rememberEngineNeedsWarp(engine)
+			}
 			d.updateWarpUDP(engine, controller)
 			d.autoTest(engine, "session rebuilt")
 		}
