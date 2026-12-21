@@ -1313,6 +1313,13 @@ class _SettingsPageState extends State<SettingsPage> {
             for (final (value, label, hint) in [
               ('off', l.tlsFragmentOff, l.tlsFragmentOffHint),
               (
+                'auto',
+                fa ? 'خودکار' : 'Automatic',
+                fa
+                    ? 'اگر مسیر مستقیم توکن Guardian جواب ندهد، چند روش جایگزین TLS امتحان می‌شود.'
+                    : 'If the direct Guardian token route fails, alternate TLS methods are tried automatically.',
+              ),
+              (
                 'first-byte',
                 l.tlsFragmentFirstByte,
                 l.tlsFragmentFirstByteHint,
