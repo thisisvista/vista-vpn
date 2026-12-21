@@ -36,6 +36,9 @@ type routingState struct {
 	router    *routing.Router
 	err       string // why routing is on but not working
 	updating  bool
+	refetch bool
+	refetched string
+	missingTags []string
 	lastCheck time.Time
 	lastErr   string
 	wake      chan struct{}
@@ -62,6 +65,7 @@ type routingView struct {
 	Active    bool               `json:"active"`
 	Summary   string             `json:"summary,omitempty"`
 	Error     string             `json:"error,omitempty"`
+	MissingTags []string `json:"missing_tags,omitempty"`
 	Files     []routing.FileInfo `json:"files"`
 	Updating  bool               `json:"updating"`
 	LastCheck time.Time          `json:"last_check,omitzero"`
@@ -84,6 +88,7 @@ func routingChanged(a, b config.Routing) bool {
 func (d *Daemon) applyRouting(cfg config.Routing) {
 	var router *routing.Router
 	var problem string
+	var missing []string
 	if cfg.Enabled {
 		built, err := routing.New(routing.Config{Dir: d.paths.RoutingDir, Direct: cfg.Direct, Block: cfg.Block, Warp: cfg.WarpRules(), Proxy: cfg.Proxy, ResolveDomains: cfg.ResolveDomains})
 		if err != nil {
@@ -92,11 +97,30 @@ func (d *Daemon) applyRouting(cfg config.Routing) {
 		} else {
 			router = built
 			logx.Info("routing on: matching destinations go directly, the rest through Mozilla lists=%q", built.Summary)
+			if missing = built.MissingTags; len(missing) > 0 {
+				logx.Warn("routing: the geo lists have no such tags, so these rules are left out (another list source may have them) rules=%q", strings.Join(missing, " "))
+			}
 		}
 	}
 	d.routing.mu.Lock()
-	d.routing.router, d.routing.err = router, problem
+	d.routing.router, d.routing.err, d.routing.missingTags = router, problem, missing
+	// If lists are missing, unreadable, or lack tags needed by the rules,
+	// ask for one download when their source record is absent. Never loop:
+	// a recorded source that still lacks a tag will be reported, not refetched.
+	key := ""
+	if (router == nil && problem != "") || len(missing) > 0 {
+		key = strings.Join([]string{cfg.GeoSiteURL, cfg.GeoIPURL, problem, strings.Join(missing, " ")}, "\n")
+	}
+	needsLists := key != "" && key != d.routing.refetched &&
+		(router == nil || !routing.SourceRecorded(d.paths.RoutingDir, cfg.GeoSiteURL, cfg.GeoIPURL))
+	if needsLists {
+		d.routing.refetch, d.routing.refetched = true, key
+	}
+	if key == "" { d.routing.refetched = "" }
 	d.routing.mu.Unlock()
+	if needsLists {
+		select { case d.routing.wake <- struct{}{}: default: }
+	}
 	if engine := d.currentEngine(); engine != nil {
 		engine.routed.SetRouter(router)
 		engine.routed.SetWarpOtherPorts(cfg.WarpOtherPorts)
@@ -268,7 +292,12 @@ func (d *Daemon) wakeRouting() {
 func (d *Daemon) runRoutingUpdates() {
 	for {
 		cfg := d.config().Routing
-		if cfg.Enabled && (routing.Due(d.paths.RoutingDir, cfg.UpdateInterval.Duration(), routingFiles(cfg)) ||
+		d.routing.mu.Lock()
+		refetch := d.routing.refetch
+		d.routing.refetch = false
+		d.routing.mu.Unlock()
+		if cfg.Enabled && (refetch ||
+			routing.Due(d.paths.RoutingDir, cfg.UpdateInterval.Duration(), routingFiles(cfg)) ||
 			routing.SourceChanged(d.paths.RoutingDir, cfg.GeoSiteURL, cfg.GeoIPURL) ||
 			(appListsWanted && routing.AppListDue(d.paths.RoutingDir, cfg.Region, cfg.UpdateInterval.Duration()))) {
 			_ = d.updateRoutingLists()
@@ -451,6 +480,7 @@ func (d *Daemon) routingView() routingView {
 		view.Active, view.Summary = true, d.routing.router.Summary
 	}
 	view.Error, view.Updating = d.routing.err, d.routing.updating
+	view.MissingTags = slices.Clone(d.routing.missingTags)
 	view.LastCheck, view.LastError = d.routing.lastCheck, d.routing.lastErr
 	d.routing.mu.Unlock()
 	if engine := d.currentEngine(); engine != nil {
