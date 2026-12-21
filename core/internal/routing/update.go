@@ -29,6 +29,7 @@ type Source struct {
 	Name       string `json:"name"`
 	GeoSiteURL string `json:"geosite_url"`
 	GeoIPURL   string `json:"geoip_url"`
+	MissingRegions []string `json:"missing_regions,omitempty"`
 }
 
 // Sources are the list sets the program offers; both cover every country.
@@ -38,10 +39,11 @@ type Source struct {
 // runetfreedom/russia-v2ray-rules-dat is not offered: 88% of its 74 MB
 // domain list are two Russian blocklists that no preset uses.
 var Sources = []Source{
-	{"chocolate4u", "Chocolate4U", DefaultGeoSiteURL, DefaultGeoIPURL},
-	{"loyalsoldier", "Loyalsoldier",
-		"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat",
-		"https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat"},
+	{ID: "chocolate4u", Name: "Chocolate4U", GeoSiteURL: DefaultGeoSiteURL, GeoIPURL: DefaultGeoIPURL},
+	{ID: "loyalsoldier", Name: "Loyalsoldier",
+		GeoSiteURL: "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geosite.dat",
+		GeoIPURL: "https://github.com/Loyalsoldier/v2ray-rules-dat/releases/latest/download/geoip.dat",
+		MissingRegions: []string{RegionIran}},
 }
 
 // RegionSource is the usual list set of region: Loyalsoldier's for China,
@@ -81,6 +83,11 @@ func SourceChanged(dir, geositeURL, geoipURL string) bool {
 		return geositeURL != DefaultGeoSiteURL || geoipURL != DefaultGeoIPURL
 	}
 	return strings.TrimSpace(string(data)) != geositeURL+"\n"+geoipURL
+}
+
+// SourceRecorded reports that the list folder has a record for these URLs.
+func SourceRecorded(dir, geositeURL, geoipURL string) bool {
+	return !SourceChanged(dir, geositeURL, geoipURL)
 }
 
 // maxListSize bounds a downloaded list (the offered ones are 8 to 17 MB).
