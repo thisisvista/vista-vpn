@@ -1314,8 +1314,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ('off', l.tlsFragmentOff, l.tlsFragmentOffHint),
               (
                 'auto',
-                fa ? 'خودکار' : 'Automatic',
-                fa
+                l.localeName.startsWith('fa') ? 'خودکار' : 'Automatic',
+                l.localeName.startsWith('fa')
                     ? 'اگر مسیر مستقیم توکن Guardian جواب ندهد، چند روش جایگزین TLS امتحان می‌شود.'
                     : 'If the direct Guardian token route fails, alternate TLS methods are tried automatically.',
               ),
