@@ -180,7 +180,11 @@ object CrashReport {
     private fun append(context: Context, text: String) {
         val dir = CoreService.dataDir(context).apply { mkdirs() }
         val file = File(dir, FILE)
-        val incoming = text.toByteArray(Charsets.UTF_8).takeLast(MAX_REPORT_BYTES).toByteArray()
+        val encoded = text.toByteArray(Charsets.UTF_8)
+        val incoming = encoded.copyOfRange(
+            (encoded.size - MAX_REPORT_BYTES).coerceAtLeast(0),
+            encoded.size,
+        )
         val keep = (MAX_REPORT_BYTES - incoming.size).coerceAtLeast(0)
         val previous = if (keep > 0 && file.isFile) {
             RandomAccessFile(file, "r").use { input ->
@@ -191,8 +195,11 @@ object CrashReport {
         } else {
             byteArrayOf()
         }
-        val combined = previous + incoming
-        val bounded = combined.takeLast(MAX_REPORT_BYTES).toByteArray()
+        val combined = ByteArray(previous.size + incoming.size)
+        previous.copyInto(combined, destinationOffset = 0)
+        incoming.copyInto(combined, destinationOffset = previous.size)
+        val start = (combined.size - MAX_REPORT_BYTES).coerceAtLeast(0)
+        val bounded = combined.copyOfRange(start, combined.size)
         FileOutputStream(file, false).use { it.write(bounded) }
     }
 
