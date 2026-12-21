@@ -177,6 +177,7 @@ type Daemon struct {
 		// refusedUDP is the last program whose UDP the running TUN refused,
 		// and refusedUDPPath its executable.
 		refusedUDP, refusedUDPPath string
+		upstreamProgram, upstreamLoop string
 	}
 	// folderRequests counts requests to open the data folder; the tray
 	// opens it when the count in the status rises.
