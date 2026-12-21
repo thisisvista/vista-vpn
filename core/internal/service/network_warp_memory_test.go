@@ -246,15 +246,12 @@ func TestRememberedGatewayDroppedAfterThreeConfirmedMisses(t *testing.T) {
 			t.Fatalf("gateway dropped before %d confirmed misses: %#v", rememberedGatewayMissLimit, got)
 		}
 	}
-	// A check where none answered is inconclusive and must not add a strike.
+	// Arman counts a completed preflight as a miss even when every saved
+	// gateway is silent; the third miss removes the stale endpoint.
 	d.recordCurrentNetworkWarpGatewayCheck(nil, []string{gateway, other})
-	if got := len(d.rememberedCurrentNetworkWarpGateways()); got != 2 {
-		t.Fatalf("all-silent preflight changed history: %d", got)
-	}
-	d.recordCurrentNetworkWarpGatewayCheck([]string{other}, []string{gateway})
 	got := d.rememberedCurrentNetworkWarpGateways()
 	if len(got) != 1 || got[0] != other {
-		t.Fatalf("gateway with three confirmed misses was not dropped: %#v", got)
+		t.Fatalf("gateway with three all-silent/confirmed misses was not dropped: %#v", got)
 	}
 }
 
@@ -293,23 +290,19 @@ func TestOperatorWarpMemoryIsSharedAcrossNetworks(t *testing.T) {
 	}
 }
 
-func TestOperatorGatewayMissesRequireConfirmedAlternative(t *testing.T) {
+func TestOperatorGatewayMissesCountAllSilentPreflight(t *testing.T) {
 	d := &Daemon{paths: DataPaths{Dir: t.TempDir()}}
 	operator := strings.Repeat("e", 64)
 	gateway := "162.159.192.31:2408"
 	other := "162.159.192.32:2408"
 	d.rememberOperatorWarpSession(operator, "sni", warp.Info{Gateway: gateway}, true)
 	d.rememberOperatorWarpSession(operator, "sni", warp.Info{Gateway: other}, true)
-	d.recordOperatorWarpGatewayCheck(operator, nil, []string{gateway, other})
-	if got := len(d.rememberedOperatorWarpGateways(operator)); got != 2 {
-		t.Fatalf("inconclusive check changed operator gateways: %d", got)
-	}
 	for i := 0; i < rememberedGatewayMissLimit; i++ {
-		d.recordOperatorWarpGatewayCheck(operator, []string{other}, []string{gateway})
+		d.recordOperatorWarpGatewayCheck(operator, nil, []string{gateway, other})
 	}
 	got := d.rememberedOperatorWarpGateways(operator)
 	if len(got) != 1 || got[0] != other {
-		t.Fatalf("three confirmed misses did not prune operator gateway: %#v", got)
+		t.Fatalf("three all-silent preflights did not prune operator gateways: %#v", got)
 	}
 }
 
