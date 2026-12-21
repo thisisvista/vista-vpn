@@ -183,7 +183,7 @@ class MainActivity : FlutterActivity() {
                         "only" to only.toList(),
                         "declined" to CoreService.appSet(this, CoreService.DECLINED).toList(),
                         "region" to CoreService.regionAppList(),
-                        "missing" to ((bypass + only) - listedPackages()).toList(),
+                        "missing" to ((bypass + only) - installedApps().mapNotNull { it["package"] as? String }.toSet()).toList(),
                     )
                 }
                 "setAppRouting" -> {
