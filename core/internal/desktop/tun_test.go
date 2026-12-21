@@ -26,6 +26,15 @@ type fakeHost struct {
 	programs []config.TunProgram
 	udpPorts []proxy.PortRange
 	refused  []string
+	upstream string
+	warpBinary string
+	upstreamNotes []string
+}
+
+func (h *fakeHost) TunUpstream() string { h.mu.Lock(); defer h.mu.Unlock(); return h.upstream }
+func (h *fakeHost) TunWarpBinary() string { h.mu.Lock(); defer h.mu.Unlock(); return h.warpBinary }
+func (h *fakeHost) NoteTunUpstream(program, loop string) {
+	h.mu.Lock(); h.upstreamNotes = append(h.upstreamNotes, program+" "+loop); h.mu.Unlock()
 }
 
 func (h *fakeHost) TunMTU() int { return 0 }
