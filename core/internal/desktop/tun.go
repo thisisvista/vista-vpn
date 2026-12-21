@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,7 +23,6 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/service"
 	"github.com/thisisvista/vista-vpn/core/internal/tunapi"
 	"github.com/thisisvista/vista-vpn/core/internal/version"
-	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 // The TUN mode in the app's core process. While the daemon wants a TUN
