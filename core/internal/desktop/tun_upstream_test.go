@@ -2,7 +2,7 @@ package desktop
 
 import (
 	"net"
-	"path/filepath"
+	"os"
 	"slices"
 	"testing"
 
@@ -35,29 +35,23 @@ func TestOnThisComputer(t *testing.T) {
 }
 
 func TestUpstreamProgramFindsLocalListener(t *testing.T) {
-	oldListener, oldExe := listenerOf, executableForTest
+	old := listenerOf
 	listenerOf = func(port uint16)(string,error) {
 		if port != 1080 { t.Fatalf("port %d",port) }
 		return "/usr/bin/proxy-client",nil
 	}
-	executableForTest = func()(string,error){return "/usr/bin/vista-vpn-core",nil}
-	t.Cleanup(func(){listenerOf=oldListener; executableForTest=oldExe})
+	t.Cleanup(func(){listenerOf=old})
 	got,err:=upstreamProgram("127.0.0.1:1080")
 	if err!=nil || got!="proxy-client" { t.Fatalf("got %q, %v",got,err) }
 }
 
 func TestUpstreamProgramIgnoresRemoteAndCoreListeners(t *testing.T) {
-	oldListener, oldExe := listenerOf, executableForTest
-	listenerOf = func(uint16)(string,error){return "/usr/bin/vista-vpn-core",nil}
-	executableForTest = func()(string,error){return "/usr/bin/vista-vpn-core",nil}
-	t.Cleanup(func(){listenerOf=oldListener; executableForTest=oldExe})
+	old := listenerOf
+	self,err:=os.Executable()
+	if err!=nil { t.Fatal(err) }
+	listenerOf = func(uint16)(string,error){return self,nil}
+	t.Cleanup(func(){listenerOf=old})
 	if got,err:=upstreamProgram("198.51.100.5:1080"); err!=nil || got!="" { t.Fatalf("remote: %q %v",got,err) }
 	if got,err:=upstreamProgram("127.0.0.1:1080"); err!=nil || got!="" { t.Fatalf("self: %q %v",got,err) }
 	if got,err:=upstreamProgram("not-an-address"); err!=nil || got!="" { t.Fatalf("invalid: %q %v",got,err) }
 }
-
-var executableForTest = func()(string,error){ return osExecutable() }
-
-var osExecutable = func()(string,error){ return os.Executable() }
-
-var _ = filepath.Base
