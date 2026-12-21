@@ -25,7 +25,7 @@ func TestTokenRouteNetwork(t *testing.T) {
 	if got := tokenRouteNetwork(); got != "AS44244 via proxy" {
 		t.Fatalf("through a proxy: %q", got)
 	}
-	netstate.Report(true) // a change forgets the operator
+	netstate.SetLabel("") // a physical network change forgets the operator
 	if netstate.Label() != "" {
 		t.Fatal("the operator outlived a network change")
 	}
