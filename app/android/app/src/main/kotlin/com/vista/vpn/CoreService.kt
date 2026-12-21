@@ -257,7 +257,11 @@ class CoreService : VpnService() {
             // Match Arman's notification action: rebuild the core engine from
             // scratch off the main thread, then recreate Android's TUN bridge.
             if (on && !disconnecting) {
-                restartExecutor.execute {
+                // Restart and disconnect share one lifecycle queue. A restart
+                // already in flight must finish before disconnect turns the
+                // core off; a queued restart must re-check the off state.
+                disconnectExecutor.execute {
+                    if (!on || disconnecting) return@execute
                     try {
                         mobile.Mobile.restart()
                     } catch (e: Throwable) {
@@ -554,9 +558,6 @@ class CoreService : VpnService() {
         private val disconnectExecutor = Executors.newSingleThreadExecutor { task ->
             Thread(task, "vista-vpn-disconnect").apply { isDaemon = true }
         }
-        private val restartExecutor = Executors.newSingleThreadExecutor { task ->
-            Thread(task, "vista-vpn-restart").apply { isDaemon = true }
-        }
         private val disconnectMain = Handler(Looper.getMainLooper())
 
         /** Off by default; when enabled, an unexpected tunnel exit keeps the VPN route and drops packets. */
@@ -793,7 +794,6 @@ class CoreService : VpnService() {
             // native tun2socks worker to finish joining its sessions.
             on = false
             connected = false
-            if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
             disconnecting = true
             disconnectWorkerDone = false
             disconnectServiceDestroyed = false
@@ -804,6 +804,8 @@ class CoreService : VpnService() {
             // the button stuck on "Disconnecting" for the whole join.
             disconnectExecutor.execute {
                 try {
+                    // Keep core shutdown ordered after any in-flight Restart.
+                    if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
                     stopTunnel()
                 } catch (e: Throwable) {
                     Log.e(TAG, "stopping the VPN tunnel failed", e)
