@@ -57,6 +57,13 @@ fi
 (cd "$root/core" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -tags with_gvisor -trimpath \
   -ldflags "$goflags" -o "$app/core/vista-vpn-tun" ./cmd/vista-vpn-tun)
 [ -z "$public" ] || (cd "$root/core" && go run ./tools/sign "$app/core/vista-vpn-tun")
+# The pinned WARP engine is a sidecar beside the core, not linked into it.
+engine="$root/third_party/aether/linux-$arch/aether"
+if [ -f "$engine" ]; then
+  install -m 0755 "$engine" "$app/core/aether"
+else
+  echo "No WARP engine at $engine; this build has no WARP" >&2
+fi
 install -m 0644 "$root/LICENSE" "$app/LICENSE"
 
 mkdir -p "$root/dist"
