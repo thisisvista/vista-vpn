@@ -422,7 +422,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 			}
 			m.mu.Unlock()
 		}()
-		err = m.waitTunnelReady(startupCtx, endpoint, done, noGateway)
+		err = m.waitInitialTunnelReady(startupCtx, endpoint, done, noGateway)
 		if err == nil {
 			m.processStartedAt = time.Now()
 			m.activeWay = way
@@ -1044,7 +1044,7 @@ func probeSOCKS5(ctx context.Context, endpoint string) error {
 	return nil
 }
 
-func (m *Manager) waitTunnelReady(ctx context.Context, endpoint string, done <-chan error, noGateway <-chan struct{}) error {
+func (m *Manager) waitInitialTunnelReady(ctx context.Context, endpoint string, done <-chan error, noGateway <-chan struct{}) error {
 	ticker := time.NewTicker(readinessInterval)
 	defer ticker.Stop()
 	for {
