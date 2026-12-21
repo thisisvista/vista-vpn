@@ -595,6 +595,12 @@ class CoreService : VpnService() {
         /** The routing region's apps the user unchecked: never added again by themselves. */
         const val DECLINED = "declined_apps"
 
+        /** When the regional app list was last reconciled with installed apps. */
+        private const val SUGGESTED_AT = "suggested_at"
+
+        /** Look for newly installed regional apps at most every three days. */
+        private const val SUGGEST_EVERY_MS = 3L * 24 * 60 * 60 * 1000
+
         private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
         fun appMode(context: Context): String {
@@ -607,6 +613,45 @@ class CoreService : VpnService() {
         }
 
         fun appSet(context: Context, key: String): Set<String> = prefs(context).getStringSet(key, emptySet()) ?: emptySet()
+
+        /** Whether the user has made an app-routing choice before. */
+        fun hasAppChoice(context: Context) = prefs(context).contains(BYPASS)
+
+        /**
+         * Reconciles the region's suggested direct apps with those installed.
+         * A user-unchecked suggestion stays declined until manually restored
+         * or the "Suggested apps" button is pressed.
+         */
+        fun suggest(context: Context, force: Boolean = false): Boolean {
+            val p = prefs(context)
+            val now = System.currentTimeMillis()
+            if (!force && now - p.getLong(SUGGESTED_AT, 0) < SUGGEST_EVERY_MS) return false
+            val region = regionAppList().toSet()
+            if (region.isEmpty()) return false
+            val installed = installedPackages(context)
+            val before = appSet(context, BYPASS)
+            var declined = appSet(context, DECLINED)
+            if (!p.contains(SUGGESTED_AT) && p.contains(BYPASS)) {
+                declined = declined + (region intersect installed) - before
+            }
+            val after = before - (region - installed) + ((region intersect installed) - declined)
+            p.edit()
+                .putStringSet(BYPASS, after)
+                .putStringSet(DECLINED, declined)
+                .putLong(SUGGESTED_AT, now)
+                .apply()
+            return after != before
+        }
+
+        /** Packages installed on the phone, including apps without launchers. */
+        private fun installedPackages(context: Context): Set<String> {
+            @Suppress("DEPRECATION")
+            return context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
+        }
+
+        /** Region-specific apps the core currently recommends to connect directly. */
+        fun regionAppList(): List<String> =
+            if (mobile.Mobile.running()) mobile.Mobile.directApps().lines().filter { it.isNotBlank() } else emptyList()
 
         /** Keeps the app choice: the mode and the sets. */
         fun setAppRouting(context: Context, mode: String, sets: Map<String, Set<String>>) {
