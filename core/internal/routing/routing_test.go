@@ -159,10 +159,20 @@ func TestRouterResolvesNamesWhenAsked(t *testing.T) {
 
 func TestRouterRejectsBadRulesAndTags(t *testing.T) {
 	dir := writeLists(t)
-	for _, rules := range [][]string{{"geosite:missing"}, {"geoip:zz"}, {"regexp:("}, {"what is this"}} {
+	for _, rules := range [][]string{{"regexp:("}, {"what is this"}} {
 		if _, err := New(Config{Dir: dir, Direct: rules}); err == nil {
 			t.Errorf("%v: expected an error", rules)
 		}
+	}
+	r, err := New(Config{Dir: dir, Direct: []string{"geosite:missing", "geoip:zz", "domain:works.example"}})
+	if err != nil {
+		t.Fatalf("missing optional tags must not disable routing: %v", err)
+	}
+	if !slices.Equal(r.MissingTags, []string{"geosite:missing", "geoip:zz"}) {
+		t.Fatalf("missing tags %v", r.MissingTags)
+	}
+	if got := r.Decide(context.Background(), "sub.works.example", nil); got != Direct {
+		t.Fatalf("remaining rules stopped working: %s", got)
 	}
 	if _, err := New(Config{Dir: t.TempDir(), Direct: []string{"geosite:all"}}); err == nil {
 		t.Error("a missing file is an error")
