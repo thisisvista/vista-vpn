@@ -303,10 +303,9 @@ func (d *Daemon) configureWarpFallback(e *proxyEngine, cfg *proxy.ControllerConf
 			return nil, errors.New("WARP engine is unavailable")
 		}
 		logx.Warn("direct upstream session failed; preparing TCP and UDP sessions to use WARP fallback err=%s", logx.Err(directErr))
-		// Do not persist a WARP requirement at TCP-dial time: the TLS
-		// handshake and Mozilla upstream session may still fail. The
-		// successful session-rebuild callback records it after dialSession
-		// has established a complete upstream session.
+		// Do not persist a WARP requirement when only the local SOCKS
+		// connection succeeds. The service records it after Mozilla accepts
+		// an actual client CONNECT through the selected route.
 		return manager.DialContext, nil
 	}
 }
@@ -659,9 +658,6 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() && prewarmStarted.Load() {
 		d.stopUnusedWarpPrewarm(e)
 	}
-	if err == nil && controller != nil && controller.UsesScopedUpstream() && warpPassAttempted && !knownWarp && cfg.Warp.Mode == config.WarpModeFallback {
-		d.rememberEngineNeedsWarp(e)
-	}
 	if err != nil && knownWarp && ctx.Err() == nil {
 		// A saved preference is not a permanent lock: if WARP is unavailable
 		// today, give the ordinary Direct route a chance before failing.
@@ -722,7 +718,6 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			// continues through the configured TCP transport fallbacks.
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
 				controller, err = alternate, nil
-				d.rememberEngineNeedsWarp(e)
 				logx.Info("direct upstream failed; connected through the prewarmed WARP route")
 			} else {
 				logx.Warn("direct and WARP fallback connections failed direct_err=%s warp_err=%s", logx.Err(err), logx.Err(warpConnectErr))
@@ -965,9 +960,6 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() && prewarmStarted.Load() {
 		d.stopUnusedWarpPrewarm(e)
 	}
-	if err == nil && controller != nil && controller.UsesScopedUpstream() && warpPassAttempted && !knownWarp && e.cfg.Warp.Mode == config.WarpModeFallback {
-		d.rememberEngineNeedsWarp(e)
-	}
 	if err != nil && ctx.Err() == nil && e.cfg.Warp.Mode == config.WarpModeFallback {
 		if warpReady == nil {
 			warpReady = d.prewarmWarp(e)
@@ -981,7 +973,6 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 			e.warpAttempted.Store(true)
 			if alternate, warpConnectErr := proxy.NewController(warpConfig); warpConnectErr == nil {
 				controller, err = alternate, nil
-				d.rememberEngineNeedsWarp(e)
 				logx.Info("direct reconnect failed; reconnected through the prewarmed WARP route")
 			} else {
 				logx.Warn("direct reconnect and WARP fallback failed direct_err=%s warp_err=%s", logx.Err(err), logx.Err(warpConnectErr))
@@ -989,9 +980,6 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 		} else {
 			logx.Warn("direct reconnect failed and WARP was not ready: %s", logx.Err(warpErr))
 		}
-	}
-	if err == nil && controller != nil && !controller.UsesScopedUpstream() {
-		d.forgetEngineNeedsWarp(e)
 	}
 	if err != nil {
 		if next, ok := cfg.Failover.Failed(cfg.Location, fallbackList(cfg.Fallback), cfg.Server, err); ok {
@@ -1148,13 +1136,28 @@ func (d *Daemon) runController(engine *proxyEngine, controller *proxy.Controller
 	// Set before the loops start, which may rebuild the session.
 	controller.OnSessionRebuilt = func() {
 		if engine.currentController() == controller && d.currentEngine() == engine {
-			if engine.cfg.Warp.Mode == config.WarpModeFallback && controller.UsesScopedUpstream() {
-				// Match Arman's NetworkNote(false): only a complete replacement
-				// Mozilla session proves this network actually needs WARP.
-				d.rememberEngineNeedsWarp(engine)
-			}
 			d.updateWarpUDP(engine, controller)
 			d.autoTest(engine, "session rebuilt")
+		}
+	}
+	var notedRoute atomic.Int32
+	notedRoute.Store(2) // no successful client tunnel has established route health yet
+	controller.OnUpstreamConnected = func() {
+		if engine.currentController() != controller || d.currentEngine() != engine ||
+			engine.cfg.Warp.Mode != config.WarpModeFallback {
+			return
+		}
+		route := int32(0)
+		if controller.UsesScopedUpstream() {
+			route = 1
+		}
+		if notedRoute.Swap(route) == route {
+			return
+		}
+		if route == 1 {
+			d.rememberEngineNeedsWarp(engine)
+		} else {
+			d.forgetEngineNeedsWarp(engine)
 		}
 	}
 	controller.OnServerSwitched = engine.serverSwitched
