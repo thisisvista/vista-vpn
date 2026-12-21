@@ -41,8 +41,14 @@ func do(req *http.Request) (*http.Response, error) {
 	triedRelay := false
 	if tokenRoutes {
 		var shared tokenAttempt
-		if retry != nil {
+		if retry != nil && req.Context().Err() == nil {
 			shared = tokenAttempt{"shared-relay", func(r *http.Request) (*http.Response, error) {
+				if errors.Is(r.Context().Err(), context.DeadlineExceeded) {
+					r = recoverable(r)
+				}
+				if r.Context().Err() != nil {
+					return nil, r.Context().Err()
+				}
 				triedRelay = true
 				return retry(r)
 			}}
@@ -76,7 +82,7 @@ func do(req *http.Request) (*http.Response, error) {
 		}
 	}
 
-	if retry != nil && !triedRelay && req.Context().Err() == nil {
+	if retry != nil && !triedRelay && (req.Method == http.MethodGet || req.Method == http.MethodHead) {
 		if recovered, retryErr := retry(recoverable(req)); retryErr == nil && recovered != nil {
 			if resp != nil {
 				resp.Body.Close()
