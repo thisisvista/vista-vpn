@@ -327,6 +327,10 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	}
 	if options.MTU != 0 {
 		env = append(env, fmt.Sprintf("AETHER_MASQUE_MTU=%d", options.MTU))
+	} else {
+		// Match Arman's engineTuning: 1280 is the safe default for mobile
+		// and PPPoE paths where a 1500-byte inner packet may be fragmented.
+		env = append(env, "AETHER_MASQUE_MTU=1280")
 	}
 	if transport == "h3" && options.Noize != "" {
 		env = append(env, "AETHER_NOIZE="+options.Noize)
