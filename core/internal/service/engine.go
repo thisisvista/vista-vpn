@@ -103,6 +103,7 @@ func (d *Daemon) engineWarpOperatorKey(ctx context.Context, e *proxyEngine) stri
 	if validNetworkIdentity(identity) && e.warpOperatorNetwork == identity && validNetworkIdentity(e.warpOperatorKey) {
 		key := e.warpOperatorKey
 		e.warpMu.Unlock()
+		netstate.SetLabel(key)
 		return key
 	}
 	e.warpOperatorKey = ""
