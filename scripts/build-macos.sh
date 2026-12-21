@@ -56,10 +56,19 @@ tun="$app/Contents/MacOS/vista-vpn-tun"
 lipo -create -output "$core" "$stage/core-arm64" "$stage/core-amd64"
 lipo -create -output "$tun" "$stage/tun-arm64" "$stage/tun-amd64"
 
+# The pinned WARP engine is universal in the same way as the core.
+engine="$app/Contents/MacOS/aether"
+if [ -f "$root/third_party/aether/macos-arm64/aether" ] && [ -f "$root/third_party/aether/macos-amd64/aether" ]; then
+  lipo -create -output "$engine" "$root/third_party/aether/macos-arm64/aether" "$root/third_party/aether/macos-amd64/aether"
+  chmod 0755 "$engine"
+else
+  echo "No WARP engine in $root/third_party/aether/macos-*; this build has no WARP" >&2
+fi
 
 # The programs inside the bundle change it: sign them, then the whole app.
 codesign --force --sign - "$core"
 codesign --force --sign - "$tun"
+[ ! -f "$engine" ] || codesign --force --sign - "$engine"
 codesign --force --deep --sign - "$app"
 # The TUN service's update signature is of its executable as signed, and
 # goes to Contents/Resources (only code may be in Contents/MacOS); the app
