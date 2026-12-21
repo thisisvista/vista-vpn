@@ -910,6 +910,10 @@
   },
   "systemProxyTakenOff": "Another program turned the system proxy off, so traffic doesn't go through the VPN.",
   "setSystemProxyAgain": "Set it again",
+  "upstreamLoopBody": "The upstream proxy {address} is on this computer, but its program was not found. Add it to “Programs that bypass the VPN” (Settings, TUN), or its connections loop back into the VPN.",
+  "@upstreamLoopBody": {"description": "Shown on the home page in TUN mode when a local upstream proxy process could not be excluded.", "placeholders": {"address": {"type": "String"}}},
+  "upstreamLoopBodyMac": "The upstream proxy {address} is on this computer, and in TUN mode its connections loop back into the VPN. Use the system proxy mode, or a proxy on another device.",
+  "@upstreamLoopBodyMac": {"description": "Same warning on macOS, where no program can skip the TUN.", "placeholders": {"address": {"type": "String"}}},
   "modeTun": "TUN",
   "@modeTun": {
     "description": "The connection mode that sends every app through the VPN with a TUN adapter (system_proxy.mode tun)."
