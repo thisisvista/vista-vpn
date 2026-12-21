@@ -10,13 +10,13 @@ import (
 func TestUserNameHidden(t *testing.T) {
 	mask := newUserMask([]string{"Sam-Laptop", "Sam-Laptop", "a", ""})
 	for in, want := range map[string]string{
-		\`data_dir=C:\\Users\\Sam-Laptop\\AppData\\Local\\Programs\\Vista VPN\\user-data\`: \`data_dir=C:\\Users\\****\\AppData\\Local\\Programs\\Vista VPN\\user-data\`,
-		\`path=C:/Users/Sam-Laptop/x and /home/Sam-Laptop/.config, /Users/Sam-Laptop\`: \`path=C:/Users/****/x and /home/****/.config, /Users/****\`,
-		\`account Sam-Laptop signed in\`: \`account Sam-Laptop signed in\`,
-		\`C:\\Users\\a\\x\`: \`C:\\Users\\a\\x\`,
+		"data_dir=C:\\Users\\Sam-Laptop\\AppData\\Local\\Programs\\Vista VPN\\user-data": "data_dir=C:\\Users\\****\\AppData\\Local\\Programs\\Vista VPN\\user-data",
+		"path=C:/Users/Sam-Laptop/x and /home/Sam-Laptop/.config, /Users/Sam-Laptop": "path=C:/Users/****/x and /home/****/.config, /Users/****",
+		"account Sam-Laptop signed in": "account Sam-Laptop signed in",
+		"C:\\Users\\a\\x": "C:\\Users\\a\\x",
 	} {
 		if got := mask.Replace(in); got != want {
-			t.Errorf("%q:\\n got %q\\nwant %q", in, got, want)
+			t.Errorf("%q:\n got %q\nwant %q", in, got, want)
 		}
 	}
 }
