@@ -169,6 +169,9 @@ type relayFallback struct {
 	network    string
 }
 
+// AllowsRenewalTunnel keeps the configured API relay available as a fallback.
+func (*relayFallback) AllowsRenewalTunnel() bool { return true }
+
 func (t *relayFallback) RoundTrip(req *http.Request) (*http.Response, error) {
 	if guardian.UsesTokenRoutes(req) {
 		return guardian.DoTokenRoutes(req, t.tryGuardianRelay)
