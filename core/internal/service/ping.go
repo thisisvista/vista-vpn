@@ -386,7 +386,10 @@ func (d *Daemon) pingWarpDialer(engine *proxyEngine) (func(context.Context, stri
 		engine.warpMu.Lock()
 		manager := engine.warpManager
 		engine.warpMu.Unlock()
-		usingWarp = manager != nil && manager.Running() && manager.TunnelReady()
+		// Manager.Start holds its internal mutex for the entire readiness
+		// window. TunnelReady is atomic, so a Ping during startup must not
+		// block behind Running() for up to the full WARP startup timeout.
+		usingWarp = manager != nil && manager.TunnelReady()
 	}
 	if !usingWarp {
 		return nil, false, nil
@@ -394,7 +397,7 @@ func (d *Daemon) pingWarpDialer(engine *proxyEngine) (func(context.Context, stri
 	engine.warpMu.Lock()
 	manager := engine.warpManager
 	engine.warpMu.Unlock()
-	if manager == nil || !manager.Running() || !manager.TunnelReady() {
+	if manager == nil || !manager.TunnelReady() {
 		return nil, true, errors.New("the active WARP route is not ready for latency measurement")
 	}
 	return manager.DialContext, true, nil
