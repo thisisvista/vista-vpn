@@ -188,6 +188,55 @@ func TestSupervisorRestartsUnexpectedAetherExit(t *testing.T) {
 	}
 }
 
+func TestSupervisorRotatesAfterNoUsableGateway(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "aether")
+	if err := os.WriteFile(binary, []byte("test executable placeholder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager := New(binary, filepath.Join(dir, "private"))
+	// If the supervisor does not rotate immediately, this long delay keeps
+	// the test from passing by an ordinary crash restart.
+	manager.restartDelay = func(int) time.Duration { return time.Hour }
+	first := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	second := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	first.onStart = func() { manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345") }
+	secondStarted := make(chan struct{})
+	var secondEnv []string
+	var mu sync.Mutex
+	calls := 0
+	manager.startProcess = func(_ string, _ []string, env []string) process {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if calls == 1 {
+			return first
+		}
+		secondEnv = append([]string(nil), env...)
+		return second
+	}
+	second.onStart = func() {
+		manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
+		close(secondStarted)
+	}
+	manager.probe = func(context.Context, string) error { return nil }
+	if _, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second}); err != nil {
+		t.Fatalf("initial Start: %v", err)
+	}
+	manager.noteAetherLine("no usable MASQUE gateway found")
+	select {
+	case <-secondStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("supervisor did not rotate to the next automatic method after no gateway answered")
+	}
+	if strings.Contains(strings.Join(secondEnv, "\n"), "AETHER_MASQUE_SNI=") {
+		t.Fatalf("second automatic method should be plain, but SNI override remains: %v", secondEnv)
+	}
+	if err := manager.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
 func TestRestartBackoffIsBounded(t *testing.T) {
 	want := []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute, time.Minute}
 	for i, expected := range want {
