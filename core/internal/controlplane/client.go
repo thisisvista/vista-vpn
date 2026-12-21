@@ -52,6 +52,29 @@ var defaultTransport = func() *http.Transport {
 // (service.relayFallback), rather than waiting for the default's half a
 // minute.
 func QuickTransport(wait time.Duration) *http.Transport {
+	return quickTransport(wait, hellosplit.Wrap)
+}
+
+// QuickTransportWithMode fixes the ClientHello fragmentation mode for one route.
+func QuickTransportWithMode(wait time.Duration, mode string) *http.Transport {
+	return quickTransport(wait, func(conn net.Conn) net.Conn {
+		return hellosplit.WrapMode(conn, mode)
+	})
+}
+
+// QuickTransportTo changes only the TCP destination. The request URL remains
+// unchanged, so TLS still authenticates the original Guardian hostname.
+func QuickTransportTo(wait time.Duration, mode, address string) *http.Transport {
+	t := QuickTransportWithMode(wait, mode)
+	resolve := t.DialContext
+	t.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return resolve(ctx, network, address)
+	}
+	t.DialTLSContext = firefoxTLS(t.DialContext, wait)
+	return t
+}
+
+func quickTransport(wait time.Duration, wrap func(net.Conn) net.Conn) *http.Transport {
 	t := defaultTransport.Clone()
 	t.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
 		ctx, cancel := context.WithTimeout(ctx, dialTimeout)
@@ -60,7 +83,7 @@ func QuickTransport(wait time.Duration) *http.Transport {
 		if err != nil {
 			return nil, err
 		}
-		return hellosplit.Wrap(conn), nil
+		return wrap(conn), nil
 	}
 	t.DialTLSContext = firefoxTLS(t.DialContext, wait)
 	t.TLSHandshakeTimeout = wait
