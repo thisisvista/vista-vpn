@@ -809,6 +809,10 @@ class CoreService : VpnService() {
             try {
                 // Android extracts libaether.so into this app-private native library directory.
                 // The Go core receives the exact path; it does not search shared storage.
+                // Go may default to UTC on Android; keep daily usage and log dates in the phone's zone.
+                java.util.TimeZone.getDefault().let {
+                    mobile.Mobile.setTimeZone(it.id, it.getOffset(System.currentTimeMillis()) / 1000)
+                }
                 val aetherBinary = File(context.applicationInfo.nativeLibraryDir, "libaether.so")
                 mobile.Mobile.setAetherBinaryPath(if (aetherBinary.isFile) aetherBinary.absolutePath else "")
                 mobile.Mobile.start(dataDir(context).absolutePath, on)
