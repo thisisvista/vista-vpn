@@ -10,7 +10,7 @@ import (
 
 // settingsSummary is a privacy-safe one-line snapshot of connection settings.
 // It records modes and switches only: never relay URLs, proxy addresses,
-// usernames, passwords, DNS hostnames, or other credentials.
+// usernames, passwords, DNS hostnames, or other user-supplied endpoints.
 func settingsSummary(cfg config.Config) string {
 	n := cfg.Network
 	onOff := func(on bool) string {
@@ -20,6 +20,10 @@ func settingsSummary(cfg config.Config) string {
 	orDefault := func(value, fallback string) string {
 		if strings.TrimSpace(value) == "" { return fallback }
 		return value
+	}
+	configured := func(value string) string {
+		if strings.TrimSpace(value) == "" { return "auto" }
+		return "custom"
 	}
 
 	warpMode := orDefault(cfg.Warp.Mode, config.WarpModeFallback)
@@ -60,9 +64,9 @@ func settingsSummary(cfg config.Config) string {
 		onOff(n.SharedRelayInUse()),
 		orDefault(n.APIRelayECH, "on"),
 		warpMode,
-		orDefault(cfg.Warp.SNI, "auto"),
-		orDefault(cfg.Warp.IP, "auto"),
-		orDefault(cfg.Warp.Endpoint, "auto"),
+		configured(cfg.Warp.SNI),
+		configured(cfg.Warp.IP),
+		configured(cfg.Warp.Endpoint),
 		orDefault(cfg.Warp.Way, "auto"),
 		orDefault(cfg.Warp.Scan, "auto"),
 		func() string {
