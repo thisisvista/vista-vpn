@@ -170,6 +170,9 @@ type relayFallback struct {
 }
 
 func (t *relayFallback) RoundTrip(req *http.Request) (*http.Response, error) {
+	if guardian.UsesTokenRoutes(req) {
+		return guardian.DoTokenRoutes(req, t.tryGuardianRelay)
+	}
 	first, second := http.RoundTripper(t.direct), http.RoundTripper(t.relay)
 	if t.relayFirst() {
 		first, second = second, first
@@ -183,15 +186,11 @@ func (t *relayFallback) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	retry, retryWhy, retryErr := t.try(second, req)
 	if first == t.relay && retryWhy == "" && retryErr == nil {
-		// The relay failed, Mozilla answered: directly from now on.
 		t.mu.Lock()
 		t.relayUntil = time.Time{}
 		t.mu.Unlock()
 	}
 	if retryWhy == "HTTP 451" && retry != nil {
-		// Both routes have received a definitive region refusal. Preserve the
-		// response so Guardian can try its doubled direct path and then the
-		// shared pool. A later ambiguous transport error must not be hidden.
 		if resp != nil {
 			resp.Body.Close()
 		}
@@ -200,8 +199,6 @@ func (t *relayFallback) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	if retryErr != nil && retryWhy != "" && resp != nil &&
 		resp.StatusCode == http.StatusUnavailableForLegalReasons {
-		// The second route failed before connecting, so the first route's 451
-		// remains definitive and can safely proceed to Guardian recovery.
 		resp.Request = req
 		return resp, nil
 	}
@@ -215,6 +212,12 @@ func (t *relayFallback) RoundTrip(req *http.Request) (*http.Response, error) {
 		retry.Request = req
 	}
 	return retry, retryErr
+}
+
+// tryGuardianRelay is the last route in Guardian's token-specific policy.
+func (t *relayFallback) tryGuardianRelay(req *http.Request) (*http.Response, error) {
+	resp, _, err := t.try(t.relay, req)
+	return resp, err
 }
 
 // try sends req through rt. why is set when another way may be tried: the
