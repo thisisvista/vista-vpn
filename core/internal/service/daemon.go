@@ -1277,6 +1277,13 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 	if err := config.Save(d.paths.Config, next); err != nil {
 		return settingsChange{}, err
 	}
+	// A Guardian route learned with the previous DNS or network settings
+	// must not bias token acquisition after those settings change.
+	if !slices.Equal(next.DNS.Servers, prev.DNS.Servers) ||
+		next.DNS.FallbackToSystem != prev.DNS.FallbackToSystem ||
+		next.Network != prev.Network {
+		guardian.ClearTokenRouteCache()
+	}
 	d.mu.Lock()
 	d.cfg = next
 	d.mu.Unlock()
