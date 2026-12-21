@@ -13,13 +13,13 @@ import (
 func TestTokenRouteNetwork(t *testing.T) {
 	t.Cleanup(func() {
 		netstate.SetLabel("")
-		_ = resolver.SetUpstreamProxy("socks5", "", "", "")
+		_ = resolver.SetUpstreamProxy("", "", "")
 	})
 	netstate.SetLabel("AS44244")
 	if got := tokenRouteNetwork(); got != "AS44244" {
 		t.Fatalf("by operator: %q", got)
 	}
-	if err := resolver.SetUpstreamProxy("socks5", "127.0.0.1:1", "", ""); err != nil {
+	if err := resolver.SetUpstreamProxy("127.0.0.1:1", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := tokenRouteNetwork(); got != "AS44244 via proxy" {
