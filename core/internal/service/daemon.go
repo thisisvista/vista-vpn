@@ -1032,6 +1032,14 @@ func (d *Daemon) accountsChanged() error {
 	if err := d.mgr.Reload(enabled); err != nil {
 		return err
 	}
+	// If the active account stopped working, settle on the first ready one
+	// so the account list immediately reflects what the next connection uses.
+	acc, settled, err := d.mgr.SettleActive()
+	if err != nil {
+		logx.Warn("making an account the active one failed err=%s", logx.Err(err))
+	} else if settled {
+		logx.Info("account is now the active one account=%s id=%s", logx.Email(acc.Name()), acc.ID)
+	}
 	engine := d.currentEngine()
 	if engine == nil {
 		d.RequestRestart()
@@ -1039,7 +1047,7 @@ func (d *Daemon) accountsChanged() error {
 	}
 	// An account signed in again or added may wake what failed before.
 	engine.wakeAgainNow()
-	if _, ok := d.mgr.Active(); !ok {
+	if _, ok := d.mgr.Active(); settled || !ok {
 		go d.switchAccount(engine)
 	}
 	return nil
