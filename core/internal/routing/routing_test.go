@@ -236,6 +236,22 @@ func TestDownloadKeepsOldListOnFailure(t *testing.T) {
 
 // Each region has its usual list set: Loyalsoldier's for China,
 // Chocolate4U's for the others (Iran's rules need its geosite:ir).
+func TestSourceMissingRegions(t *testing.T) {
+	var loyalsoldier, chocolate *Source
+	for i := range Sources {
+		switch Sources[i].ID {
+		case "loyalsoldier": loyalsoldier = &Sources[i]
+		case "chocolate4u": chocolate = &Sources[i]
+		}
+	}
+	if loyalsoldier == nil || !slices.Contains(loyalsoldier.MissingRegions, RegionIran) {
+		t.Fatal("Loyalsoldier must identify Iran as an incomplete region")
+	}
+	if chocolate == nil || slices.Contains(chocolate.MissingRegions, RegionIran) {
+		t.Fatal("Chocolate4U should include Iran")
+	}
+}
+
 func TestRegionSources(t *testing.T) {
 	for region, want := range map[string]string{RegionIran: "chocolate4u", RegionChina: "loyalsoldier", RegionRussia: "chocolate4u", RegionTurkey: "chocolate4u", NoRegion: "chocolate4u"} {
 		if got := RegionSource(region).ID; got != want {
