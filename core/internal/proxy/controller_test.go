@@ -403,3 +403,27 @@ func TestSwitchUpstreamToFallbackIsIdempotent(t *testing.T) {
 		t.Fatalf("fallback callback called %d times, want once", callbackCalls)
 	}
 }
+
+func TestOpenTunnelNotifiesSuccessfulUpstream(t *testing.T) {
+	session := &fakeProxySession{}
+	controller := &Controller{
+		current: &managedSession{
+			session:   session,
+			expiresAt: time.Now().Add(time.Minute),
+			accepting: true,
+		},
+	}
+	var notified atomic.Int32
+	controller.OnUpstreamConnected = func() {
+		notified.Add(1)
+	}
+
+	conn, err := controller.OpenTunnel("example.com:443")
+	if err != nil {
+		t.Fatalf("OpenTunnel returned error: %v", err)
+	}
+	_ = conn.Close()
+	if got := notified.Load(); got != 1 {
+		t.Fatalf("expected one successful-upstream notification, got %d", got)
+	}
+}
