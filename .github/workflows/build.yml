@@ -188,6 +188,12 @@ jobs:
           # it they take none.
           VISTA_VPN_SIGNING_KEY: ${{ secrets.VISTA_VPN_SIGNING_KEY }}
         run: ./scripts/build-windows.ps1
+      - name: Verify WARP engine payload
+        shell: pwsh
+        run: |
+          $v = '${{ needs.test.outputs.version }}'
+          $engine = "dist/Vista-VPN-$v/core/aether.exe"
+          if (-not (Test-Path $engine)) { throw "WARP engine missing from Windows package: $engine" }
       - name: Release names
         shell: pwsh
         run: |
@@ -436,6 +442,10 @@ jobs:
           # take only updates it signed; without it they take none.
           VISTA_VPN_SIGNING_KEY: ${{ secrets.VISTA_VPN_SIGNING_KEY }}
         run: bash scripts/build-linux.sh
+      - name: Verify WARP engine payload
+        run: |
+          archive="dist/Vista-VPN-${{ needs.test.outputs.version }}-Linux-${{ matrix.arch }}.tar.gz"
+          tar -tzf "$archive" | grep -Fx "vista-vpn/core/aether"
       - name: Release name
         run: |
           mkdir out
@@ -515,6 +525,10 @@ jobs:
           # take only updates it signed; without it they take none.
           VISTA_VPN_SIGNING_KEY: ${{ secrets.VISTA_VPN_SIGNING_KEY }}
         run: bash scripts/build-macos.sh
+      - name: Verify WARP engine payload
+        run: |
+          archive="dist/Vista-VPN-${{ needs.test.outputs.version }}-macOS.tar.gz"
+          tar -tzf "$archive" | grep -F "Vista VPN.app/Contents/MacOS/aether"
       # The app's own update, end to end: the app just built, in
       # /Applications, updates itself to a test release on loopback
       # (scripts/test-update-macos.sh). Not yet run on a Mac but here, so a
