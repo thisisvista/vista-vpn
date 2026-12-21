@@ -26,72 +26,86 @@ func SetRegionRecovery(retry func(*http.Request) (*http.Response, error)) {
 }
 
 func do(req *http.Request) (*http.Response, error) {
-	return doWithTransport(req, nil)
-}
-
-// doWithTransport bypasses global renewal-tunnel routing and uses the supplied
-// request-scoped route. Recovery callbacks are not used because they may escape it.
-func doWithTransport(req *http.Request, transport http.RoundTripper) (*http.Response, error) {
-	if transport != nil { return controlplane.DoWithTransport(req, transport) }
-	// The existing upstream session can carry Guardian renewal traffic when
-	// it is healthy. Other API requests retain their configured control-plane
-	// transport and the existing region-recovery behavior.
 	if isRenewalTunnelRequest(req) {
 		if resp, err, handled := controlplane.TryRenewalTunnel(req); handled {
 			return resp, err
 		}
 	}
-	resp, err := controlplane.Do(req)
-	if err != nil {
-		// An explicit cancellation belongs to the caller and must never be
-		// bypassed. A transport failure is retried only for safe, read-only
-		// Guardian methods: POST /activate may have succeeded remotely even
-		// when its response was lost, so replaying it could duplicate effects.
-		if errors.Is(err, context.Canceled) || errors.Is(req.Context().Err(), context.Canceled) {
+	regionRecovery.RLock()
+	retry := regionRecovery.retry
+	regionRecovery.RUnlock()
+
+	tokenRoutes := controlplane.UsesDefaultTransport() && UsesTokenRoutes(req)
+	var resp *http.Response
+	var err error
+	triedRelay := false
+	if tokenRoutes {
+		var shared tokenAttempt
+		if retry != nil {
+			shared = tokenAttempt{"shared-relay", func(r *http.Request) (*http.Response, error) {
+				triedRelay = true
+				return retry(r)
+			}}
+		}
+		resp, err = doTokenRoutes(req, shared)
+		if err != nil || resp == nil || resp.StatusCode != http.StatusUnavailableForLegalReasons {
 			return resp, err
 		}
-		if req.Method != http.MethodGet && req.Method != http.MethodHead {
-			return resp, err
-		}
-		if retry := regionRecoveryRetry(); retry != nil {
-			recoveryReq := req
-			if errors.Is(req.Context().Err(), context.DeadlineExceeded) {
-				// The recovery callback owns a separate, bounded timeout.
-				recoveryReq = req.Clone(context.WithoutCancel(req.Context()))
-			}
-			if recovered, retryErr := retry(recoveryReq); retryErr == nil && recovered != nil {
-				return recovered, nil
-			}
-		}
+	} else {
+		resp, err = controlplane.Do(req)
+	}
+
+	refused := err == nil && resp != nil && resp.StatusCode == http.StatusUnavailableForLegalReasons
+	unreachable := err != nil && !errors.Is(err, context.Canceled)
+	if !refused && !unreachable {
 		return resp, err
 	}
-	if resp == nil || resp.StatusCode != http.StatusUnavailableForLegalReasons {
-		return resp, nil
-	}
 
-	// Mozilla's CDN edge refuses the region for the literal Guardian path
-	// before the request reaches Guardian. A doubled leading slash does not
-	// match that edge rule, while the origin still routes it to the same
-	// handler. Try that direct route first, so no relay is needed, and fall
-	// back to the configured recovery only if it is still refused.
-	if direct, ok := doubledPathRequest(req); ok {
-		doubled, doubledErr := controlplane.Do(direct)
-		if doubledErr == nil && doubled != nil {
-			if doubled.StatusCode != http.StatusUnavailableForLegalReasons {
-				resp.Body.Close()
-				return doubled, nil
+	// A doubled leading slash bypasses the CDN's regional edge rule while
+	// preserving the Guardian origin and request semantics.
+	if refused {
+		if direct, ok := doubledPathRequest(req); ok {
+			doubled, doubledErr := controlplane.Do(direct)
+			if doubledErr == nil && doubled != nil {
+				if doubled.StatusCode != http.StatusUnavailableForLegalReasons {
+					resp.Body.Close()
+					return doubled, nil
+				}
+				doubled.Body.Close()
 			}
-			doubled.Body.Close()
 		}
 	}
 
-	if retry := regionRecoveryRetry(); retry != nil && req.Context().Err() == nil {
-		if recovered, retryErr := retry(req); retryErr == nil && recovered != nil {
-			resp.Body.Close()
+	if retry != nil && !triedRelay && req.Context().Err() == nil {
+		if recovered, retryErr := retry(recoverable(req)); retryErr == nil && recovered != nil {
+			if resp != nil {
+				resp.Body.Close()
+			}
+			if tokenRoutes && recovered.StatusCode == http.StatusOK {
+				recordTokenRoute(req, tokenRoutesCache.Load(), tokenRouteNetwork(), "shared-relay")
+			}
 			return recovered, nil
 		}
 	}
-	return resp, nil
+	return resp, err
+}
+
+// recoverable detaches an expired deadline so a bounded recovery route can
+// make its own attempt. Explicit cancellation is handled before this point.
+func recoverable(req *http.Request) *http.Request {
+	if req.Context().Err() == nil {
+		return req
+	}
+	return req.Clone(context.WithoutCancel(req.Context()))
+}
+
+// doWithTransport uses a request-scoped route without changing the global
+// control-plane client or allowing recovery to escape that route.
+func doWithTransport(req *http.Request, transport http.RoundTripper) (*http.Response, error) {
+	if transport != nil {
+		return controlplane.DoWithTransport(req, transport)
+	}
+	return do(req)
 }
 
 func regionRecoveryRetry() func(*http.Request) (*http.Response, error) {
