@@ -711,6 +711,8 @@ func (d *Daemon) NetworkChangedWithIdentityAndForce(up bool, identity string, fo
 // watchNetwork.
 func (d *Daemon) networkChange(up bool) {
 	change := d.networkChanges.Add(1)
+	// A route remembered for the previous physical network must not be reused here.
+	netstate.SetLabel("")
 	// Keep the WARP supervisor informed about the underlying physical network.
 	// It must not rotate methods or burn restart attempts while the device is offline.
 	var restartWarp func() bool
