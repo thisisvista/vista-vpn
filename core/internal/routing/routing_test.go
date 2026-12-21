@@ -388,8 +388,8 @@ func TestExtRulesReadAnotherGeoSiteFile(t *testing.T) {
 	if len(r.Missing) != 0 || r.Decide(context.Background(), "app.bank.test", nil) != Direct {
 		t.Fatalf("ext rule not applied: missing %v", r.Missing)
 	}
-	if _, err := New(Config{Dir: dir, Direct: []string{"ext:iran.dat:nope"}}); err == nil {
-		t.Fatal("a tag the file lacks is an error")
+	if r, err := New(Config{Dir: dir, Direct: []string{"ext:iran.dat:nope"}}); err != nil || !slices.Equal(r.MissingTags, []string{"ext:iran.dat:nope"}) {
+		t.Fatalf("a tag the file lacks is reported and left out: %v %v", err, r)
 	}
 	for _, bad := range []string{"ext:iran.dat", "ext:../x.dat:ir", "ext:list.txt:ir"} {
 		if err := Validate([]string{bad}); err == nil {
