@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/thisisvista/vista-vpn/core/internal/fxa"
+	"github.com/thisisvista/vista-vpn/core/internal/resolver"
 )
 
 // A browser sign-in is refused before anything runs when the email or the
@@ -224,4 +225,11 @@ func TestBrowserSignInWaitsForConfirmation(t *testing.T) {
 			t.Fatalf("waitSessionConfirmed = %v, want context.Canceled", err)
 		}
 	})
+}
+
+func TestSignInFailureExplainsDNSOnlyFailure(t *testing.T) {
+	problem := signInFailure(fmt.Errorf("sign-in request: %w", resolver.ErrServersOnly))
+	if problem.code != signInDNS || !strings.Contains(problem.text, "system DNS") {
+		t.Fatalf("DNS-only failure = %+v", problem)
+	}
 }
