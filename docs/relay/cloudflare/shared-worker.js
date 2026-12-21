@@ -170,7 +170,7 @@ export default {
     let body = null;
     if (method === "POST") {
       const declared = request.headers.get("content-length");
-      if (declared !== null && (!/^\\d+$/.test(declared) || Number(declared) > MAX_REQUEST_BODY)) {
+      if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_REQUEST_BODY)) {
         return fail(413, "request body exceeds 1 MiB");
       }
       try {
