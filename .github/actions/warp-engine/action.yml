@@ -28,19 +28,21 @@ runs:
             *) echo "no pinned checksum for $1" >&2; return 1 ;;
           esac
         }
+        py=python3
+        "$py" -c '' 2>/dev/null || py=python
         for pair in $PLATFORMS; do
           archive="aether-${pair%%=*}"
           dir="third_party/aether/${pair#*=}"
           file="$RUNNER_TEMP/$archive"
           curl -fsSL --retry 3 -o "$file" "$RELEASE/$archive"
           want="$(pinned "$archive")"
-          got="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$file")"
+          got="$("$py" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$file")"
           if [ "$got" != "$want" ]; then
             echo "$archive: SHA-256 $got, pinned $want" >&2
             exit 1
           fi
           mkdir -p "$dir"
-          python3 - "$file" "$dir" <<'PY'
+          "$py" - "$file" "$dir" <<'PY'
         import os, shutil, sys, tarfile, zipfile
         src, dst = sys.argv[1:]
         names = {"aether", "aether.exe"}
