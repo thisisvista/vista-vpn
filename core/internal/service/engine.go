@@ -760,11 +760,6 @@ func (d *Daemon) connectEngine(ctx context.Context, e *proxyEngine) (*proxy.Cont
 			}
 		}
 	}
-	if err == nil && controller != nil && !controller.UsesScopedUpstream() {
-		// A successful Direct session proves this network no longer needs
-		// the remembered WARP-first preference.
-		d.forgetEngineNeedsWarp(e)
-	}
 	if err != nil {
 		// A server that keeps failing to connect gives way to another of
 		// the location, saved as the persisted choice that the next wake
