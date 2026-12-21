@@ -900,13 +900,29 @@ func TestStopCancelsSupervisorRestartDuringStartup(t *testing.T) {
 // back to the old loopback port captured before the reconnect.
 func TestEndpointIsCurrentRejectsReplacedLoopback(t *testing.T) {
 	manager := New("/unused", "/unused")
-	manager.endpoint = "127.0.0.1:41001"
+	manager.setEndpoint("127.0.0.1:41001")
 	if !manager.endpointIsCurrent("127.0.0.1:41001") {
 		t.Fatal("active endpoint should match")
 	}
+
+	// Start holds mu while it waits for Aether readiness. Endpoint readers
+	// must not wait for that potentially 130-second operation.
 	manager.mu.Lock()
-	manager.endpoint = "127.0.0.1:41002"
+	read := make(chan string, 1)
+	go func() { read <- manager.Endpoint() }()
+	select {
+	case got := <-read:
+		if got != "127.0.0.1:41001" {
+			manager.mu.Unlock()
+			t.Fatalf("endpoint while startup mutex is held = %q", got)
+		}
+	case <-time.After(250 * time.Millisecond):
+		manager.mu.Unlock()
+		t.Fatal("Endpoint blocked behind the startup mutex")
+	}
 	manager.mu.Unlock()
+
+	manager.setEndpoint("127.0.0.1:41002")
 	if manager.endpointIsCurrent("127.0.0.1:41001") {
 		t.Fatal("a dial holding the previous endpoint must be rejected after replacement")
 	}
