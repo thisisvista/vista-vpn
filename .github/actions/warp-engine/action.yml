@@ -34,7 +34,7 @@ runs:
           file="$RUNNER_TEMP/$archive"
           curl -fsSL --retry 3 -o "$file" "$RELEASE/$archive"
           want="$(pinned "$archive")"
-          got="$(sha256sum "$file" | awk '{print $1}')"
+          got="$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$file")"
           if [ "$got" != "$want" ]; then
             echo "$archive: SHA-256 $got, pinned $want" >&2
             exit 1
