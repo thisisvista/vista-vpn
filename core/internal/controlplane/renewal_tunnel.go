@@ -46,13 +46,23 @@ func WithRenewalTunnel(ctx context.Context, dial func(context.Context, string) (
 	return context.WithValue(ctx, renewalTunnelClientKey{}, tunnel), transport.CloseIdleConnections
 }
 
+// allowsRenewalTunnel permits the default route and explicitly approved
+// custom transports (the configured API relay). Unrecognized transports are
+// not used as a renewal tunnel.
+func allowsRenewalTunnel() bool {
+	if route, ok := Transport().(interface{ AllowsRenewalTunnel() bool }); !UsesDefaultTransport() && (!ok || !route.AllowsRenewalTunnel()) {
+		return false
+	}
+	return true
+}
+
 // TryRenewalTunnel attempts one HTTPS control-plane request through the
 // current VPN session. handled=false means the caller may use its normal
 // route. A write is never replayed after a connection was established.
 func TryRenewalTunnel(req *http.Request) (*http.Response, error, bool) {
 	tunnel, _ := req.Context().Value(renewalTunnelClientKey{}).(*http.Client)
 	if tunnel == nil || req.URL == nil || req.URL.Scheme != "https" ||
-		!UsesDefaultTransport() {
+		!allowsRenewalTunnel() {
 		return nil, nil, false
 	}
 
