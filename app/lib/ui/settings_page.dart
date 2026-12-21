@@ -3230,6 +3230,24 @@ class _RoutingListsState extends State<_RoutingLists> {
     }
   }
 
+  /// Ask before choosing a list source that has no tag for Iran's sites.
+  Future<bool> _confirmNoIran(String source, String better) async {
+    final l = AppLocalizations.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: Icon(Icons.warning_amber_rounded, color: Theme.of(context).colorScheme.error),
+        title: Text(l.listSourceNoIranTitle),
+        content: Text(l.listSourceNoIran(ltr(source), ltr(better))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(l.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(l.listSourceNoIranConfirm)),
+        ],
+      ),
+    );
+    return ok == true && mounted;
+  }
+
   Future<void> _update() async {
     final l = AppLocalizations.of(context);
     setState(() => _updating = true);
@@ -3261,6 +3279,8 @@ class _RoutingListsState extends State<_RoutingLists> {
     ]..sort();
     final lines = [
       if (info != null && info.error.isNotEmpty) info.error,
+      if (info != null && info.missingTags.isNotEmpty)
+        l.routingMissingTags(ltr(info.missingTags.join(', '))),
       if (dates.isNotEmpty) l.listsUpdatedAgo(formatSince(l, dates.first)),
       if (files.isNotEmpty)
         [
@@ -3291,9 +3311,19 @@ class _RoutingListsState extends State<_RoutingLists> {
           icon: Icons.cloud_outlined,
           title: l.listSource,
           value: info.source,
-          onChanged: (id) {
+          onChanged: (id) async {
             final s = sources.firstWhere((s) => s.id == id);
-            widget.onSource(s.geositeUrl, s.geoipUrl);
+            final better = sources
+                .where((o) => !o.missingRegions.contains(info.region))
+                .map((o) => o.name)
+                .firstOrNull;
+            if (info.region == 'ir' &&
+                s.missingRegions.contains(info.region) &&
+                better != null &&
+                !await _confirmNoIran(s.name, better)) {
+              return;
+            }
+            await widget.onSource(s.geositeUrl, s.geoipUrl);
           },
           options: [
             for (final s in sources) (s.id, s.name, null),
