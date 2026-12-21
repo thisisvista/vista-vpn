@@ -77,6 +77,15 @@ try {
     & "$PSScriptRoot\build-windows-tun.ps1" -Version $version -Out "$out\core" -PublicKey $public
 } finally { Pop-Location }
 
+# The pinned WARP engine, when the desktop build has downloaded it.
+# CI stages it through .github/actions/warp-engine; local builds may do so too.
+$warpEngine = "$root\third_party\aether\windows-x64\aether.exe"
+if (Test-Path $warpEngine) {
+    Copy-Item $warpEngine "$out\core\aether.exe" -Force
+} else {
+    Write-Host "No WARP engine at $warpEngine; this build has no WARP"
+}
+
 # A clean copy named as the user sees it, for the zip and the installer.
 $stage = "$root\dist\.stage-$version"
 $app = "$stage\Vista VPN"
