@@ -413,7 +413,7 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 				c.passBackoff.opened()
 				if c.failover != nil { c.failover.Worked(ms.server) }
 				c.transports.worked()
-				if c.UsesScopedUpstream() && c.OnUpstreamConnected != nil {
+				if c.OnUpstreamConnected != nil {
 					c.OnUpstreamConnected()
 				}
 				return &managedTunnelConn{
