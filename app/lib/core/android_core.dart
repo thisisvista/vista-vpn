@@ -305,6 +305,9 @@ class AndroidCore {
       tunnelSelectedApps: storedMode == 'include',
       bypass: set('bypass'),
       only: set('only'),
+      suggested: set('region'),
+      declined: set('declined'),
+      missing: set('missing'),
     );
   }
 
@@ -315,6 +318,7 @@ class AndroidCore {
       'mode': mode,
       'bypass': r.bypass.toList(),
       'only': r.only.toList(),
+      'declined': r.declined.toList(),
       'apply': apply,
     });
     appRoutingMode.value = mode;
