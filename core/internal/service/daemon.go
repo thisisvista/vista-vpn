@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -265,7 +267,30 @@ type Daemon struct {
 }
 
 func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
-	return NewDaemonWithAetherBinaryPath(paths, forceVerbose, "")
+	return NewDaemonWithAetherBinaryPath(paths, forceVerbose, packagedAetherBinary())
+}
+
+// packagedAetherBinary finds the optional desktop sidecar beside the core.
+// Android supplies its extracted nativeLibraryDir path through the mobile
+// entry point instead.
+func packagedAetherBinary() string {
+	if runtime.GOOS == "android" {
+		return ""
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	name := "aether"
+	if runtime.GOOS == "windows" {
+		name = "aether.exe"
+	}
+	path := filepath.Join(filepath.Dir(exe), name)
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return path
 }
 
 // NewDaemonWithAetherBinaryPath is the mobile entry point for a packaged
