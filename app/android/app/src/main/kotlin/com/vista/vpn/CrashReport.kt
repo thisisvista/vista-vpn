@@ -4,7 +4,11 @@ import android.app.ActivityManager
 import android.app.ApplicationExitInfo
 import android.content.Context
 import android.os.Build
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.RandomAccessFile
 import java.io.PrintWriter
 import java.io.StringWriter
 import java.text.SimpleDateFormat
@@ -19,6 +23,8 @@ object CrashReport {
     private const val FILE = "crash-app.txt"
     private const val PREFS = "crash_report"
     private const val SEEN = "last_exit"
+    private const val MAX_REPORT_BYTES = 512 * 1024
+    private const val MAX_TRACE_BYTES = 1024 * 1024
     @Volatile private var installed = false
 
     @Synchronized
@@ -113,7 +119,7 @@ object CrashReport {
 
     private fun trace(exit: ApplicationExitInfo): String? {
         val bytes = try {
-            exit.traceInputStream?.use { it.readBytes() }
+            exit.traceInputStream?.use { readAtMost(it, MAX_TRACE_BYTES) }
         } catch (_: Throwable) {
             null
         } ?: return null
@@ -153,9 +159,41 @@ object CrashReport {
         else -> "reason $code"
     }
 
+    // Android's ANR/tombstone streams can be much larger than the useful
+    // excerpt. Bound reads so crash collection cannot cause another OOM.
+    private fun readAtMost(input: InputStream, limit: Int): ByteArray {
+        val output = ByteArrayOutputStream(minOf(limit, 8192))
+        val buffer = ByteArray(8192)
+        var remaining = limit
+        while (remaining > 0) {
+            val count = input.read(buffer, 0, minOf(buffer.size, remaining))
+            if (count <= 0) break
+            output.write(buffer, 0, count)
+            remaining -= count
+        }
+        return output.toByteArray()
+    }
+
+    // Keep only the newest half-megabyte. Crash/ANR reports are private local
+    // diagnostics, but repeated launches must not grow the app's data forever.
+    @Synchronized
     private fun append(context: Context, text: String) {
         val dir = CoreService.dataDir(context).apply { mkdirs() }
-        File(dir, FILE).appendText(text)
+        val file = File(dir, FILE)
+        val incoming = text.toByteArray(Charsets.UTF_8).takeLast(MAX_REPORT_BYTES).toByteArray()
+        val keep = (MAX_REPORT_BYTES - incoming.size).coerceAtLeast(0)
+        val previous = if (keep > 0 && file.isFile) {
+            RandomAccessFile(file, "r").use { input ->
+                val start = (input.length() - keep).coerceAtLeast(0)
+                input.seek(start)
+                ByteArray((input.length() - start).toInt()).also(input::readFully)
+            }
+        } else {
+            byteArrayOf()
+        }
+        val combined = previous + incoming
+        val bounded = combined.takeLast(MAX_REPORT_BYTES).toByteArray()
+        FileOutputStream(file, false).use { it.write(bounded) }
     }
 
     private fun now() = time(System.currentTimeMillis())
