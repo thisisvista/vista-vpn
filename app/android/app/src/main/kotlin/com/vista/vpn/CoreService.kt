@@ -854,7 +854,7 @@ class CoreService : VpnService() {
                 mobile.Mobile.setAetherBinaryPath(if (aetherBinary.isFile) aetherBinary.absolutePath else "")
                 mobile.Mobile.start(dataDir(context).absolutePath, on)
                 CrashReport.noteDevice(context)
-                CrashReport.noteSettings(context)
+                noteSettings(context)
             } catch (e: Exception) {
                 Log.e(TAG, "the core did not start", e)
             }
