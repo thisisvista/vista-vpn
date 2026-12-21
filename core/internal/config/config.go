@@ -466,7 +466,7 @@ func Default() Config {
 			SharedRelayEnabled: false,
 			APIRelayECH:        RelayECHOn,
 			GuardianEndpoint:   guardian.DefaultEndpoint,
-			HelloSplit:         hellosplit.Off,
+			HelloSplit:         hellosplit.Auto,
 		},
 		DNS: DNS{
 			Servers:          append([]string(nil), DefaultDNSServers...),
