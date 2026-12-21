@@ -300,8 +300,8 @@ func aetherBinaryBeside(executable, goos string) string {
 	return path
 }
 
-// NewDaemonWithAetherBinaryPath is the mobile entry point for a packaged
-// Aether sidecar. Desktop callers keep using NewDaemon and remain unchanged.
+// NewDaemonWithAetherBinaryPath lets Android supply its extracted Aether
+// sidecar. Desktop callers use NewDaemon, which discovers the sibling binary.
 func NewDaemonWithAetherBinaryPath(paths DataPaths, forceVerbose bool, aetherBinaryPath string) (*Daemon, error) {
 	cfg, err := LoadConfig(paths, forceVerbose)
 	if err != nil {
