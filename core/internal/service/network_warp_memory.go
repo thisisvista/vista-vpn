@@ -363,11 +363,11 @@ func (d *Daemon) rememberedCurrentNetworkWarpGatewayProfile() (profile, carrier 
 }
 
 // recordCurrentNetworkWarpGatewayCheck mirrors Arman's gateway strike policy:
-// only a check with at least one successful handshake counts misses. A
-// gateway is removed from the preferred history after three consecutive
-// misses; a later successful check resets its miss count.
+// every completed bounded preflight records nonresponding gateways, even when
+// the entire remembered set is silent. A gateway is removed after three
+// consecutive misses; a later successful handshake resets its miss count.
 func (d *Daemon) recordCurrentNetworkWarpGatewayCheck(answered, silent []string) {
-	if len(answered) == 0 {
+	if len(answered) == 0 && len(silent) == 0 {
 		return
 	}
 	identity := d.currentNetworkIdentity()
@@ -581,7 +581,7 @@ func (d *Daemon) pruneOperatorWarpMemory(memory *networkWarpMemory) {
 // recordOperatorWarpGatewayCheck applies Arman's confirmed-miss policy to
 // gateways shared by networks on the same operator.
 func (d *Daemon) recordOperatorWarpGatewayCheck(operatorKey string, answered, silent []string) {
-	if !validNetworkIdentity(operatorKey) || len(answered) == 0 { return }
+	if !validNetworkIdentity(operatorKey) || (len(answered) == 0 && len(silent) == 0) { return }
 	d.networkMemoryMu.Lock()
 	defer d.networkMemoryMu.Unlock()
 	memory := d.readNetworkWarpMemory()
