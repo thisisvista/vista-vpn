@@ -169,13 +169,21 @@ class MainActivity : FlutterActivity() {
                     inBackground(result) { appIcon(pkg) }
                 }
                 "appRouting" -> inBackground(result) {
-                    // Include is now a supported Tunnel Selected Apps mode;
-                    // do not reinterpret its saved selections as legacy bypasses.
+                    val mode = CoreService.appMode(this)
+                    // Reconcile regional suggestions when the user opens the
+                    // page; the core's own region list remains Vista's source.
+                    if (mode == CoreService.MODE_EXCLUDE && CoreService.suggest(this, force = true)) {
+                        CoreService.reconnect(this)
+                    }
+                    val bypass = CoreService.appSet(this, CoreService.BYPASS)
+                    val only = CoreService.appSet(this, CoreService.ONLY)
                     mapOf(
-                        "mode" to CoreService.appMode(this),
-                        "bypass" to CoreService.appSet(this, CoreService.BYPASS).toList(),
-                        "only" to CoreService.appSet(this, CoreService.ONLY).toList(),
+                        "mode" to mode,
+                        "bypass" to bypass.toList(),
+                        "only" to only.toList(),
                         "declined" to CoreService.appSet(this, CoreService.DECLINED).toList(),
+                        "region" to CoreService.regionAppList(),
+                        "missing" to ((bypass + only) - listedPackages()).toList(),
                     )
                 }
                 "setAppRouting" -> {
