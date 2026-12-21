@@ -767,6 +767,10 @@ func (m *Manager) waitForNetwork(ctx context.Context) bool {
 	}
 }
 
+// Binary returns the executable owned by this manager. The desktop TUN excludes
+// this process so its own gateway connections cannot loop back into the VPN.
+func (m *Manager) Binary() string { return m.binary }
+
 // Endpoint returns the active loopback SOCKS5 address, or empty when stopped.
 func (m *Manager) Endpoint() string {
 	m.mu.Lock()
