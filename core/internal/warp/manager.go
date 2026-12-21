@@ -963,6 +963,12 @@ func (m *Manager) DialContext(ctx context.Context, network, address string) (net
 	if err := m.waitTunnelReady(ctx, 10*time.Second); err != nil {
 		return nil, err
 	}
+	// Stop/restart can replace the loopback endpoint while this caller waits
+	// for a reconnect. Do not dial a stale port just because the new tunnel
+	// became ready in the meantime.
+	if !m.endpointIsCurrent(endpoint) {
+		return nil, ErrNotRunning
+	}
 	dialer, err := xproxy.SOCKS5("tcp", endpoint, nil, xproxy.Direct)
 	if err != nil {
 		return nil, fmt.Errorf("create WARP SOCKS5 dialer: %w", err)
@@ -978,11 +984,23 @@ func (m *Manager) DialContext(ctx context.Context, network, address string) (net
 	// The tunnel can drop while the local SOCKS5 handshake is in flight.
 	// Never hand a newly opened upstream connection to callers after Aether
 	// has already announced that its MASQUE path is reconnecting.
+	if !m.endpointIsCurrent(endpoint) {
+		_ = conn.Close()
+		return nil, ErrNotRunning
+	}
 	if !m.TunnelReady() {
 		_ = conn.Close()
 		return nil, ErrTunnelNotReady
 	}
 	return conn, nil
+}
+
+// endpointIsCurrent prevents a DialContext call that waited through a
+// reconnect from using the previous process's loopback SOCKS address.
+func (m *Manager) endpointIsCurrent(endpoint string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return endpoint != "" && m.endpoint == endpoint
 }
 
 func (m *Manager) validate() error {
