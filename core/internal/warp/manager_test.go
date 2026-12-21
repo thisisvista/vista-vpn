@@ -894,3 +894,23 @@ func TestStopCancelsSupervisorRestartDuringStartup(t *testing.T) {
 		t.Fatal("manager should be stopped after cancelling replacement startup")
 	}
 }
+
+
+// A pending dial must not follow readiness from a replacement Aether process
+// back to the old loopback port captured before the reconnect.
+func TestEndpointIsCurrentRejectsReplacedLoopback(t *testing.T) {
+	manager := New("/unused", "/unused")
+	manager.endpoint = "127.0.0.1:41001"
+	if !manager.endpointIsCurrent("127.0.0.1:41001") {
+		t.Fatal("active endpoint should match")
+	}
+	manager.mu.Lock()
+	manager.endpoint = "127.0.0.1:41002"
+	manager.mu.Unlock()
+	if manager.endpointIsCurrent("127.0.0.1:41001") {
+		t.Fatal("a dial holding the previous endpoint must be rejected after replacement")
+	}
+	if !manager.endpointIsCurrent("127.0.0.1:41002") {
+		t.Fatal("the current endpoint should remain usable")
+	}
+}
