@@ -210,6 +210,7 @@ func New(binary, dataDir string) *Manager {
 		cmd := exec.Command(binary, args...)
 		cmd.Dir = m.dataDir
 		cmd.Env = env
+		hideWindow(cmd)
 		output := &aetherOutputWriter{onLine: m.noteAetherLine}
 		cmd.Stdout = output
 		cmd.Stderr = output
