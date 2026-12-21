@@ -55,3 +55,28 @@ func TestUpstreamProgramIgnoresRemoteAndCoreListeners(t *testing.T) {
 	if got,err:=upstreamProgram("127.0.0.1:1080"); err!=nil || got!="" { t.Fatalf("self: %q %v",got,err) }
 	if got,err:=upstreamProgram("not-an-address"); err!=nil || got!="" { t.Fatalf("invalid: %q %v",got,err) }
 }
+
+func TestCheckUpstreamExcludesLocalProxy(t *testing.T) {
+	old := listenerOf
+	listenerOf = func(port uint16) (string,error) {
+		if port != 1080 { t.Fatalf("port %d",port) }
+		return "/usr/bin/proxy-client",nil
+	}
+	t.Cleanup(func(){listenerOf=old})
+	host := &fakeHost{upstream:"127.0.0.1:1080"}
+	syncer := &tunSync{host:host}
+	syncer.checkUpstream(true)
+	if syncer.upstreamProgram != "proxy-client" { t.Fatalf("program %q",syncer.upstreamProgram) }
+	if len(host.upstreamNotes)!=1 || host.upstreamNotes[0]!="proxy-client " { t.Fatalf("notes %v",host.upstreamNotes) }
+}
+
+func TestCheckUpstreamReportsUnidentifiedLocalProxy(t *testing.T) {
+	old := listenerOf
+	listenerOf = func(uint16)(string,error){return "",portowner.ErrNotFound}
+	t.Cleanup(func(){listenerOf=old})
+	host := &fakeHost{upstream:"127.0.0.1:1080"}
+	syncer := &tunSync{host:host}
+	syncer.checkUpstream(true)
+	if syncer.upstreamProgram != "" { t.Fatalf("unexpected program %q",syncer.upstreamProgram) }
+	if len(host.upstreamNotes)!=1 || host.upstreamNotes[0]!=" 127.0.0.1:1080" { t.Fatalf("notes %v",host.upstreamNotes) }
+}
