@@ -500,7 +500,7 @@ func TestDialContextRejectsKnownUnreadyTunnel(t *testing.T) {
 	defer listener.Close()
 
 	manager := New("/unused", "/unused")
-	manager.endpoint = listener.Addr().String()
+	manager.setEndpoint(listener.Addr().String())
 	if _, err := manager.DialContext(context.Background(), "tcp", "mozilla.example:443"); !errors.Is(err, ErrTunnelNotReady) {
 		t.Fatalf("DialContext error = %v, want ErrTunnelNotReady", err)
 	}
