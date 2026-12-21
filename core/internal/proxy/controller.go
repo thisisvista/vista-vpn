@@ -79,6 +79,9 @@ type ControllerConfig struct {
 }
 
 type Controller struct {
+	// OnUpstreamConnected runs after a client CONNECT succeeds through the
+	// currently selected upstream route.
+	OnUpstreamConnected func()
 	// OnSessionRebuilt, when set, runs after a failed upstream session was
 	// replaced by a new one.
 	OnSessionRebuilt func()
@@ -410,6 +413,9 @@ func (c *Controller) openTunnel(authority, clientKey string) (net.Conn, error) {
 				c.passBackoff.opened()
 				if c.failover != nil { c.failover.Worked(ms.server) }
 				c.transports.worked()
+				if c.UsesScopedUpstream() && c.OnUpstreamConnected != nil {
+					c.OnUpstreamConnected()
+				}
 				return &managedTunnelConn{
 					Conn:    conn,
 					release: release,
