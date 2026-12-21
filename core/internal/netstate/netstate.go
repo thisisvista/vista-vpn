@@ -4,7 +4,12 @@
 // behind a captive portal, counts as connected.
 package netstate
 
-import "sync/atomic"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+	"sync/atomic"
+)
 
 // reported is the state the host reported (Report): 0 none, 1 connected,
 // 2 not connected.
@@ -45,3 +50,37 @@ func Connected() bool {
 // noticed by comparing two readings; ok is false where it cannot be read
 // (macOS, Android). It sends nothing.
 func Current() (name string, ok bool) { return current() }
+
+
+// label is the opaque network operator key, when the service has identified it.
+var label atomic.Pointer[string]
+
+// SetLabel sets the current network's stable operator label. An empty value
+// clears it when the physical network changes.
+func SetLabel(value string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		label.Store(nil)
+		return
+	}
+	label.Store(&value)
+}
+
+// Label returns the current network's operator label, if known.
+func Label() string {
+	if value := label.Load(); value != nil {
+		return *value
+	}
+	return ""
+}
+
+// RouteIdentity is a one-way identity for the current host route. It is empty
+// when the platform cannot read its network interfaces and default route.
+func RouteIdentity() string {
+	name, ok := Current()
+	if !ok || strings.TrimSpace(name) == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(name))
+	return hex.EncodeToString(sum[:])
+}
