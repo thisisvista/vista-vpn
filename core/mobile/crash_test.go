@@ -7,9 +7,9 @@ import (
 )
 
 func TestCatchCrashesReadsAndRemovesPreviousReports(t *testing.T) {
-	oldOutput := crashOutput
-	crashOutput = os.Stderr // Do not redirect this test process's fatal output.
-	t.Cleanup(func() { crashOutput = oldOutput })
+	oldOutput, oldLoaded := crashOutput, crashReportsLoaded
+	crashOutput, crashReportsLoaded = os.Stderr, false // Do not redirect this test process's fatal output.
+	t.Cleanup(func() { crashOutput, crashReportsLoaded = oldOutput, oldLoaded })
 
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, crashGo), []byte("panic: previous Go crash\n"), 0o600); err != nil {
