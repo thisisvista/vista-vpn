@@ -1,0 +1,61 @@
+package mobile
+
+import (
+	"os"
+	"path/filepath"
+	"runtime/debug"
+	"strings"
+
+	"github.com/thisisvista/vista-vpn/core/internal/logx"
+)
+
+const (
+	crashGo   = "crash-go.txt"
+	crashApp  = "crash-app.txt"
+	crashLines = 300
+)
+
+var (
+	crashOutput *os.File
+	reportFiles = []string{crashGo, crashApp}
+)
+
+// catchCrashes reads reports left by an earlier process and captures this
+// process's Go fatal output for the next start.
+func catchCrashes(dir string) map[string]string {
+	reports := make(map[string]string)
+	for _, name := range reportFiles {
+		path := filepath.Join(dir, name)
+		if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+			reports[name] = string(data)
+		}
+		_ = os.Remove(path)
+	}
+	if crashOutput == nil {
+		f, err := os.OpenFile(filepath.Join(dir, crashGo), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+		if err == nil && debug.SetCrashOutput(f, debug.CrashOptions{}) == nil {
+			crashOutput = f
+		} else if f != nil {
+			_ = f.Close()
+		}
+	}
+	return reports
+}
+
+// logCrashes adds the previous process's reports to the ordinary core log.
+func logCrashes(reports map[string]string) {
+	for _, name := range reportFiles {
+		report, ok := reports[name]
+		if !ok {
+			continue
+		}
+		lines := strings.Split(strings.TrimSpace(report), "\n")
+		if len(lines) > crashLines {
+			lines = append(lines[:crashLines], "[... cut]")
+		}
+		logx.Warn("the previous app process left a crash report file=%s lines=%d", name, len(lines))
+		for _, line := range lines {
+			logx.Warn("crash| %s", strings.TrimRight(line, "\r"))
+		}
+	}
+}
