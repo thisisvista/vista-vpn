@@ -479,6 +479,16 @@ class MainActivity : FlutterActivity() {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: uri.lastPathSegment ?: ""
 
+    override fun onTrimMemory(level: Int) {
+        CrashReport.noteTrim("the app", level)
+        super.onTrimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        CrashReport.note("Android reports low memory in the app")
+        super.onLowMemory()
+    }
+
     override fun onDestroy() {
         // Off, nothing needs the core once the UI is gone.
         if (isFinishing && !CoreService.on) CoreService.stopCore()
