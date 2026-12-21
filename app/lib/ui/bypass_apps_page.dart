@@ -10,7 +10,9 @@ import 'widgets.dart';
 /// user are bypassed or routed through the VPN. System apps can be shown
 /// on request. Changes apply immediately.
 class BypassAppsPage extends StatefulWidget {
-  const BypassAppsPage({super.key});
+  const BypassAppsPage({super.key, this.region});
+
+  final String? region;
 
   @override
   State<BypassAppsPage> createState() => _BypassAppsPageState();
@@ -145,6 +147,25 @@ class _BypassAppsPageState extends State<BypassAppsPage> {
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
+                          if (!routing.allApps &&
+                              !routing.tunnelSelectedApps &&
+                              routing.suggested.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: () {
+                                final added = routing.checkSuggested(
+                                  _apps!.map((app) => app.package),
+                                );
+                                setState(_sort);
+                                _save();
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text(l.suggestedAdded(added))),
+                                );
+                              },
+                              icon: const Icon(Icons.checklist_rounded),
+                              label: Text(l.suggestedApps),
+                            ),
+                          ],
                           const SizedBox(height: 12),
                           if (!routing.allApps)
                             TextField(
@@ -182,7 +203,9 @@ class _BypassAppsPageState extends State<BypassAppsPage> {
                     ),
                     title: Text(app.label),
                     subtitle: Text(
-                      app.package,
+                      widget.region != null && routing.suggested.contains(app.package)
+                          ? '${app.package} · ${l.fromRegionList(widget.region!)}'
+                          : app.package,
                       style: theme.textTheme.bodySmall,
                       overflow: TextOverflow.ellipsis,
                     ),
