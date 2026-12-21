@@ -122,6 +122,10 @@ class RoutingInfo {
       active = _bool(j['active']),
       summary = _str(j['summary']),
       error = _str(j['error']),
+      missingTags = [
+        for (final t in (j['missing_tags'] as List<Object?>? ?? const []))
+          if (t is String) t,
+      ],
       updating = _bool(j['updating']),
       lastError = _str(j['last_error']),
       lists = [
@@ -132,6 +136,7 @@ class RoutingInfo {
             updatedAt: _time(_map(f)['updated_at']),
           ),
       ],
+      region = _str(j['region']),
       source = _str(j['source']),
       sources = [
         for (final s in (j['sources'] as List<Object?>? ?? const []))
@@ -140,14 +145,21 @@ class RoutingInfo {
             name: _str(_map(s)['name']),
             geositeUrl: _str(_map(s)['geosite_url']),
             geoipUrl: _str(_map(s)['geoip_url']),
+            missingRegions: [
+              for (final r in (_map(s)['missing_regions'] as List<Object?>? ?? const []))
+                if (r is String) r,
+            ],
           ),
       ];
 
   final bool enabled;
 
+  /// routing.region: the country whose sites go directly ("" for none).
+  final String region;
+
   /// The offered list set the lists come from; "" for lists set by hand.
   final String source;
-  final List<({String id, String name, String geositeUrl, String geoipUrl})>
+  final List<({String id, String name, String geositeUrl, String geoipUrl, List<String> missingRegions})>
   sources;
 
   /// The Direct rules the routing region adds by itself.
@@ -155,6 +167,8 @@ class RoutingInfo {
   final bool active;
   final String summary;
   final String error;
+  /// The rules left out because the lists have no such tag.
+  final List<String> missingTags;
   final bool updating;
   final String lastError;
   final List<({String name, int size, DateTime? updatedAt})> lists;
