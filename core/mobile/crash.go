@@ -16,20 +16,26 @@ const (
 )
 
 var (
-	crashOutput *os.File
-	reportFiles = []string{crashGo, crashApp}
+	crashOutput        *os.File
+	crashReportsLoaded bool
+	reportFiles         = []string{crashGo, crashApp}
 )
 
 // catchCrashes reads reports left by an earlier process and captures this
 // process's Go fatal output for the next start.
 func catchCrashes(dir string) map[string]string {
 	reports := make(map[string]string)
-	for _, name := range reportFiles {
-		path := filepath.Join(dir, name)
-		if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-			reports[name] = string(data)
+	// The Android app can stop and start the core more than once in one
+	// process. Never remove crashGo while the runtime still has it open.
+	if !crashReportsLoaded {
+		for _, name := range reportFiles {
+			path := filepath.Join(dir, name)
+			if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+				reports[name] = string(data)
+			}
+			_ = os.Remove(path)
 		}
-		_ = os.Remove(path)
+		crashReportsLoaded = true
 	}
 	if crashOutput == nil {
 		f, err := os.OpenFile(filepath.Join(dir, crashGo), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
