@@ -907,6 +907,32 @@ func (m *Manager) noteTunnelEnded(now time.Time) bool {
 	return true
 }
 
+// waitTunnelReady gives an already-running Aether process a short chance
+// to restore its MASQUE data path after a keepalive-triggered reconnect.
+// The wait is cancellable and bounded; callers still fail closed if readiness
+// does not return within the grace period.
+func (m *Manager) waitTunnelReady(ctx context.Context, hold time.Duration) error {
+	if m.TunnelReady() {
+		return nil
+	}
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	timer := time.NewTimer(hold)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return ErrTunnelNotReady
+		case <-ticker.C:
+			if m.TunnelReady() {
+				return nil
+			}
+		}
+	}
+}
+
 // DialContext opens a TCP connection through the running Aether SOCKS5
 // endpoint. It never falls back to a direct connection: a stopped engine or
 // unsupported network returns an error so callers can fail closed.
@@ -920,8 +946,13 @@ func (m *Manager) DialContext(ctx context.Context, network, address string) (net
 	if endpoint == "" {
 		return nil, ErrNotRunning
 	}
-	if !m.TunnelReady() {
-		return nil, ErrTunnelNotReady
+	// Arman's WARP dialer gives a reconnecting tunnel a bounded grace
+	// period before opening the SOCKS request. This bridges brief MASQUE
+	// keepalive/reconnect gaps instead of failing every in-flight request
+	// immediately. Unlike Arman's final best-effort dial, keep Vista fail
+	// closed if the data path is still not ready after the grace period.
+	if err := m.waitTunnelReady(ctx, 10*time.Second); err != nil {
+		return nil, err
 	}
 	dialer, err := xproxy.SOCKS5("tcp", endpoint, nil, xproxy.Direct)
 	if err != nil {
