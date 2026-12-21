@@ -1373,7 +1373,12 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: const Icon(Icons.chevron_right_rounded),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => const BypassAppsPage(),
+                      builder: (_) => BypassAppsPage(
+                        region: _bool(['routing', 'enabled']) &&
+                                _str(['routing', 'region']).isNotEmpty
+                            ? regionName(l, _str(['routing', 'region']))
+                            : null,
+                      ),
                     ),
                   ),
                 ),
