@@ -171,6 +171,7 @@ const (
 	signInTooManyCodes    = "too_many_codes"        // the sign-in gave up after wrong codes
 	signInTimedOut        = "timed_out"             // nobody answered in time
 	signInNetwork         = "network"               // Mozilla could not be reached
+	signInDNS             = "dns"                   // configured DNS servers failed without system fallback
 	signInBlocked         = "blocked"               // Fastly's bot check refused the sign-in
 	signInTokenBlocked    = "token_blocked"         // Fastly refused the final direct token exchange
 )
