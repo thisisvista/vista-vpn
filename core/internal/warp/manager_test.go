@@ -914,3 +914,24 @@ func TestEndpointIsCurrentRejectsReplacedLoopback(t *testing.T) {
 		t.Fatal("the current endpoint should remain usable")
 	}
 }
+
+
+// Running is used by UI status and health checks while Start holds mu for
+// the complete readiness window. It must remain a non-blocking observation.
+func TestRunningDoesNotBlockBehindStartupMutex(t *testing.T) {
+	manager := New("/unused", "/unused")
+	manager.running.Store(true)
+	manager.mu.Lock()
+	result := make(chan bool, 1)
+	go func() { result <- manager.Running() }()
+	select {
+	case got := <-result:
+		manager.mu.Unlock()
+		if !got {
+			t.Fatal("Running should report the atomic child state")
+		}
+	case <-time.After(250 * time.Millisecond):
+		manager.mu.Unlock()
+		t.Fatal("Running blocked behind the startup mutex")
+	}
+}
