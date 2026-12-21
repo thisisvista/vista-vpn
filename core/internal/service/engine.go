@@ -86,11 +86,16 @@ func (e *proxyEngine) selection() (proxy.Candidate, string) {
 
 func (d *Daemon) setEngineWarpOperatorKey(e *proxyEngine, key, country string) {
 	if e == nil { return }
-	netstate.SetLabel(key)
+	identity := d.currentNetworkIdentity()
+	if validNetworkIdentity(identity) && validNetworkIdentity(key) {
+		netstate.SetLabel(key)
+	} else {
+		netstate.SetLabel("")
+	}
 	e.warpMu.Lock()
 	e.warpOperatorKey = key
 	e.warpOperatorCountry = country
-	e.warpOperatorNetwork = d.currentNetworkIdentity()
+	e.warpOperatorNetwork = identity
 	e.warpMu.Unlock()
 }
 
@@ -112,6 +117,11 @@ func (d *Daemon) engineWarpOperatorKey(ctx context.Context, e *proxyEngine) stri
 	e.warpMu.Unlock()
 	key, country, err := d.cachedNetworkOperator(ctx)
 	if err != nil { return "" }
+	// The ASN lookup may finish after Android has switched physical networks.
+	// Never bind the previous network's operator to the new route identity.
+	if validNetworkIdentity(identity) && d.currentNetworkIdentity() != identity {
+		return ""
+	}
 	d.setEngineWarpOperatorKey(e, key, country)
 	return key
 }
