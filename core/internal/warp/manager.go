@@ -581,6 +581,8 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		m.eventMu.Unlock()
 		m.mu.Unlock()
 		cutShort := false
+		noGatewayTriggered := false
+		networkWasAvailable := true
 
 		if child == nil || processDone == nil {
 			select {
@@ -594,6 +596,10 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 				return
 			case <-processDone:
 			case <-noGateway:
+				noGatewayTriggered = true
+				m.networkMu.Lock()
+				networkWasAvailable = m.networkAvailable
+				m.networkMu.Unlock()
 				_ = child.Kill()
 				<-processDone
 			case <-shortTunnel:
@@ -615,7 +621,10 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		// Android deliberately replaces Aether when the underlying Network
 		// handle changes. That is not a tunnel failure: preserve the selected
 		// method and restart immediately instead of applying failure backoff.
-		networkRestart := m.networkRestarted.Swap(false)
+		// A no-gateway result during a known outage is not evidence that
+		// this method is wrong for the network. Match Arman's networkLost
+		// handling: retry the same method once connectivity returns.
+		networkRestart := m.networkRestarted.Swap(false) || (noGatewayTriggered && !networkWasAvailable)
 		if networkRestart {
 			select {
 			case <-m.networkChanged:
@@ -638,6 +647,22 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 			attempt = 0
 			methodRotations = 0
 			m.shortTunnelCuts = 0
+		} else if noGatewayTriggered && options.Way == "" {
+			// Arman advances to the next automatic method immediately when
+			// Aether reports that no gateway answered this method. Do not
+			// spend three process exits retrying the same unusable method.
+			if next := nextAutomaticWay(activeWay, options); next != "" {
+				options.PreferredWay = next
+				m.shortTunnelCuts = 0
+				methodRotations++
+				if methodRotations < len(startupWays(options)) {
+					methodChanged = true
+				} else {
+					methodRotations = 0
+					logx.Warn("Aether: all automatic methods had no usable gateway; restarting the method cycle with backoff")
+				}
+				logx.Warn("Aether: rotating automatic tunnel method after no usable gateway; next=%s", next)
+			}
 		} else if cutShort && options.Way == "" {
 			if next := nextAutomaticWay(activeWay, options); next != "" {
 				options.PreferredWay = next
@@ -666,7 +691,9 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		if networkRestart {
 			// Skip the ordinary crash backoff for a physical-network change.
 		} else if methodChanged {
-			// The previous method's tunnel was cut short; try the next now.
+			// Match Arman's immediate method rotation and reset its restart
+			// backoff so the next method gets a fresh first attempt.
+			attempt = -1
 		} else {
 			delay := m.restartDelay
 			if delay == nil {
