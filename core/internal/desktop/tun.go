@@ -8,15 +8,20 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/thisisvista/vista-vpn/core/internal/appimage"
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/egress"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/portowner"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 	"github.com/thisisvista/vista-vpn/core/internal/service"
 	"github.com/thisisvista/vista-vpn/core/internal/tunapi"
 	"github.com/thisisvista/vista-vpn/core/internal/version"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 // The TUN mode in the app's core process. While the daemon wants a TUN
@@ -38,6 +43,9 @@ type tunHost interface {
 	TunMTU() int
 	TunUDPPorts() []proxy.PortRange
 	NoteRefusedUDP(program, path string)
+	TunUpstream() string
+	TunWarpBinary() string
+	NoteTunUpstream(program, loop string)
 }
 
 // Replaced in tests.
@@ -46,6 +54,7 @@ var (
 	tunInstalled = tunapi.Installed
 	setTun       = egress.SetTun
 	clearTun     = egress.ClearTun
+	listenerOf   = portowner.Listener
 	tunPoll      = time.Second
 	// tunRestartWait bounds the wait for the service to answer again after
 	// it updated itself.
@@ -55,6 +64,8 @@ var (
 // tunReplyTimeout bounds a reply of the service; creating the adapter can
 // take a few seconds.
 const tunReplyTimeout = 30 * time.Second
+
+const upstreamRecheck = 30 * time.Second
 
 type tunSync struct {
 	host tunHost
@@ -79,6 +90,9 @@ type tunSync struct {
 	protocol int
 	programs []tunapi.Program
 	udpPorts []tunapi.PortRange
+	upstream string
+	upstreamChecked time.Time
+	upstreamProgram string
 }
 
 func newTunSync(host tunHost, bundled string) *tunSync {
@@ -103,6 +117,11 @@ func tunAvailable() (bundled string, ok bool) {
 		bundled = filepath.Join(filepath.Dir(exe), tunapi.ExeName)
 		if _, err := os.Stat(bundled); err != nil {
 			bundled = ""
+		} else if staged, err := appimage.Staged(bundled); err != nil {
+			logx.Warn("app: copying the TUN service out of the AppImage failed err=%s", logx.Err(err))
+			bundled = ""
+		} else {
+			bundled = staged
 		}
 	}
 	installed, _ := tunInstalled()
@@ -134,6 +153,7 @@ func (t *tunSync) run(ctx context.Context) {
 	}
 	for {
 		wanted := t.host.TunWanted()
+		t.checkUpstream(wanted)
 		switch {
 		case wanted && t.conn == nil && !time.Now().Before(t.retryAt):
 			t.start(ctx)
@@ -211,7 +231,7 @@ func (t *tunSync) syncPrograms() {
 	if t.conn == nil || t.protocol < 2 {
 		return
 	}
-	programs := tunPrograms(t.host.TunPrograms())
+	programs := tunPrograms(t.host.TunPrograms(), t.upstreamProgram, t.host.TunWarpBinary())
 	if slices.Equal(programs, t.programs) {
 		return
 	}
@@ -251,7 +271,7 @@ func (t *tunSync) start(ctx context.Context) {
 		return
 	}
 	// A service of an older protocol ignores the programs, or the UDP.
-	programs := tunPrograms(t.host.TunPrograms())
+	programs := tunPrograms(t.host.TunPrograms(), t.upstreamProgram, t.host.TunWarpBinary())
 	udpPorts := tunUDPPorts(t.host.TunUDPPorts())
 	// tun.mtu; a service of an older protocol keeps its own.
 	reply, err := t.ask(conn, tunapi.Message{Type: tunapi.TypeOpen, Proxy: addr, Username: user, Password: password, Programs: programs, UDPPorts: udpPorts, MTU: t.host.TunMTU()})
