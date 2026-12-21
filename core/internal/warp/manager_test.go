@@ -269,6 +269,9 @@ func TestStartUsesHTTP2ForDirectAndConfiguredUpstream(t *testing.T) {
 			if found != (upstream != "") {
 				t.Fatalf("AETHER_UPSTREAM present=%v, want %v", found, upstream != "")
 			}
+			if !strings.Contains(strings.Join(env(), "\n"), "AETHER_MASQUE_MTU=1280") {
+				t.Fatal("default WARP MTU must match Arman's 1280-byte engine tuning")
+			}
 		})
 	}
 }
