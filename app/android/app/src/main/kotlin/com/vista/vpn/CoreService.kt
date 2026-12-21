@@ -15,6 +15,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -626,6 +627,28 @@ class CoreService : VpnService() {
 
         fun appSet(context: Context, key: String): Set<String> = prefs(context).getStringSet(key, emptySet()) ?: emptySet()
 
+        /**
+         * Records only Android routing counts and connection mode in the core
+         * log. Package names and the user's app choices are never written.
+         */
+        fun noteSettings(context: Context) {
+            try {
+                val apps = when (appMode(context)) {
+                    MODE_ALL -> "all"
+                    MODE_INCLUDE -> "only(${appSet(context, ONLY).size})"
+                    else -> "bypass(${appSet(context, BYPASS).size})"
+                }
+                val power = context.getSystemService(PowerManager::class.java)
+                val battery = if (
+                    power?.isIgnoringBatteryOptimizations(context.packageName) == true
+                ) "unrestricted" else "optimized"
+                CrashReport.note(
+                    "settings mode=${connectionMode(context)} apps=$apps battery=$battery"
+                )
+            } catch (_: Throwable) {
+            }
+        }
+
         /** Whether the user has made an app-routing choice before. */
         fun hasAppChoice(context: Context) = prefs(context).contains(BYPASS)
 
@@ -831,6 +854,7 @@ class CoreService : VpnService() {
                 mobile.Mobile.setAetherBinaryPath(if (aetherBinary.isFile) aetherBinary.absolutePath else "")
                 mobile.Mobile.start(dataDir(context).absolutePath, on)
                 CrashReport.noteDevice(context)
+                CrashReport.noteSettings(context)
             } catch (e: Exception) {
                 Log.e(TAG, "the core did not start", e)
             }
