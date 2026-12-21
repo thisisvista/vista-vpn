@@ -157,6 +157,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Pinned WARP engine
+        uses: ./.github/actions/warp-engine
+        with:
+          platforms: windows-x86_64.zip=windows-x64
       - uses: actions/setup-go@v7
         with:
           go-version-file: core/go.mod
@@ -393,6 +397,10 @@ jobs:
           git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$HOME/flutter"
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
           "$HOME/flutter/bin/flutter" --version
+      - name: Pinned WARP engine
+        uses: ./.github/actions/warp-engine
+        with:
+          platforms: ${{ matrix.arch == 'amd64' && 'linux-x86_64.tar.gz=linux-amd64' || 'linux-arm64.tar.gz=linux-arm64' }}
       - name: Build tools
         run: |
           sudo apt-get update -qq
@@ -444,6 +452,10 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Pinned WARP engine
+        uses: ./.github/actions/warp-engine
+        with:
+          platforms: macos-arm64.tar.gz=macos-arm64 macos-x86_64.tar.gz=macos-amd64
       - uses: actions/setup-go@v7
         with:
           go-version-file: core/go.mod
