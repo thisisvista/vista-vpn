@@ -67,6 +67,16 @@ const (
 // many peers would otherwise fill them.
 const tunMaxSessions = 3000
 
+// SetTimeZone sets the core's local time to Android's device time zone.
+// Go on Android may otherwise use UTC, shifting daily usage and log dates.
+func SetTimeZone(name string, offsetSeconds int32) {
+	if loc, err := time.LoadLocation(name); err == nil {
+		time.Local = loc
+		return
+	}
+	time.Local = time.FixedZone(name, int(offsetSeconds))
+}
+
 // SetAetherBinaryPath supplies Android's extracted Aether executable path.
 // The path is optional so builds without the sidecar keep the existing behavior.
 // It must be set before Start; the daemon copies it into its runtime options.
