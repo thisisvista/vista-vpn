@@ -920,6 +920,25 @@ func TestEndpointIsCurrentRejectsReplacedLoopback(t *testing.T) {
 		manager.mu.Unlock()
 		t.Fatal("Endpoint blocked behind the startup mutex")
 	}
+
+	// DialContext must also honor its own deadline while Start owns mu.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	dialDone := make(chan error, 1)
+	go func() {
+		_, err := manager.DialContext(ctx, "tcp", "mozilla.example:443")
+		dialDone <- err
+	}()
+	select {
+	case err := <-dialDone:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			manager.mu.Unlock()
+			t.Fatalf("DialContext error = %v, want caller deadline", err)
+		}
+	case <-time.After(250 * time.Millisecond):
+		manager.mu.Unlock()
+		t.Fatal("DialContext blocked behind the startup mutex instead of honoring its deadline")
+	}
 	manager.mu.Unlock()
 
 	manager.setEndpoint("127.0.0.1:41002")
