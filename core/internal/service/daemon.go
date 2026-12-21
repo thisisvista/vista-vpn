@@ -22,6 +22,7 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/routing"
 	"github.com/thisisvista/vista-vpn/core/internal/securefile"
 	"github.com/thisisvista/vista-vpn/core/internal/serverlist"
+	"github.com/thisisvista/vista-vpn/core/internal/sysinfo"
 	"github.com/thisisvista/vista-vpn/core/internal/update"
 	"github.com/thisisvista/vista-vpn/core/internal/version"
 	"github.com/thisisvista/vista-vpn/core/internal/warp"
@@ -330,6 +331,8 @@ func (d *Daemon) Run() error {
 	defer close(d.finished)
 	cfg := d.config()
 	logx.Info("service starting version=%s data_dir=%s accounts=%d switch_threshold=%g%%", version.Current, d.paths.Dir, d.mgr.Len(), cfg.Accounts.SwitchThresholdPercent)
+	// Identify the operating system in diagnostic logs; Android records device details in its app layer.
+	if name := sysinfo.OS(); name != "" { logx.Info("system os=%q arch=%s", name, runtime.GOARCH) }
 	logx.Info("settings %s", settingsSummary(cfg))
 	token, err := newLocalToken()
 	if err != nil {
