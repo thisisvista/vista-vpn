@@ -174,6 +174,7 @@ type Manager struct {
 	child        process
 	done         chan error
 	endpoint     string
+	running      atomic.Bool // avoids blocking status/health checks behind Start's readiness wait
 	tunnelReady  atomic.Bool
 	startProcess func(binary string, args, env []string) process
 	probe        func(context.Context, string) error
@@ -414,10 +415,13 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		}
 		done := make(chan error, 1)
 		m.child, m.done, m.endpoint = child, done, endpoint
+		m.running.Store(true)
 		go func() {
 			waitErr := child.Wait()
 			// Publish process exit before taking m.mu: Start holds that mutex
 			// while waiting for startup failures to be reaped.
+			m.running.Store(false)
+			m.tunnelReady.Store(false)
 			done <- waitErr
 			close(done)
 			m.mu.Lock()
@@ -506,6 +510,7 @@ func (m *Manager) Stop() error {
 	supervisorDone := m.supervisorDone
 	child, done := m.child, m.done
 	if child == nil {
+		m.running.Store(false)
 		m.mu.Unlock()
 		unlockStart()
 		if supervisorDone != nil {
@@ -781,9 +786,9 @@ func (m *Manager) Endpoint() string {
 
 // Running reports whether the child process is still owned by the manager.
 func (m *Manager) Running() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.child != nil
+	// Start holds m.mu while waiting for the MASQUE/SOCKS readiness sequence.
+	// Status and health checks must remain non-blocking during that window.
+	return m.running.Load()
 }
 
 // Info returns the latest gateway and WARP exit details reported by Aether.
