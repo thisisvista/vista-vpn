@@ -169,8 +169,39 @@ func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
 		return
 	}
 	d.pathWatch.mu.Lock(); d.pathWatch.changed = time.Now(); d.pathWatch.mu.Unlock()
-	logx.Warn("WARP path check failed; restarting WARP before rotating Mozilla servers: %s", logx.Err(err))
-	manager.RestartAfterHealthFailure()
+	logx.Warn("WARP path check failed; restarting WARP and rebuilding the upstream route: %s", logx.Err(err))
+	controller := engine.currentController()
+	if manager.RestartAfterHealthFailure() && controller != nil {
+		go d.rebuildAfterWarpPathFailure(engine, controller)
+	}
+}
+}
+
+// rebuildAfterWarpPathFailure drops a controller that is still pinned to a
+// failed WARP SOCKS route. The next wake makes a fresh Direct/WARP decision,
+// rather than continuing to send every Mozilla request into a dead tunnel.
+func (d *Daemon) rebuildAfterWarpPathFailure(engine *proxyEngine, expected *proxy.Controller) {
+	if engine == nil || expected == nil || d.currentEngine() != engine ||
+		engine.currentController() != expected || !expected.UsesScopedUpstream() {
+		return
+	}
+	engine.idle.wakeMu.Lock()
+	dropped := engine.dropController(expected)
+	if dropped {
+		engine.connected = false
+		engine.wakeAgainNow()
+	}
+	engine.idle.wakeMu.Unlock()
+	if !dropped || d.currentEngine() != engine {
+		return
+	}
+	_, release, err := d.useController(engine, wakeForTest)
+	if err != nil {
+		logx.Warn("rebuilding after WARP path failure failed: %s", logx.Err(err))
+		return
+	}
+	release()
+	d.autoTest(engine, "WARP path failed; upstream route rebuilt")
 }
 
 // startWarpPathWatch starts one watcher for a fallback-mode engine. It checks
@@ -264,7 +295,8 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 		logx.Warn("WARP data-path health check failed failures=%d/%d err=%s", warpFailures, warpPathFailuresBeforeRestart, logx.Err(healthErr))
 		if restart {
 			if manager.RestartAfterHealthFailure() {
-				logx.Warn("WARP data path stayed unhealthy; requested supervised Aether restart")
+				logx.Warn("WARP data path stayed unhealthy; restarting Aether and rebuilding the upstream route")
+				go d.rebuildAfterWarpPathFailure(e, controller)
 			}
 			warpFailures = 0
 		}
