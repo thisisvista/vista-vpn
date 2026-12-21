@@ -281,11 +281,18 @@ func packagedAetherBinary() string {
 	if err != nil {
 		return ""
 	}
+	return aetherBinaryBeside(exe, runtime.GOOS)
+}
+
+func aetherBinaryBeside(executable, goos string) string {
+	if goos == "android" || executable == "" {
+		return ""
+	}
 	name := "aether"
-	if runtime.GOOS == "windows" {
+	if goos == "windows" {
 		name = "aether.exe"
 	}
-	path := filepath.Join(filepath.Dir(exe), name)
+	path := filepath.Join(filepath.Dir(executable), name)
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return ""
