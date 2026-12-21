@@ -25,6 +25,9 @@ func TestLoadCreatesDefaultConfig(t *testing.T) {
 	if cfg.Network.SharedRelayEnabled {
 		t.Fatal("new installations must default to personal relays, not the shared relay pool")
 	}
+	if cfg.Network.HelloSplit != "auto" {
+		t.Fatalf("new installations must use Arman's automatic Guardian hello-route policy, got %q", cfg.Network.HelloSplit)
+	}
 
 	again, created, err := Load(path)
 	if err != nil || created {
