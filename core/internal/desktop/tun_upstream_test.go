@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
+	"github.com/thisisvista/vista-vpn/core/internal/portowner"
 	"github.com/thisisvista/vista-vpn/core/internal/tunapi"
 )
 
