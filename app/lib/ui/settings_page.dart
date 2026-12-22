@@ -1213,7 +1213,7 @@ class _SettingsPageState extends State<SettingsPage> {
     ],
   );
 
-  /// The way to Mozilla through the user's own SOCKS5 proxy, for a network
+  /// The way to Mozilla through the user's own SOCKS5 or HTTP CONNECT proxy, for a network
   /// that blocks or slows it (network.upstream_proxy).
   Widget _upstreamProxy(AppLocalizations l) => _UpstreamProxy(
     enabled: _bool(['network', 'upstream_proxy_enabled']),
