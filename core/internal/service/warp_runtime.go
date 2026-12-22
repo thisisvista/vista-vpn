@@ -362,8 +362,13 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 }
 
 
-func normalizeWarpPrewarmStartError(err error, managerRunning bool) error {
-	if errors.Is(err, warp.ErrAlreadyRunning) && managerRunning {
+func normalizeWarpPrewarmStartError(err error) error {
+	// Manager.Start serializes with the lifetime supervisor. During child
+	// teardown Running is cleared before the child pointer is released, so
+	// ErrAlreadyRunning can be returned while Running is briefly false.
+	// Treat it as an in-flight lifecycle transition and let waitWarpPrewarm
+	// require both Running and TunnelReady before routing traffic through it.
+	if errors.Is(err, warp.ErrAlreadyRunning) {
 		return nil
 	}
 	return err
@@ -440,7 +445,7 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 			// health-triggered child kill. In that case our queued Start sees
 			// ErrAlreadyRunning even though the supervisor has restored (or is
 			// restoring) the child. Let waitWarpPrewarm verify TunnelReady.
-			err = normalizeWarpPrewarmStartError(err, manager.Running())
+			err = normalizeWarpPrewarmStartError(err)
 		}
 		e.warpMu.Lock()
 		e.warpStartErr = err
