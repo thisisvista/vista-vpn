@@ -314,11 +314,12 @@ type Network struct {
 	HelloSplit string `json:"hello_split"`
 	// Edge replaces the recommended Mozilla server address with an IP or CIDR; TLS still verifies the original hostname.
 	Edge string `json:"edge,omitempty"`
-	// UpstreamProxy, when set, is the host:port of the user's own SOCKS5 proxy,
-	// such as a v2ray client on this device: every connection to Mozilla and to
-	// the control plane goes through it, with the names resolved there, for a
-	// network that blocks or slows Mozilla's servers. HTTP/3 is not used then:
-	// a SOCKS5 connection is TCP. UpstreamProxyUsername and
+	// UpstreamProxy, when set, is the host:port of the user's own SOCKS5 or
+	// HTTP CONNECT proxy, such as a local proxy client: every connection to
+	// Mozilla and the control plane goes through it, with names resolved there,
+	// for a network that blocks or slows Mozilla's servers. The protocol is
+	// detected on first use and after a failed tunnel. HTTP/3 is not used then:
+	// both supported proxy protocols carry TCP. UpstreamProxyUsername and
 	// UpstreamProxyPassword are its login, both or neither.
 	// UpstreamProxyEnabled uses it (UpstreamProxyInUse): while off, these stay
 	// set and the connections go directly.
