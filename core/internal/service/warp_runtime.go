@@ -158,7 +158,8 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	// explicit Disconnect must be able to cancel the connect context without
 	// waiting for this potentially long startup operation.
 	manager.SetNetworkAvailable(netstate.Connected())
-	if !manager.Running() {
+	if !manager.Running() || !manager.TunnelReady() {
+		wasRunning := manager.Running()
 		startupCtx, finishStartup := d.beginWarpStartup(e, ctx)
 		defer finishStartup()
 		options := warpOptions(e.cfg.Warp, upstreamURL)
@@ -187,7 +188,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 		// the sidecar; otherwise a fresh install can fail before the tunnel
 		// gets a chance to establish itself.
 		warpDir := filepath.Join(d.paths.Dir, "warp")
-		if !warp.HasIdentity(warpDir) {
+		if !wasRunning && !warp.HasIdentity(warpDir) {
 			registerCtx, cancel := context.WithTimeout(startupCtx, warpProvisionTimeout)
 			_, registerErr := warp.RegisterWithFallback(registerCtx, d.aetherBinaryPath, warpDir, "")
 			cancel()
@@ -200,11 +201,17 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 			}
 			logx.Info("WARP: MASQUE identity registered directly for WARP-only startup")
 		}
-		if _, err := manager.Start(startupCtx, options); err != nil {
+		if _, err := manager.Start(startupCtx, options); err != nil && !errors.Is(err, warp.ErrAlreadyRunning) {
 			e.warpMu.Lock()
 			e.warpStartErr = err
 			e.warpMu.Unlock()
 			return nil, fmt.Errorf("starting WARP-only engine: %w", err)
+		}
+		if err := waitForWarpManagerReady(startupCtx, manager); err != nil {
+			e.warpMu.Lock()
+			e.warpStartErr = err
+			e.warpMu.Unlock()
+			return nil, fmt.Errorf("waiting for WARP-only tunnel readiness: %w", err)
 		}
 	}
 	e.warpMu.Lock()
