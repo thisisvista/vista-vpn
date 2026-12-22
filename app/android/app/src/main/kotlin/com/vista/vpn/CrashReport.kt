@@ -103,18 +103,20 @@ object CrashReport {
             val since = maxOf(prefs.getLong(LOG_SEEN, 0L), now - LOG_WINDOW_MS)
             prefs.edit().putLong(LOG_SEEN, now).apply()
             val stamp = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date(since))
-            process = ProcessBuilder(
+            val child = ProcessBuilder(
                 "logcat", "-d", "-v", "threadtime", "-b", "crash", "-b", "main", "-b", "system",
                 "-T", stamp, "*:E",
             ).redirectErrorStream(true).start()
-            val child = process
-            watchdog = Thread {
+            process = child
+            val timer = Thread {
                 try {
                     Thread.sleep(LOG_TIMEOUT_MS)
                     child.destroy()
                 } catch (_: InterruptedException) {
                 }
-            }.apply { isDaemon = true; start() }
+            }.apply { isDaemon = true }
+            watchdog = timer
+            timer.start()
             val lines = ArrayDeque<String>()
             child.inputStream.bufferedReader().useLines { all ->
                 for (line in all) {
@@ -122,7 +124,7 @@ object CrashReport {
                     if (lines.size > LOG_LINES) lines.removeFirst()
                 }
             }
-            watchdog.interrupt()
+            timer.interrupt()
             if (lines.isNotEmpty()) {
                 appendBounded(
                     File(CoreService.dataDir(context).apply { mkdirs() }, LOG_FILE),
