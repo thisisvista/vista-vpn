@@ -705,10 +705,11 @@ func (proxyForward) DialContext(ctx context.Context, network, address string) (n
 }
 
 // SetUpstreamProxy sends the connections of Dial and DialWithin through the
-// SOCKS5 proxy at address from now on, with the login if username is set; the
-// proxy resolves the names they ask for. An empty address connects directly.
-// NewProxyDialer creates a TCP proxy dialer. An empty kind detects SOCKS5
-// or HTTP CONNECT on first use and retries detection after a failed tunnel.
+// SOCKS5 or HTTP CONNECT proxy at address from now on, with the login if
+// username is set; the proxy resolves the names they ask for. An empty
+// address connects directly. NewProxyDialer creates a TCP proxy dialer. An
+// empty kind detects SOCKS5 or HTTP CONNECT on first use and retries detection
+// after a failed tunnel.
 func NewProxyDialer(kind, address, username, password string) (proxy.ContextDialer, error) {
 	switch kind {
 	case "":
