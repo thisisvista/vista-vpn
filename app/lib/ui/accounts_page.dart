@@ -96,8 +96,12 @@ class _AccountsPageState extends State<AccountsPage> {
             Expanded(
               child: Text(
                 [
-                  l.accountsGuide(_allowance(list)),
-                  if (list.length > 1) l.accountsOrderNote(threshold.round()),
+                  if (_noLimitNow(list))
+                    l.accountsGuideUnlimited
+                  else
+                    l.accountsGuide(_allowance(list)),
+                  if (list.length > 1 && !_noLimitNow(list))
+                    l.accountsOrderNote(threshold.round()),
                 ].join(' '),
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: theme.colorScheme.onSurfaceVariant,
@@ -311,6 +315,12 @@ String? accountReason(AppLocalizations l, Account a, double threshold) {
     _ => null,
   };
   return known ?? (a.reason.isEmpty ? null : a.reason);
+}
+
+/// Whether every account that has been read reports no limit.
+bool _noLimitNow(List<Account> list) {
+  final read = [for (final account in list) if (account.usage != null) account.usage!];
+  return read.isNotEmpty && read.every((usage) => usage.unlimited);
 }
 
 /// An account's monthly allowance as the accounts report it (50 GB until
