@@ -18,7 +18,7 @@ const (
 var (
 	crashOutput        *os.File
 	crashReportsLoaded bool
-	reportFiles         = []string{crashGo, crashApp}
+	reportFiles         = []string{crashGo, crashApp, "android-log.txt"}
 )
 
 // catchCrashes reads reports left by an earlier process and captures this
@@ -59,9 +59,15 @@ func logCrashes(reports map[string]string) {
 		if len(lines) > crashLines {
 			lines = append(lines[:crashLines], "[... cut]")
 		}
-		logx.Warn("the previous app process left a crash report file=%s lines=%d", name, len(lines))
+		prefix := "crash| "
+		if name == "android-log.txt" {
+			logx.Warn("Android recent error log follows lines=%d", len(lines))
+			prefix = "android| "
+		} else {
+			logx.Warn("the previous app process left a crash report file=%s lines=%d", name, len(lines))
+		}
 		for _, line := range lines {
-			logx.Warn("crash| %s", strings.TrimRight(line, "\r"))
+			logx.Warn("%s%s", prefix, strings.TrimRight(line, "\r"))
 		}
 	}
 }
