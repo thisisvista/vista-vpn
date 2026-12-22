@@ -12,14 +12,30 @@ import 'format.dart';
 import 'signin_dialog.dart';
 import 'widgets.dart';
 
-class AccountsPage extends StatelessWidget {
+class AccountsPage extends StatefulWidget {
   const AccountsPage({super.key, required this.core, required this.settings});
 
   final CoreController core;
   final AppSettings settings;
 
   @override
+  State<AccountsPage> createState() => _AccountsPageState();
+}
+
+class _AccountsPageState extends State<AccountsPage> {
+  @override
+  void initState() {
+    super.initState();
+    // Refresh account quota figures that may have gone stale while unused.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => widget.core.refreshStaleQuotas(),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final core = widget.core;
+    final settings = widget.settings;
     final l = AppLocalizations.of(context);
     final theme = Theme.of(context);
     final list = core.accounts?.accounts ?? const <Account>[];
