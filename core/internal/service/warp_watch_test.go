@@ -5,6 +5,27 @@ import (
 	"time"
 )
 
+func TestUnreadyWarpRouteOverridesFreshHealthCache(t *testing.T) {
+	cases := []struct {
+		name string
+		present, running, ready, fresh bool
+		want bool
+	}{
+		{name: "ready and fresh", present: true, running: true, ready: true, fresh: true, want: false},
+		{name: "lost tunnel despite fresh result", present: true, running: true, ready: false, fresh: true, want: true},
+		{name: "stopped process despite fresh result", present: true, running: false, ready: false, fresh: true, want: true},
+		{name: "missing manager despite fresh result", present: false, running: false, ready: false, fresh: true, want: true},
+		{name: "ready but stale result", present: true, running: true, ready: true, fresh: false, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := warpPathCheckRequired(tc.present, tc.running, tc.ready, tc.fresh); got != tc.want {
+				t.Fatalf("check required = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestUnreadyWarpRouteTriggersRecovery(t *testing.T) {
 	cases := []struct {
 		name string
