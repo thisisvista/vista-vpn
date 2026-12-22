@@ -176,6 +176,7 @@
   "statusActive": "Active",
   "statusReady": "Ready",
   "statusNeedsSignIn": "Needs sign-in",
+  "statusRefused": "Refused",
   "statusReserved": "Reserved",
   "statusUnavailable": "Unavailable",
   "statusUnavailableUntil": "Unavailable until {date}",
