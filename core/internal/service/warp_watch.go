@@ -151,6 +151,9 @@ func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
 		return
 	}
 	if warpTunnelNeedsRecovery(manager != nil, manager != nil && manager.Running(), manager != nil && manager.TunnelReady()) {
+		d.pathWatch.mu.Lock()
+		d.pathWatch.changed = time.Now()
+		d.pathWatch.mu.Unlock()
 		logx.Warn("WARP tunnel is missing or not ready after a Mozilla request failure; rebuilding the scoped upstream route")
 		if manager != nil && manager.Running() {
 			manager.RestartAfterHealthFailure()
