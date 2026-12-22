@@ -49,6 +49,7 @@
   "statusActive": "فعال",
   "statusReady": "آماده",
   "statusNeedsSignIn": "نیاز به ورود",
+  "statusRefused": "رد شده",
   "statusReserved": "رزرو",
   "statusUnavailable": "در دسترس نیست",
   "statusUnavailableUntil": "تا {date} در دسترس نیست",
