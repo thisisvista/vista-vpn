@@ -130,6 +130,10 @@ func (d *Daemon) beginWarpStartup(e *proxyEngine, parent context.Context) (conte
 	}
 }
 
+func warpOnlyNeedsReset(running, tunnelReady bool) bool {
+	return running && !tunnelReady
+}
+
 // connectWarpOnly starts Aether and creates a controller whose TCP sessions
 // dial destinations through WARP directly. UDP is routed separately by the
 // RoutedOpener through Aether's SOCKS5 UDP association. No Mozilla pass is used.
@@ -158,8 +162,17 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	// explicit Disconnect must be able to cancel the connect context without
 	// waiting for this potentially long startup operation.
 	manager.SetNetworkAvailable(netstate.Connected())
+	wasRunning := manager.Running()
+	if warpOnlyNeedsReset(wasRunning, manager.TunnelReady()) {
+		// Match Arman's connectWarpOnly: a live Aether process without a
+		// ready MASQUE tunnel is stale, not a process to wait on indefinitely.
+		// Stop it before starting a fresh WARP-only session.
+		logx.Warn("WARP-only engine is running without a ready tunnel; restarting the stale session")
+		if err := manager.Stop(); err != nil && !errors.Is(err, warp.ErrNotRunning) {
+			return nil, fmt.Errorf("stopping stale WARP-only engine: %w", err)
+		}
+	}
 	if !manager.Running() || !manager.TunnelReady() {
-		wasRunning := manager.Running()
 		startupCtx, finishStartup := d.beginWarpStartup(e, ctx)
 		defer finishStartup()
 		options := warpOptions(e.cfg.Warp, upstreamURL)
