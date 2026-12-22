@@ -307,6 +307,7 @@
   "signInTooManyCodes": "Too many wrong codes. Start the sign-in again.",
   "signInTimedOut": "The sign-in took too long. Start it again.",
   "signInNetwork": "Mozilla could not be reached. Check your internet and try again.",
+  "signInDns": "The configured DNS servers failed. Check your DNS settings and try again.",
   "coreConnecting": "Connecting to the core…",
   "coreLost": "Lost the connection to the core. Retrying…",
   "cantReachCore": "Can't reach the core",
