@@ -4,8 +4,16 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vista_vpn/core/core_api.dart';
+import 'package:vista_vpn/core/models.dart';
 
 void main() {
+  test('parses whether the last location measurement used WARP', () {
+    final direct = LocationList.fromJson({'locations': [], 'pinged_through_warp': false});
+    final warp = LocationList.fromJson({'locations': [], 'pinged_through_warp': true});
+    expect(direct.pingedThroughWarp, isFalse);
+    expect(warp.pingedThroughWarp, isTrue);
+  });
+
   group('CoreApi', () {
     late HttpServer server;
     late CoreApi api;
