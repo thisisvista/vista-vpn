@@ -516,6 +516,7 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 	d.mu.Lock()
 	merged := proxy.MergePings(d.pings, measured)
 	d.pings, d.pingedAt = merged, now
+	d.pingedViaWarp = scopedDialer != nil
 	d.mu.Unlock()
 
 	// Return only the locations requested by this run, preserving old
@@ -549,6 +550,13 @@ func (d *Daemon) measureLocations(ctx context.Context, token string, codes []str
 		logx.Warn("location latency measured; no location answered locations=%d", len(results))
 	}
 	return results, now
+}
+
+// pingsViaWarp reports whether the most recent measurement used WARP.
+func (d *Daemon) pingsViaWarp() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.pingedViaWarp
 }
 
 // lastPings returns the most recent measurement, if any.
