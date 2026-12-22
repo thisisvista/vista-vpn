@@ -1,7 +1,34 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vista_vpn/core/android_core.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('startCore reports startup failures instead of masking them as starting', () async {
+    const channel = MethodChannel('app/android');
+    channel.setMockMethodCallHandler((call) async {
+      switch (call.method) {
+        case 'isRunning':
+          return false;
+        case 'startCore':
+          return 'native library could not be loaded';
+        default:
+          throw MissingPluginException('Unexpected method: ${call.method}');
+      }
+    });
+    addTearDown(() => channel.setMockMethodCallHandler(null));
+
+    await expectLater(
+      AndroidCore('/unused').connect(),
+      throwsA(
+        isA<CoreUnavailable>()
+            .having((error) => error.problem, 'problem', CoreProblem.exited)
+            .having((error) => error.detail, 'detail', 'native library could not be loaded'),
+      ),
+    );
+  });
+
   group('AppRouting', () {
     test('All apps mode ignores selections without deleting saved lists', () {
       final routing = AppRouting(
