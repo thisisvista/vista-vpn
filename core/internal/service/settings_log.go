@@ -36,7 +36,7 @@ func settingsSummary(cfg config.Config) string {
 	}
 	upstream := "off"
 	if n.UpstreamProxyInUse() != "" {
-		upstream = "socks5"
+		upstream = "auto"
 	}
 	dns := "custom"
 	switch {
