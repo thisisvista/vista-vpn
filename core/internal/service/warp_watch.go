@@ -159,6 +159,9 @@ func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
 	if d.networkChanges.Load() != networkChange || controller == nil || !controller.UsesScopedUpstream() {
 		return
 	}
+	if d.networkChanges.Load() != networkChange {
+		return
+	}
 	if warpTunnelNeedsRecovery(manager != nil, manager != nil && manager.Running(), manager != nil && manager.TunnelReady()) {
 		d.pathWatch.mu.Lock()
 		d.pathWatch.changed = time.Now()
