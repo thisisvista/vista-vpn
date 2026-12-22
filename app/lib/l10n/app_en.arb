@@ -612,7 +612,7 @@
   "apiRelayHint": "Your own Cloudflare Worker, or relay.php on your own host.\nUsed only when Mozilla doesn't answer directly: the sign-in, accounts, and server list go through it, not the VPN traffic.",
   "upstreamProxy": "Upstream proxy",
   "upstreamProxyOn": "Upstream proxy is on",
-  "upstreamProxyAddress": "SOCKS5 proxy address",
+  "upstreamProxyAddress": "SOCKS5 or HTTP CONNECT proxy address",
   "upstreamProxyPort": "Port",
   "upstreamProxyHint": "The connection to Mozilla goes through this proxy, for networks that block or slow Mozilla.\nIf the proxy runs on this device, leave it out of the VPN.",
   "upstreamProxyInvalid": "Enter the proxy's address, such as 127.0.0.1.",
