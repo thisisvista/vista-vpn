@@ -37,6 +37,7 @@ DateTime? _lastWarpAt;
 class _ServersPageState extends State<ServersPage> {
   List<Location>? _locations;
   DateTime? _pingedAt;
+  bool _pingedThroughWarp = false;
   bool _retriedThroughWarp = false;
   String _country = '';
   bool _testing = false;
@@ -92,6 +93,7 @@ class _ServersPageState extends State<ServersPage> {
     if (!mounted ||
         _testing ||
         _retriedThroughWarp ||
+        _pingedThroughWarp ||
         !_warpActive ||
         !_noneAnswered) {
       return;
@@ -108,6 +110,7 @@ class _ServersPageState extends State<ServersPage> {
       setState(() {
         _locations = list.locations;
         _pingedAt = list.pingedAt;
+        _pingedThroughWarp = list.pingedThroughWarp;
         final liveSelection = _core.status?.selection ?? '';
         if (liveSelection.isNotEmpty) {
           _country = liveSelection;
@@ -241,6 +244,7 @@ class _ServersPageState extends State<ServersPage> {
         if (result == null) return;
         _replace({for (final loc in result.locations) loc.code: loc});
         _pingedAt = result.pingedAt ?? DateTime.now();
+        _pingedThroughWarp = result.pingedThroughWarp;
         final answered = result.locations.where((loc) => loc.answered).length;
         _summary = l.delaySummary(answered, result.locations.length);
         _finish();
