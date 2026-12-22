@@ -834,9 +834,9 @@ class CoreService : VpnService() {
 
         /** Starts the core, with the proxy [on] or off, if it does not run. */
         @Synchronized
-        fun startCore(context: Context, on: Boolean) {
+        fun startCore(context: Context, on: Boolean): String? {
             CrashReport.install(context)
-            if (mobile.Mobile.running()) return
+            if (mobile.Mobile.running()) return null
             CrashReport.collectExits(context)
             if ((context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
                 importFromComputer(context)
@@ -857,8 +857,10 @@ class CoreService : VpnService() {
                 mobile.Mobile.start(dataDir(context).absolutePath, on)
                 CrashReport.noteDevice(context)
                 noteSettings(context)
+                return null
             } catch (e: Exception) {
                 Log.e(TAG, "the core did not start", e)
+                return e.message ?: e.javaClass.simpleName
             }
         }
 
