@@ -1482,7 +1482,7 @@ void main() {
         .map((t) => t.data)
         .join(', ');
     expect(texts(0), 'General, General, Connection, Routing, DNS');
-    expect(texts(1), 'WARP');
+    expect(texts(1), 'WARP, WARP');
     expect(
       texts(2),
       'If Mozilla is blocked, Relay server, TLS fragmentation, '
