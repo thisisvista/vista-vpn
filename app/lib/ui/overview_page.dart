@@ -2169,16 +2169,22 @@ class _UpdateNotice extends StatelessWidget {
         );
       }
       if (release == null ||
-          (!release.mandatory && release.version == settings.dismissedUpdate)) {
+          settings.updateNoticeHidden(release.version, release.mandatory)) {
         return const SizedBox.shrink();
       }
       final VoidCallback? dismiss = release.mandatory
           ? null
-          : () => settings.update(dismissedUpdate: release.version);
+          : () => settings.update(
+              dismissedUpdate: release.version,
+              dismissedUpdateAt: DateTime.now(),
+            );
       Future<void> downloadAndDismiss() async {
         await openDownload(context, release);
         if (context.mounted && !release.mandatory) {
-          settings.update(dismissedUpdate: release.version);
+          settings.update(
+            dismissedUpdate: release.version,
+            dismissedUpdateAt: DateTime.now(),
+          );
         }
       }
       if (update == null) {
