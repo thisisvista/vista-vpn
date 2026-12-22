@@ -63,6 +63,22 @@ class AppRouting {
   /// Number of selected apps that are still installed.
   int get chosenCount => _chosen.where((p) => !missing.contains(p)).length;
 
+  /// Packages selected in the active mode, in stable order.
+  List<String> get chosenPackages => _chosen.toList()..sort();
+
+  /// Imports installed packages into the active selection list.
+  void importPackages(Set<String> packages, {required bool merge}) {
+    final selected = _chosen;
+    if (!merge) {
+      for (final package in selected.difference(packages).toList()) {
+        toggle(package, false);
+      }
+    }
+    for (final package in packages) {
+      toggle(package, true);
+    }
+  }
+
   /// Whether [package] is selected in the active per-app mode.
   bool checked(String package) => allApps
       ? false
