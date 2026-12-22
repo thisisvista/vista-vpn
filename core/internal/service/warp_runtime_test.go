@@ -10,6 +10,15 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
+func TestWaitForWarpManagerReadyHonorsCancellation(t *testing.T) {
+	manager := warp.New("/unused", t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := waitForWarpManagerReady(ctx, manager); !errors.Is(err, context.Canceled) {
+		t.Fatalf("wait error = %v, want context.Canceled", err)
+	}
+}
+
 func TestNormalizeWarpPrewarmStartError(t *testing.T) {
 	// Running may already be false while Manager.Wait is still clearing the
 	// previous child and the lifetime supervisor is about to restart it.
