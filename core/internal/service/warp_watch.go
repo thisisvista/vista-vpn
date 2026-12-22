@@ -214,91 +214,51 @@ func (d *Daemon) startWarpPathWatch(e *proxyEngine) {
 }
 
 func (d *Daemon) watchWarpFallback(e *proxyEngine) {
-	warpTicker := time.NewTicker(warpPathCheckEvery)
+	// Arman v1.0.24 does not continuously probe a healthy WARP route.
+	// It checks WARP only after a Mozilla request fails (blameServer), so a
+	// transient Cloudflare trace timeout cannot independently restart Aether.
+	// Keep only the 30-minute Direct recovery probe while WARP carries traffic.
 	directTicker := time.NewTicker(directPathCheckEvery)
-	defer warpTicker.Stop()
 	defer directTicker.Stop()
 
-	warpFailures := 0
 	for {
 		select {
 		case <-d.stop:
 			return
-		case <-warpTicker.C:
 		case <-directTicker.C:
-			if d.currentEngine() != e {
-				return
-			}
-			controller := e.currentController()
-			if controller == nil || !controller.UsesScopedUpstream() {
-				continue
-			}
-			// A direct probe started on one physical network must never
-			// clear the WARP requirement learned on a different network.
-			// The callback may arrive while the TLS probe is in flight.
-			networkChange := d.networkChanges.Load()
-			server, _ := e.selection()
-			if server.Addr == "" || !directMozillaReaches(server.Addr) {
-				continue
-			}
-			if d.networkChanges.Load() != networkChange {
-				return
-			}
-			if d.currentEngine() != e || e.currentController() != controller {
-				return
-			}
-			e.warpMu.Lock()
-			manager := e.warpManager
-			e.warpMu.Unlock()
-			if manager == nil || !manager.Running() {
-				continue
-			}
-			// Match Arman's recovery policy: keep the current WARP session
-			// intact, clear the remembered WARP requirement, and mark the next
-			// connection as Direct-first with an immediate WARP prewarm.
-			d.forgetEngineNeedsWarp(e)
-			d.noteDirectWarpRecovery(e)
-			warpFailures = 0
-			logx.Info("Mozilla is reachable directly again; keeping WARP for this session and preparing immediate WARP prewarm on the next Direct-first connection")
-			continue
 		}
-
 		if d.currentEngine() != e {
 			return
 		}
 		controller := e.currentController()
 		if controller == nil || !controller.UsesScopedUpstream() {
-			warpFailures = 0
 			continue
+		}
+		// A direct probe started on one physical network must never
+		// clear the WARP requirement learned on a different network.
+		networkChange := d.networkChanges.Load()
+		server, _ := e.selection()
+		if server.Addr == "" || !directMozillaReaches(server.Addr) {
+			continue
+		}
+		if d.networkChanges.Load() != networkChange {
+			return
+		}
+		if d.currentEngine() != e || e.currentController() != controller {
+			return
 		}
 		e.warpMu.Lock()
 		manager := e.warpManager
 		e.warpMu.Unlock()
-		if manager == nil {
-			warpFailures = 0
+		if manager == nil || !manager.Running() {
 			continue
 		}
-		ready := manager.Running() && manager.TunnelReady()
-		var healthErr error
-		if !ready {
-			healthErr = errors.New("Aether MASQUE tunnel is not ready")
-		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), warpPathCheckLimit)
-			healthErr = checkCloudflareWarpPath(ctx, manager)
-			cancel()
-		}
-		warpFailures, restart := nextWarpPathHealthFailure(ready, healthErr, warpFailures, warpPathFailuresBeforeRestart)
-		if healthErr == nil && ready {
-			continue
-		}
-		logx.Warn("WARP data-path health check failed failures=%d/%d err=%s", warpFailures, warpPathFailuresBeforeRestart, logx.Err(healthErr))
-		if restart {
-			if manager.RestartAfterHealthFailure() {
-				logx.Warn("WARP data path stayed unhealthy; restarting Aether and rebuilding the upstream route")
-				go d.rebuildAfterWarpPathFailure(e, controller)
-			}
-			warpFailures = 0
-		}
+		// Match Arman's recovery policy: keep the current WARP session
+		// intact, clear the remembered WARP requirement, and mark the next
+		// connection as Direct-first with an immediate WARP prewarm.
+		d.forgetEngineNeedsWarp(e)
+		d.noteDirectWarpRecovery(e)
+		logx.Info("Mozilla is reachable directly again; keeping WARP for this session and preparing immediate WARP prewarm on the next Direct-first connection")
 	}
 }
 
