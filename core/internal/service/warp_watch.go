@@ -180,11 +180,23 @@ func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
 		return
 	}
 	if err == nil {
-		d.pathWatch.mu.Lock(); d.pathWatch.warpOK = time.Now(); d.pathWatch.mu.Unlock()
+		d.pathWatch.mu.Lock()
+		if d.networkChanges.Load() != networkChange {
+			d.pathWatch.mu.Unlock()
+			return
+		}
+		d.pathWatch.warpOK = time.Now()
+		d.pathWatch.mu.Unlock()
 		logx.Info("WARP path check succeeded; Mozilla server failure can be evaluated normally")
 		return
 	}
-	d.pathWatch.mu.Lock(); d.pathWatch.changed = time.Now(); d.pathWatch.mu.Unlock()
+	d.pathWatch.mu.Lock()
+	if d.networkChanges.Load() != networkChange {
+		d.pathWatch.mu.Unlock()
+		return
+	}
+	d.pathWatch.changed = time.Now()
+	d.pathWatch.mu.Unlock()
 	logx.Warn("WARP path check failed; restarting WARP and rebuilding the upstream route: %s", logx.Err(err))
 	if manager.RestartAfterHealthFailure() {
 		go d.rebuildAfterWarpPathFailure(engine, controller)
