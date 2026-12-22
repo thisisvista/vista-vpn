@@ -172,7 +172,7 @@ func Note(message string) {
 func Stop() {
 	StopTun()
 	mu.Lock()
-	d, finished := running, done
+	d, finished, dir := running, done, runDir
 	running, done = nil, nil
 	mu.Unlock()
 	if d == nil {
@@ -180,7 +180,7 @@ func Stop() {
 	}
 	d.Shutdown()
 	<-finished
-	stopDiagnostics(runDir)
+	stopDiagnostics(dir)
 }
 
 // SetOn turns the proxy on or off; the daemon and its API keep running.
