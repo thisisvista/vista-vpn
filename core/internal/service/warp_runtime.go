@@ -318,7 +318,7 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 	// Startup can include network probes and Aether readiness waits. Keep
 	// warpMu free so Disconnect and status readers remain responsive.
 	warpManager.SetNetworkAvailable(netstate.Connected())
-	if !warpManager.Running() {
+	if !warpManager.Running() || !warpManager.TunnelReady() {
 		startupCtx, finishStartup := d.beginWarpStartup(e, ctx)
 		defer finishStartup()
 		options := warpOptions(e.cfg.Warp, upstreamURL)
@@ -331,9 +331,9 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 		}
 		e.warpSNICandidates = append([]string(nil), options.SNICandidates...)
 		options.OnGatewayCheck = func(answered, silent []string) {
-				d.recordCurrentNetworkWarpGatewayCheck(answered, silent)
-				d.recordOperatorWarpGatewayCheck(options.OperatorKey, answered, silent)
-			}
+			d.recordCurrentNetworkWarpGatewayCheck(answered, silent)
+			d.recordOperatorWarpGatewayCheck(options.OperatorKey, answered, silent)
+		}
 		options.OnReady = func(way string, info warp.Info) {
 			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
 			if options.OperatorKey != "" {
@@ -342,11 +342,17 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 			}
 		}
 		d.stopWarpProvision()
-		if _, err := warpManager.Start(startupCtx, options); err != nil {
+		if _, err := warpManager.Start(startupCtx, options); err != nil && !errors.Is(err, warp.ErrAlreadyRunning) {
 			e.warpMu.Lock()
 			e.warpStartErr = err
 			e.warpMu.Unlock()
 			return fmt.Errorf("starting WARP engine: %w", err)
+		}
+		if err := waitForWarpManagerReady(startupCtx, warpManager); err != nil {
+			e.warpMu.Lock()
+			e.warpStartErr = err
+			e.warpMu.Unlock()
+			return fmt.Errorf("waiting for WARP engine readiness: %w", err)
 		}
 	}
 	e.warpMu.Lock()
@@ -471,6 +477,26 @@ const (
 // waitWarpPrewarm waits only after the direct route has failed. A successful
 // process start is not enough: Automatic must not route through an Aether
 // child whose MASQUE data tunnel is still down or being rebound to a network.
+func waitForWarpManagerReady(ctx context.Context, manager *warp.Manager) error {
+	if manager == nil {
+		return errors.New("WARP engine is unavailable")
+	}
+	readyCtx, cancel := context.WithTimeout(ctx, warpTunnelReadyWait)
+	defer cancel()
+	ticker := time.NewTicker(warpTunnelReadyPoll)
+	defer ticker.Stop()
+	for {
+		if manager.Running() && manager.TunnelReady() {
+			return nil
+		}
+		select {
+		case <-readyCtx.Done():
+			return fmt.Errorf("waiting for the WARP MASQUE tunnel to become ready: %w", readyCtx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
 func (d *Daemon) waitWarpPrewarm(ctx context.Context, e *proxyEngine, done <-chan struct{}) error {
 	if done == nil {
 		return errors.New("WARP prewarm was not started")
@@ -487,24 +513,7 @@ func (d *Daemon) waitWarpPrewarm(ctx context.Context, e *proxyEngine, done <-cha
 	if startErr != nil {
 		return startErr
 	}
-	if manager == nil {
-		return errors.New("WARP engine is unavailable after prewarm")
-	}
-
-	readyCtx, cancel := context.WithTimeout(ctx, warpTunnelReadyWait)
-	defer cancel()
-	ticker := time.NewTicker(warpTunnelReadyPoll)
-	defer ticker.Stop()
-	for {
-		if manager.Running() && manager.TunnelReady() {
-			return nil
-		}
-		select {
-		case <-readyCtx.Done():
-			return fmt.Errorf("waiting for the WARP MASQUE tunnel to become ready: %w", readyCtx.Err())
-		case <-ticker.C:
-		}
-	}
+	return waitForWarpManagerReady(ctx, manager)
 }
 
  
