@@ -30,7 +30,7 @@ func TestSettingsSummary(t *testing.T) {
 	cfg.DNS.Servers = []string{"https://dns.example/dns-query"}
 	cfg.DNS.FallbackToSystem = false
 	got = settingsSummary(cfg)
-	for _, want := range []string{"relay=own", "upstream_proxy=socks5", "warp=only", "fragment=sni", "dns=custom", "dns_fallback=off", "warp_sni=custom", "warp_ip=custom", "warp_endpoint=custom"} {
+	for _, want := range []string{"relay=own", "upstream_proxy=auto", "warp=only", "fragment=sni", "dns=custom", "dns_fallback=off", "warp_sni=custom", "warp_ip=custom", "warp_endpoint=custom"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("settings %q lack %q", got, want)
 		}
