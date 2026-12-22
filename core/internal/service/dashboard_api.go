@@ -767,13 +767,42 @@ func (d *Daemon) runConnectionTest(engine *proxyEngine, controller *proxy.Contro
 			engine.releaseFunc()()
 		}
 	}
+	// Mozilla connected but the test site's answer failed (an EOF or reset):
+	// its exit may refuse a request briefly just after connecting.
+	if !result.OK && result.ErrorCode == proxy.FailureTestSite && d.currentEngine() == engine {
+		time.Sleep(testSiteRetry)
+		if again := engine.reserve(); again != nil {
+			result = proxy.RunConnectionTest(again, proxy.ConnectionTestURL, exitCheckTimeout, proxy.ConnectionTestTimeout)
+			engine.releaseFunc()()
+		}
+	}
+	// A network change can leave routes and DHCP settling for a few seconds.
+	result = settleTest(result, func() bool {
+		return d.networkSettling() && d.currentEngine() == engine
+	}, func() (proxy.ConnectionTestResult, bool) {
+		again := engine.reserve()
+		if again == nil {
+			return proxy.ConnectionTestResult{}, false
+		}
+		defer engine.releaseFunc()()
+		return proxy.RunConnectionTest(again, proxy.ConnectionTestURL, exitCheckTimeout, proxy.ConnectionTestTimeout), true
+	})
 	if !result.OK {
 		result.ErrorCode = checkedFailure(result.ErrorCode)
 	}
 	exit := result.Exit()
 	d.mu.Lock()
+	if d.engine == engine && passStands(d.lastTest, d.lastPassAt, result) {
+		passed := *d.lastTest
+		d.mu.Unlock()
+		logx.Debug("connection test failed while another one passed; the pass stands reason=%s err=%s", why, result.Error)
+		return passed
+	}
 	if d.engine == engine && !d.off {
 		d.lastTest = &result
+		if result.OK {
+			d.lastPassAt = time.Now()
+		}
 		if exit.IP() != "" {
 			d.exit = &exit
 		}
@@ -783,13 +812,62 @@ func (d *Daemon) runConnectionTest(engine *proxyEngine, controller *proxy.Contro
 		logx.Warn("connection test failed reason=%s err=%s", why, result.Error)
 		return result
 	}
-	logx.Info("connection test passed reason=%s total_ms=%d tunnel_ms=%d ipv4=%s ipv6=%s place=%q", why, result.TotalMS, result.TunnelMS, result.ExitIPv4, result.ExitIPv6, exit.Place())
+	logPass := logx.Info
+	if d.testPassRepeats(exit.Place(), time.Now()) {
+		logPass = logx.Debug
+	}
+	logPass("connection test passed reason=%s total_ms=%d tunnel_ms=%d ipv4=%s ipv6=%s place=%q", why, result.TotalMS, result.TunnelMS, result.ExitIPv4, result.ExitIPv6, exit.Place())
 	go d.provisionWarp()
 	if selected, _ := engine.selection(); selected.CountryCode != "" && exit.CountryCode != "" && !strings.EqualFold(selected.CountryCode, exit.CountryCode) && !selected.IsRecommended() {
 		code := selected.CountryCode
 		logx.Warn("public IP country differs from the selected location configured_country_code=%s public_ip_country_code=%s", code, exit.CountryCode)
 	}
 	return result
+}
+
+
+ // networkSettle is how long after a network change a failed connection
+ // test is retried while the new routes and address come up.
+var (
+	networkSettle   = 20 * time.Second
+	testSettleRetry = 3 * time.Second
+	testSiteRetry   = time.Second
+)
+
+// networkSettling reports whether the network changed within networkSettle.
+func (d *Daemon) networkSettling() bool {
+	d.mu.Lock()
+	changed := d.networkChangedAt
+	d.mu.Unlock()
+	return !changed.IsZero() && time.Since(changed) < networkSettle
+}
+
+// settleTest retries a failed test while the network is still settling.
+func settleTest(result proxy.ConnectionTestResult, settling func() bool, again func() (proxy.ConnectionTestResult, bool)) proxy.ConnectionTestResult {
+	for !result.OK && settling() {
+		logx.Debug("connection test failed while the network settles after a change; testing again in %s err=%s", testSettleRetry, result.Error)
+		time.Sleep(testSettleRetry)
+		next, ok := again()
+		if !ok {
+			break
+		}
+		result = next
+	}
+	return result
+}
+
+// passStands keeps a newer successful test when an older concurrent test fails.
+func passStands(last *proxy.ConnectionTestResult, passedAt time.Time, result proxy.ConnectionTestResult) bool {
+	return !result.OK && last != nil && last.OK && passedAt.After(result.At)
+}
+
+// testPassRepeats notes whether the same place passed less than a minute ago.
+func (d *Daemon) testPassRepeats(place string, now time.Time) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	repeats := place == d.testPassPlace && now.Sub(d.testPassAt) < time.Minute
+	d.testPassPlace, d.testPassAt = place, now
+	return repeats
 }
 
 // handleAppExit stops the proxy and ends the process hosting it (the tray).
