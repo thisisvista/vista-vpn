@@ -560,7 +560,7 @@ class _AccountCard extends StatelessWidget {
                         ],
                         const SizedBox(height: 12),
                         if (usage?.unlimited == true) ...[
-                          const QuotaBar(percent: 100, unlimited: true),
+                          const QuotaBar(percent: 100),
                           const SizedBox(height: 6),
                           Row(
                             mainAxisSize: MainAxisSize.min,
