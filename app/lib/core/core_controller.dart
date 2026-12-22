@@ -375,6 +375,41 @@ class CoreController extends ChangeNotifier {
   Future<void> refreshQuota(Account a) =>
       _account(a.id, () => _require().refreshAccount(a.id));
 
+  /// Refreshes quota figures that are at least [after] old. The accounts
+  /// page calls this when it opens because inactive accounts are not otherwise
+  /// refreshed; their displayed limits could become stale.
+  /// Accounts needing sign-in or currently unavailable are skipped.
+  /// Errors are intentionally ignored: this is a background refresh.
+  Future<void> refreshStaleQuotas({
+    Duration after = const Duration(days: 1),
+  }) async {
+    if (_refreshingQuotas || _disposed) return;
+    _refreshingQuotas = true;
+    try {
+      final now = DateTime.now();
+      for (final account in [...?accounts?.accounts]) {
+        if (_disposed) return;
+        if (account.status == AccountStatus.reauthRequired ||
+            account.status == AccountStatus.unavailable) {
+          continue;
+        }
+        final checkedAt = account.usage?.checkedAt;
+        if (checkedAt != null && now.difference(checkedAt) < after) {
+          continue;
+        }
+        try {
+          await refreshQuota(account);
+        } catch (_) {
+          // Keep the last known quota when this account cannot be refreshed.
+        }
+      }
+    } finally {
+      _refreshingQuotas = false;
+    }
+  }
+
+  bool _refreshingQuotas = false;
+
   Future<void> remove(Account a) =>
       _account(a.id, () => _require().removeAccount(a.id));
 
