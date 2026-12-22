@@ -238,6 +238,7 @@ type Daemon struct {
 	dashboard      *dashboardServer
 	pings          []proxy.LocationPing
 	pingedAt       time.Time
+	pingedViaWarp  bool
 
 	// ffVersion is the Firefox version the server list is evaluated for.
 	ffVersion   string
@@ -775,6 +776,7 @@ func (d *Daemon) networkChange(up bool) {
 	// Measurements belong to the network that produced them. Keep the old
 	// rows visible, but force Fastest to measure again after a network change.
 	d.pingedAt = time.Time{}
+	d.pingedViaWarp = false
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
 	// Transport failures belong to the old network; start the next network
