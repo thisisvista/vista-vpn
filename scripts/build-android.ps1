@@ -8,6 +8,7 @@
 # app\android\app\build.gradle.kts, a JDK (JAVA_HOME, else Android
 # Studio's), and gomobile and gobind at the x/mobile commit given in
 # core\doc\DEVELOPMENT.md.
+param([switch]$Diagnostic)
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -33,6 +34,7 @@ if (-not $env:GOTOOLCHAIN) {
 }
 
 $ldflags = "-s -w -X github.com/thisisvista/vista-vpn/core/internal/version.Current=$version"
+if ($Diagnostic) { $ldflags += " -X github.com/thisisvista/vista-vpn/core/mobile.diagnostic=1" }
 
 Push-Location "$root\core"
 try {
