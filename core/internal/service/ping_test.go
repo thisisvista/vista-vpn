@@ -20,6 +20,18 @@ func TestLocationPingNeedsAnAccount(t *testing.T) {
 	}
 }
 
+func TestLocationsExposeWhetherLastPingUsedWarp(t *testing.T) {
+	d := newTestDaemon(t)
+	d.mu.Lock()
+	d.pingedViaWarp = true
+	d.mu.Unlock()
+
+	rec := newDashboardClient(t, d).do(http.MethodGet, "/api/locations", nil)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "\"pinged_through_warp\":true") {
+		t.Fatalf("GET /api/locations did not expose WARP route metadata: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
 func TestSetLocationEndpoint(t *testing.T) {
 	d := newTestDaemon(t)
 	client := newDashboardClient(t, d)
