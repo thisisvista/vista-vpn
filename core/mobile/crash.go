@@ -12,13 +12,14 @@ import (
 const (
 	crashGo   = "crash-go.txt"
 	crashApp  = "crash-app.txt"
+	androidLog = "android-log.txt"
 	crashLines = 300
 )
 
 var (
 	crashOutput        *os.File
 	crashReportsLoaded bool
-	reportFiles         = []string{crashGo, crashApp, "android-log.txt"}
+	reportFiles         = []string{crashGo, crashApp, androidLog}
 )
 
 // catchCrashes reads reports left by an earlier process and captures this
@@ -27,16 +28,21 @@ func catchCrashes(dir string) map[string]string {
 	reports := make(map[string]string)
 	// The Android app can stop and start the core more than once in one
 	// process. Never remove crashGo while the runtime still has it open.
-	if !crashReportsLoaded {
-		for _, name := range reportFiles {
-			path := filepath.Join(dir, name)
-			if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
-				reports[name] = string(data)
-			}
-			_ = os.Remove(path)
+	for _, name := range reportFiles {
+		// crashGo remains open for the life of the process, so the two crash
+		// reports are consumed only on the first core start. Android diagnostic
+		// logs are freshly collected before every start and must be consumed
+		// every time, including after an in-process core restart.
+		if crashReportsLoaded && name != androidLog {
+			continue
 		}
-		crashReportsLoaded = true
+		path := filepath.Join(dir, name)
+		if data, err := os.ReadFile(path); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+			reports[name] = string(data)
+		}
+		_ = os.Remove(path)
 	}
+	crashReportsLoaded = true
 	if crashOutput == nil {
 		f, err := os.OpenFile(filepath.Join(dir, crashGo), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 		if err == nil && debug.SetCrashOutput(f, debug.CrashOptions{}) == nil {
@@ -60,7 +66,7 @@ func logCrashes(reports map[string]string) {
 			lines = append(lines[:crashLines], "[... cut]")
 		}
 		prefix := "crash| "
-		if name == "android-log.txt" {
+		if name == androidLog {
 			logx.Warn("Android recent error log follows lines=%d", len(lines))
 			prefix = "android| "
 		} else {
