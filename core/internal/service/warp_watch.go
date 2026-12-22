@@ -25,9 +25,6 @@ const (
 	warpCheckWait = 10 * time.Second
 	warpCheckFresh = time.Minute
 
-	warpPathCheckEvery = 30 * time.Second
-	warpPathCheckLimit = 8 * time.Second
-	warpPathFailuresBeforeRestart = 3
 	// WARP Only has no alternate route, so detect a lost Aether data plane sooner.
 	warpOnlyPathCheckEvery = 10 * time.Second
 	warpOnlyPathCheckLimit = 6 * time.Second
@@ -316,16 +313,6 @@ func (d *Daemon) watchWarpOnlyPath(e *proxyEngine) {
 			failures = 0
 		}
 	}
-}
-
-// nextWarpPathHealthFailure applies a consecutive-failure policy to the
-// WARP data path. A live child without a ready MASQUE tunnel is unhealthy.
-func nextWarpPathHealthFailure(ready bool, healthErr error, failures, threshold int) (int, bool) {
-	if ready && healthErr == nil {
-		return 0, false
-	}
-	failures++
-	return failures, failures >= threshold
 }
 
 // nextWarpOnlyHealthFailure uses the shorter WARP-only watchdog threshold.
