@@ -187,7 +187,8 @@ class AndroidCore {
   /// run; it throws [CoreUnavailable] until the core answers.
   Future<CoreApi> connect() async {
     if (await _channel.invokeMethod<bool>('isRunning') != true) {
-      await _channel.invokeMethod<void>('startCore');
+      final error = await _channel.invokeMethod<String>('startCore');
+      if (error != null) throw CoreUnavailable(CoreProblem.exited, error);
       throw const CoreUnavailable(CoreProblem.starting);
     }
     try {
