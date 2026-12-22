@@ -23,6 +23,12 @@ object CrashReport {
     private const val FILE = "crash-app.txt"
     private const val PREFS = "crash_report"
     private const val SEEN = "last_exit"
+    private const val LOG_FILE = "android-log.txt"
+    private const val LOG_SEEN = "last_log"
+    private const val LOG_WINDOW_MS = 30 * 60_000L
+    private const val LOG_TIMEOUT_MS = 3_000L
+    private const val LOG_LINES = 250
+    private const val MAX_ANDROID_LOG_BYTES = 256 * 1024
     private const val MAX_REPORT_BYTES = 512 * 1024
     private const val MAX_TRACE_BYTES = 1024 * 1024
     private val USER_CLEANS = listOf("SwipeUpClean", "OneKeyClean")
@@ -76,10 +82,77 @@ object CrashReport {
         }
     }
 
-    private fun notACrash(exit: ApplicationExitInfo): Boolean =
-        exit.reason == ApplicationExitInfo.REASON_USER_REQUESTED ||
+    private fun notACrash(exit: ApplicationExitInfo): Boolean {
+        if (exit.reason == ApplicationExitInfo.REASON_USER_REQUESTED ||
             exit.reason == ApplicationExitInfo.REASON_USER_STOPPED ||
             exit.reason == ApplicationExitInfo.REASON_PACKAGE_UPDATED
+        ) return true
+        val description = exit.description ?: return false
+        return exit.reason == ApplicationExitInfo.REASON_OTHER &&
+            USER_CLEANS.any { description.contains(it, ignoreCase = true) }
+    }
+
+    /** Collect app error-level Android logs in diagnostic builds. */
+    fun collectLog(context: Context) {
+        var process: Process? = null
+        var watchdog: Thread? = null
+        try {
+            if (!mobile.Mobile.diagnostic()) return
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val since = maxOf(prefs.getLong(LOG_SEEN, 0L), now - LOG_WINDOW_MS)
+            prefs.edit().putLong(LOG_SEEN, now).apply()
+            val stamp = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date(since))
+            process = ProcessBuilder(
+                "logcat", "-d", "-v", "threadtime", "-b", "crash", "-b", "main", "-b", "system",
+                "-T", stamp, "*:E",
+            ).redirectErrorStream(true).start()
+            val child = process
+            watchdog = Thread {
+                try {
+                    Thread.sleep(LOG_TIMEOUT_MS)
+                    child.destroy()
+                } catch (_: InterruptedException) {
+                }
+            }.apply { isDaemon = true; start() }
+            val lines = ArrayDeque<String>()
+            child.inputStream.bufferedReader().useLines { all ->
+                for (line in all) {
+                    lines.addLast(line)
+                    if (lines.size > LOG_LINES) lines.removeFirst()
+                }
+            }
+            watchdog.interrupt()
+            if (lines.isNotEmpty()) {
+                appendBounded(
+                    File(CoreService.dataDir(context).apply { mkdirs() }, LOG_FILE),
+                    lines.joinToString("\n", postfix = "\n"),
+                    MAX_ANDROID_LOG_BYTES,
+                )
+            }
+        } catch (e: Throwable) {
+            append(context, "reading Android log failed: $e\n")
+        } finally {
+            watchdog?.interrupt()
+            process?.destroy()
+        }
+    }
+
+    private fun appendBounded(file: File, text: String, limit: Int) {
+        val incoming = text.toByteArray(Charsets.UTF_8).takeLast(limit).toByteArray()
+        val keep = (limit - incoming.size).coerceAtLeast(0)
+        val previous = if (keep > 0 && file.isFile) {
+            RandomAccessFile(file, "r").use { input ->
+                val start = (input.length() - keep).coerceAtLeast(0)
+                input.seek(start)
+                ByteArray((input.length() - start).toInt()).also(input::readFully)
+            }
+        } else byteArrayOf()
+        FileOutputStream(file, false).use { output ->
+            output.write(previous)
+            output.write(incoming)
+        }
+    }
 
     fun note(message: String) {
         try {
