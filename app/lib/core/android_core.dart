@@ -68,6 +68,14 @@ class AppRouting {
 
   /// Imports installed packages into the active selection list.
   void importPackages(Set<String> packages, {required bool merge}) {
+    // All-apps mode preserves both saved lists. Import into the bypass list,
+    // which is the default per-app selection when the user leaves this mode.
+    if (allApps) {
+      if (!merge) bypass
+        ..retainAll(packages);
+      bypass.addAll(packages);
+      return;
+    }
     final selected = _chosen;
     if (!merge) {
       for (final package in selected.difference(packages).toList()) {
