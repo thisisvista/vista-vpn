@@ -297,6 +297,8 @@ class _SwitchThresholdDialogState extends State<_SwitchThresholdDialog> {
   }
 }
 
+const _notEntitled = 'not_entitled';
+
 /// Why an account is out of the rotation, in the user's language; the
 /// core's English for a reason the app does not know; null for none.
 /// [threshold] is the account-switch setting, in percent.
@@ -434,7 +436,7 @@ class _AccountCard extends StatelessWidget {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     ),
                   )
-                : a.needsSignIn
+                : a.needsSignIn || a.reasonCode == _notEntitled
                 ? FilledButton.tonal(
                     onPressed: () => _signInAgain(context),
                     child: Text(l.signInAgain),
@@ -557,9 +559,22 @@ class _AccountCard extends StatelessWidget {
                           Text(reason, style: muted),
                         ],
                         const SizedBox(height: 12),
-                        if (usage?.unlimited == true)
-                          Text(l.unlimitedQuota, style: muted)
-                        else ...[
+                        if (usage?.unlimited == true) ...[
+                          const QuotaBar(percent: 100, unlimited: true),
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.all_inclusive_rounded,
+                                size: 14,
+                                color: Theme.of(context).colorScheme.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              Text(l.unlimitedQuota, style: muted),
+                            ],
+                          ),
+                        ] else ...[
                           QuotaBar(
                             percent: usage == null ? 0 : a.usedPercent,
                             threshold: threshold,
@@ -667,7 +682,10 @@ class _StatusPill extends StatelessWidget {
     final l = AppLocalizations.of(context);
     final a = account;
     if (!a.enabled) return Pill(l.statusDisabled);
-    if (a.active) {
+    if (a.reasonCode == _notEntitled) {
+      return Pill(l.statusRefused, color: StatusColors.bad);
+    }
+    if (a.active && a.status == AccountStatus.ready) {
       return Pill(
         l.statusActive,
         color: StatusColors.good,
