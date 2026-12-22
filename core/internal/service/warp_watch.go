@@ -68,6 +68,10 @@ func warpTunnelNeedsRecovery(managerPresent, managerRunning, tunnelReady bool) b
 	return !managerPresent || !managerRunning || !tunnelReady
 }
 
+func warpPathCheckRequired(managerPresent, managerRunning, tunnelReady, lastCheckFresh bool) bool {
+	return warpTunnelNeedsRecovery(managerPresent, managerRunning, tunnelReady) || !lastCheckFresh
+}
+
 // blameServer prevents server failover from penalizing Mozilla when the active network path failed.
 func (d *Daemon) blameServer(err error) bool {
 	engine := d.currentEngine()
@@ -84,7 +88,17 @@ func (d *Daemon) blameServer(err error) bool {
 	w := &d.pathWatch
 	w.mu.Lock()
 	if viaWarp {
-		if now.Sub(w.warpOK) < warpCheckFresh { w.mu.Unlock(); return true }
+		engine.warpMu.Lock()
+		manager := engine.warpManager
+		engine.warpMu.Unlock()
+		managerPresent := manager != nil
+		managerRunning := managerPresent && manager.Running()
+		tunnelReady := managerPresent && manager.TunnelReady()
+		lastCheckFresh := now.Sub(w.warpOK) < warpCheckFresh
+		if !warpPathCheckRequired(managerPresent, managerRunning, tunnelReady, lastCheckFresh) {
+			w.mu.Unlock()
+			return true
+		}
 		if !w.checking && now.Sub(w.changed) >= pathActSpacing {
 			w.checking = true
 			go d.checkWarpPathForFailover(engine)
