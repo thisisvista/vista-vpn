@@ -26,10 +26,6 @@ const (
 	warpCheckFresh = time.Minute
 	warpPathCheckLimit = 8 * time.Second
 
-	// WARP Only has no alternate route, so detect a lost Aether data plane sooner.
-	warpOnlyPathCheckEvery = 10 * time.Second
-	warpOnlyPathCheckLimit = 6 * time.Second
-	warpOnlyPathFailuresBeforeRestart = 2
 	directPathCheckEvery = 30 * time.Minute
 	directPathCheckLimit = 8 * time.Second
 )
