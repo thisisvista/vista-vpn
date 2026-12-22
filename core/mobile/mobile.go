@@ -39,6 +39,7 @@ var (
 	// itself (Run returned without Stop).
 	stopErr   error
 	stoppedAt time.Time
+	runDir    string
 )
 
 // restartPause is how soon after stopping by itself the core may start
@@ -124,11 +125,15 @@ func Start(dataDir string, on bool) error {
 		return err
 	}
 	crashes := catchCrashes(paths.Dir)
+	previous := startDiagnostics(paths.Dir, paths.LogDir)
 	d, err := service.NewDaemonWithAetherBinaryPath(paths, false, aetherBinaryPath)
 	if err != nil {
+		stopDiagnostics(paths.Dir)
 		return err
 	}
 	logCrashes(crashes)
+	logDiagnostics(previous)
+	runDir = paths.Dir
 	// Every app on the phone can reach its loopback: the API answers only
 	// this app (the local token) and a browser it signs in.
 	d.RequireLocalToken()
@@ -175,6 +180,7 @@ func Stop() {
 	}
 	d.Shutdown()
 	<-finished
+	stopDiagnostics(runDir)
 }
 
 // SetOn turns the proxy on or off; the daemon and its API keep running.
