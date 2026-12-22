@@ -117,11 +117,10 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       l.localeName.startsWith('fa') ? 'شبکه' : 'Network',
       [(SettingsSection.network, Icons.shield_outlined, 'Kill Switch')],
     ),
-  if (Platform.isAndroid)
-    (
-      'WARP',
-      [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
-    ),
+  (
+    'WARP',
+    [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
+  ),
   (
     l.sectionBypass,
     [
