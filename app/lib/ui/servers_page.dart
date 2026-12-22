@@ -37,6 +37,8 @@ DateTime? _lastWarpAt;
 class _ServersPageState extends State<ServersPage> {
   List<Location>? _locations;
   DateTime? _pingedAt;
+  bool _pingedThroughWarp = false;
+  bool _retriedThroughWarp = false;
   String _country = '';
   bool _testing = false;
   bool _warpTesting = false;
@@ -65,16 +67,39 @@ class _ServersPageState extends State<ServersPage> {
       (_core.status?.warp?.active ?? false) &&
       (_core.status?.warp?.ready ?? false);
 
+  bool get _noneAnswered {
+    final measured = [
+      for (final loc in _locations ?? const <Location>[])
+        if (loc.answered || loc.pingError.isNotEmpty) loc,
+    ];
+    return measured.isNotEmpty && !measured.any((loc) => loc.answered);
+  }
+
   @override
   void initState() {
     super.initState();
+    _core.addListener(_againThroughWarp);
     _load();
   }
 
   @override
   void dispose() {
+    _core.removeListener(_againThroughWarp);
     _run?.cancel();
     super.dispose();
+  }
+
+  void _againThroughWarp() {
+    if (!mounted ||
+        _testing ||
+        _retriedThroughWarp ||
+        _pingedThroughWarp ||
+        !_warpActive ||
+        !_noneAnswered) {
+      return;
+    }
+    _retriedThroughWarp = true;
+    unawaited(_test());
   }
 
   Future<void> _load() async {
@@ -85,6 +110,7 @@ class _ServersPageState extends State<ServersPage> {
       setState(() {
         _locations = list.locations;
         _pingedAt = list.pingedAt;
+        _pingedThroughWarp = list.pingedThroughWarp;
         final liveSelection = _core.status?.selection ?? '';
         if (liveSelection.isNotEmpty) {
           _country = liveSelection;
@@ -98,6 +124,8 @@ class _ServersPageState extends State<ServersPage> {
       if (!_noAccounts &&
           (at == null || DateTime.now().difference(at) > _pingStale)) {
         unawaited(_test());
+      } else {
+        _againThroughWarp();
       }
       final warpAt = _lastWarpAt;
       if (_warpAvailable &&
@@ -216,6 +244,7 @@ class _ServersPageState extends State<ServersPage> {
         if (result == null) return;
         _replace({for (final loc in result.locations) loc.code: loc});
         _pingedAt = result.pingedAt ?? DateTime.now();
+        _pingedThroughWarp = result.pingedThroughWarp;
         final answered = result.locations.where((loc) => loc.answered).length;
         _summary = l.delaySummary(answered, result.locations.length);
         _finish();
