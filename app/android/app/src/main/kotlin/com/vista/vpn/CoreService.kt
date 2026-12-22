@@ -267,6 +267,14 @@ class CoreService : VpnService() {
                     } catch (e: Throwable) {
                         Log.e(TAG, "restarting the VPN core failed", e)
                     }
+                    // Tun2Socks.stop() joins its native worker. Do it here,
+                    // not in startTunnel() on Android's main thread: startTunnel
+                    // calls Tun2Socks.start(), which first stops any old worker.
+                    try {
+                        stopTunnel()
+                    } catch (e: Throwable) {
+                        Log.e(TAG, "stopping the old VPN tunnel for restart failed", e)
+                    }
                     main.post {
                         if (on && !disconnecting && usesVpn(this) && !startTunnel()) {
                             turnOff(this)
