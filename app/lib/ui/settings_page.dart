@@ -939,6 +939,20 @@ class _SettingsPageState extends State<SettingsPage> {
           Opacity(
             opacity: s.autostart ? 1 : 0.5,
             child: _Row(
+              icon: Icons.desktop_windows_rounded,
+              label: l.autostartShowsWindow,
+              child: Switch(
+                value: s.autostartShowsWindow,
+                onChanged: s.autostart
+                    ? (v) => s.update(autostartShowsWindow: v)
+                    : null,
+              ),
+            ),
+          ),
+        if (Platform.isWindows || Platform.isLinux || Platform.isMacOS)
+          Opacity(
+            opacity: s.autostart ? 1 : 0.5,
+            child: _Row(
               icon: Icons.link_rounded,
               label: l.connectOnStartup,
               child: Switch(
