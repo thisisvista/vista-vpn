@@ -68,10 +68,12 @@ class LocationList {
         for (final l in (j['locations'] as List<Object?>? ?? const []))
           Location.fromJson(_map(l)),
       ],
-      pingedAt = _time(j['pinged_at']);
+      pingedAt = _time(j['pinged_at']),
+      pingedThroughWarp = _bool(j['pinged_through_warp']);
 
   final List<Location> locations;
   final DateTime? pingedAt;
+  final bool pingedThroughWarp;
 }
 
 /// One record of a streamed real-delay test: start, location, result, or error.
