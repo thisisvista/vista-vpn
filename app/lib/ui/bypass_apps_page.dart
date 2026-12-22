@@ -77,7 +77,7 @@ class _BypassAppsPageState extends State<BypassAppsPage> {
     if (!mounted) return;
     final installed = _apps!.map((app) => app.package).toSet();
     final packages = (text ?? '')
-        .split(RegExp(r'[\\r\\n,]'))
+        .split(RegExp(r'[\r\n,]'))
         .map((package) => package.trim())
         .where((package) => package.isNotEmpty && installed.contains(package))
         .toSet();
@@ -110,7 +110,7 @@ class _BypassAppsPageState extends State<BypassAppsPage> {
     final packages = _routing!.chosenPackages;
     final l = AppLocalizations.of(context);
     try {
-      await Clipboard.setData(ClipboardData(text: packages.join('\\n')));
+      await Clipboard.setData(ClipboardData(text: packages.join('\n')));
     } on PlatformException {
       if (mounted) _notify(l.appClipboardUnavailable);
       return;
