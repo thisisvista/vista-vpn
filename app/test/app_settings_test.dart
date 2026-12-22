@@ -45,6 +45,7 @@ void main() {
     expect(s.firstRun, isTrue);
     // Starting with Windows is on until the user turns it off.
     expect(s.autostart, isTrue);
+    expect(s.autostartShowsWindow, isFalse);
     // Connecting by itself is the user's choice.
     expect(s.autoConnect, isFalse);
   });
@@ -58,7 +59,10 @@ void main() {
       signInMethod: SignInMethod.browser,
       firstRun: false,
       autostart: false,
+      autostartShowsWindow: true,
       autoConnect: true,
+      dismissedUpdate: '1.0.27',
+      dismissedUpdateAt: DateTime.utc(2026, 12, 15, 11),
       updateCheckedAt: DateTime.utc(2026, 12, 15, 10),
       updateCheckedBy: '1.0.27',
     );
@@ -71,9 +75,50 @@ void main() {
     expect(again.signInMethod, SignInMethod.browser);
     expect(again.firstRun, isFalse);
     expect(again.autostart, isFalse);
+    expect(again.autostartShowsWindow, isTrue);
     expect(again.autoConnect, isTrue);
+    expect(again.dismissedUpdate, '1.0.27');
+    expect(again.dismissedUpdateAt, DateTime.utc(2026, 12, 15, 11));
     expect(again.updateCheckedAt, DateTime.utc(2026, 12, 15, 10));
     expect(again.updateCheckedBy, '1.0.27');
+  });
+
+  test('optional update notices are snoozed for three days', () {
+    final s = AppSettings()
+      ..dismissedUpdate = '1.0.27'
+      ..dismissedUpdateAt = DateTime.utc(2026, 12, 15, 11);
+    expect(
+      s.updateNoticeHidden(
+        '1.0.27',
+        false,
+        now: DateTime.utc(2026, 12, 16),
+      ),
+      isTrue,
+    );
+    expect(
+      s.updateNoticeHidden(
+        '1.0.27',
+        false,
+        now: DateTime.utc(2026, 12, 18, 11, 1),
+      ),
+      isFalse,
+    );
+    expect(
+      s.updateNoticeHidden(
+        '1.0.27',
+        true,
+        now: DateTime.utc(2026, 12, 16),
+      ),
+      isFalse,
+    );
+    expect(
+      s.updateNoticeHidden(
+        '1.0.28',
+        false,
+        now: DateTime.utc(2026, 12, 16),
+      ),
+      isFalse,
+    );
   });
 
   test('maps languages to routing regions', () {
