@@ -6,21 +6,21 @@ import (
 	"time"
 )
 
-func TestUnreadyWarpRouteDoesNotBlameMozillaServer(t *testing.T) {
+func TestUnreadyWarpRouteTriggersRecovery(t *testing.T) {
 	cases := []struct {
 		name string
-		present, ready bool
+		present, running, ready bool
 		want bool
 	}{
-		{name: "missing manager", present: false, ready: false, want: false},
-		{name: "stopped manager", present: true, ready: false, want: false},
-		{name: "reconnecting tunnel", present: true, ready: false, want: false},
-		{name: "healthy tunnel", present: true, ready: true, want: true},
+		{name: "missing manager", present: false, running: false, ready: false, want: true},
+		{name: "stopped manager", present: true, running: false, ready: false, want: true},
+		{name: "reconnecting tunnel", present: true, running: true, ready: false, want: true},
+		{name: "healthy tunnel", present: true, running: true, ready: true, want: false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := warpTunnelReadyForServerBlame(tc.present, tc.ready); got != tc.want {
-				t.Fatalf("ready for server blame = %v, want %v", got, tc.want)
+			if got := warpTunnelNeedsRecovery(tc.present, tc.running, tc.ready); got != tc.want {
+				t.Fatalf("needs recovery = %v, want %v", got, tc.want)
 			}
 		})
 	}
