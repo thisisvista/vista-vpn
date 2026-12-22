@@ -1493,7 +1493,7 @@ void main() {
 
     // Logs, in the side menu too, open that same page.
     await tester.tap(
-      find.descendant(of: list.at(3), matching: find.text('Logs')),
+      find.descendant(of: list.at(4), matching: find.text('Logs')),
     );
     await tester.pumpAndSettle();
     expect(find.textContaining('proxy started'), findsOneWidget);
