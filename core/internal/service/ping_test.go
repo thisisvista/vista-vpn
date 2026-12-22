@@ -169,6 +169,7 @@ func TestNetworkChangeInvalidatesLocationPingAge(t *testing.T) {
 	d.mu.Lock()
 	d.pings = []proxy.LocationPing{{Code: "NL", PingMS: 40}}
 	d.pingedAt = time.Now()
+	d.pingedViaWarp = true
 	d.mu.Unlock()
 
 	d.networkChange(false)
@@ -178,6 +179,22 @@ func TestNetworkChangeInvalidatesLocationPingAge(t *testing.T) {
 	d.mu.Unlock()
 	if !at.IsZero() {
 		t.Fatalf("ping timestamp survived network change: %s", at)
+	}
+	if d.pingsViaWarp() {
+		t.Fatal("WARP route marker survived network change")
+	}
+}
+
+func TestPingsViaWarpReportsLastMeasurementRoute(t *testing.T) {
+	d := &Daemon{}
+	if d.pingsViaWarp() {
+		t.Fatal("zero-value daemon must not report a WARP measurement")
+	}
+	d.mu.Lock()
+	d.pingedViaWarp = true
+	d.mu.Unlock()
+	if !d.pingsViaWarp() {
+		t.Fatal("WARP measurement route was not reported")
 	}
 }
 
