@@ -24,6 +24,7 @@ const (
 	pathActSpacing = 2 * time.Minute
 	warpCheckWait = 10 * time.Second
 	warpCheckFresh = time.Minute
+	warpPathCheckLimit = 8 * time.Second
 
 	// WARP Only has no alternate route, so detect a lost Aether data plane sooner.
 	warpOnlyPathCheckEvery = 10 * time.Second
@@ -260,67 +261,6 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 		d.noteDirectWarpRecovery(e)
 		logx.Info("Mozilla is reachable directly again; keeping WARP for this session and preparing immediate WARP prewarm on the next Direct-first connection")
 	}
-}
-
-// startWarpOnlyPathWatch checks WARP's real data path without attempting
-// a Direct recovery: WARP-only mode intentionally does not use Mozilla.
-func (d *Daemon) startWarpOnlyPathWatch(e *proxyEngine) {
-	if e == nil || !e.warpOnly || !e.warpWatchStarted.CompareAndSwap(false, true) {
-		return
-	}
-	go d.watchWarpOnlyPath(e)
-}
-
-func (d *Daemon) watchWarpOnlyPath(e *proxyEngine) {
-	ticker := time.NewTicker(warpOnlyPathCheckEvery)
-	defer ticker.Stop()
-	failures := 0
-	for {
-		select {
-		case <-d.stop:
-			return
-		case <-ticker.C:
-		}
-		if d.currentEngine() != e {
-			return
-		}
-		e.warpMu.Lock()
-		manager := e.warpManager
-		e.warpMu.Unlock()
-		if manager == nil || !manager.Running() {
-			failures = 0
-			continue
-		}
-
-		// Aether clears TunnelReady as soon as its MASQUE tunnel drops. Do not
-		// skip this state: the child can remain alive while its data plane is
-		// stuck in an internal reconnect loop.
-		ready := manager.TunnelReady()
-		var healthErr error
-		if !ready {
-			healthErr = errors.New("Aether tunnel is not ready")
-		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), warpOnlyPathCheckLimit)
-			healthErr = checkCloudflareWarpPath(ctx, manager)
-			cancel()
-		}
-		failures, restart := nextWarpOnlyHealthFailure(ready, healthErr, failures)
-		if healthErr == nil && ready {
-			continue
-		}
-		logx.Warn("WARP-only data-path health check failed failures=%d/%d err=%s", failures, warpOnlyPathFailuresBeforeRestart, logx.Err(healthErr))
-		if restart {
-			if manager.RestartAfterHealthFailure() {
-				logx.Warn("WARP-only data path stayed unhealthy; requested supervised Aether restart")
-			}
-			failures = 0
-		}
-	}
-}
-
-// nextWarpOnlyHealthFailure uses the shorter WARP-only watchdog threshold.
-func nextWarpOnlyHealthFailure(ready bool, healthErr error, failures int) (int, bool) {
-	return nextWarpPathHealthFailure(ready, healthErr, failures, warpOnlyPathFailuresBeforeRestart)
 }
 
 // checkCloudflareWarpPath verifies that HTTPS traffic actually exits through
