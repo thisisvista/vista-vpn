@@ -362,6 +362,13 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 }
 
 
+func normalizeWarpPrewarmStartError(err error, managerRunning bool) error {
+	if errors.Is(err, warp.ErrAlreadyRunning) && managerRunning {
+		return nil
+	}
+	return err
+}
+
 // prewarmWarp starts Aether without making it the active route. The caller
 // can continue its direct connection attempt while Aether discovers a
 // gateway and brings up its local SOCKS5 endpoint.
@@ -429,6 +436,11 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 			}
 			d.stopWarpProvision()
 			_, err = manager.Start(startCtx, options)
+			// Aether's lifetime supervisor may win the restart race after a
+			// health-triggered child kill. In that case our queued Start sees
+			// ErrAlreadyRunning even though the supervisor has restored (or is
+			// restoring) the child. Let waitWarpPrewarm verify TunnelReady.
+			err = normalizeWarpPrewarmStartError(err, manager.Running())
 		}
 		e.warpMu.Lock()
 		e.warpStartErr = err
