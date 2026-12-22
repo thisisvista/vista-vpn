@@ -9,6 +9,19 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
+func TestNormalizeWarpPrewarmStartError(t *testing.T) {
+	if err := normalizeWarpPrewarmStartError(warp.ErrAlreadyRunning, true); err != nil {
+		t.Fatalf("running supervisor child should be accepted and readiness checked separately: %v", err)
+	}
+	if err := normalizeWarpPrewarmStartError(warp.ErrAlreadyRunning, false); !errors.Is(err, warp.ErrAlreadyRunning) {
+		t.Fatalf("non-running child must preserve ErrAlreadyRunning, got %v", err)
+	}
+	want := errors.New("startup failed")
+	if err := normalizeWarpPrewarmStartError(want, true); !errors.Is(err, want) {
+		t.Fatalf("ordinary startup failure must be preserved, got %v", err)
+	}
+}
+
 func TestDisconnectCancelsWarpStartupImmediately(t *testing.T) {
 	startupCtx, cancel := context.WithCancel(context.Background())
 	defer cancel()
