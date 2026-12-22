@@ -235,6 +235,9 @@ type Daemon struct {
 	countries      []serverlist.Country
 	exit           *proxy.ExitProbeResult
 	lastTest       *proxy.ConnectionTestResult
+	lastPassAt     time.Time
+	testPassPlace  string
+	testPassAt     time.Time
 	dashboard      *dashboardServer
 	pings          []proxy.LocationPing
 	pingedAt       time.Time
