@@ -25,6 +25,25 @@ func TestUnreadyWarpRouteTriggersRecovery(t *testing.T) {
 	}
 }
 
+func TestPathWatchResetForNetworkChange(t *testing.T) {
+	now := time.Now()
+	w := pathWatch{
+		fails: []time.Time{now},
+		checking: true,
+		warpOK: now,
+		changed: now,
+	}
+	w.resetForNetworkChange()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.fails) != 0 || !w.warpOK.IsZero() || !w.changed.IsZero() {
+		t.Fatalf("network change must clear prior route health: fails=%v warpOK=%v changed=%v", w.fails, w.warpOK, w.changed)
+	}
+	if !w.checking {
+		t.Fatal("network change must leave the in-flight probe guard set until that probe exits")
+	}
+}
+
 func TestCloudflareTraceConfirmsWarp(t *testing.T) {
 	for _, body := range []string{
 		"fl=abc\nwarp=on\n",
