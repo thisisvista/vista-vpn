@@ -111,8 +111,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "dataDir" -> result.success(CoreService.dataDir(this).absolutePath)
                 "startCore" -> {
-                    CoreService.startCore(this, on = false)
-                    result.success(null)
+                    result.success(CoreService.startCore(this, on = false))
                 }
                 "setOn" -> {
                     if (call.argument<Boolean>("on") != true) {
