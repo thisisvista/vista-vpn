@@ -756,6 +756,7 @@
   "tapToDisconnect": "Click to disconnect",
   "startOnBoot": "Start on boot",
   "connectOnStartup": "Connect on startup",
+  "autostartShowsWindow": "Show the app's window",
   "proxyServiceActive": "Proxy service active",
   "navHome": "Home",
   "groupApp": "App",
