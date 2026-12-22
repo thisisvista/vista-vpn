@@ -234,7 +234,9 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	e.idle.mu.Lock()
 	e.selected, e.selectionSource = server, "warp_only"
 	e.idle.mu.Unlock()
-	d.startWarpOnlyPathWatch(e)
+	// Match Arman v1.0.24: WARP Only relies on Aether's own tunnel
+	// supervision and real traffic failures; it does not run an extra
+	// ten-second Cloudflare probe loop that can trigger repeated restarts.
 	logx.Info("connected through WARP alone; TCP and UDP use Aether, Mozilla is not used")
 	return controller, nil
 }
