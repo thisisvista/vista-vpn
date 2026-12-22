@@ -39,6 +39,17 @@ type pathWatch struct {
 }
 
 // noteDirectFailure records one direct-path strike and reports when the threshold is reached.
+// resetForNetworkChange discards health evidence tied to the previous
+// physical route. Keep checking intact so an in-flight probe cannot overlap
+// a second one; its generation check will discard the stale result.
+func (w *pathWatch) resetForNetworkChange() {
+	w.mu.Lock()
+	w.fails = nil
+	w.warpOK = time.Time{}
+	w.changed = time.Time{}
+	w.mu.Unlock()
+}
+
 func (w *pathWatch) noteDirectFailure(now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -140,11 +151,12 @@ func (d *Daemon) rebuildAfterDirectPathStrikes(engine *proxyEngine) {
 func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
 	defer func() { d.pathWatch.mu.Lock(); d.pathWatch.checking = false; d.pathWatch.mu.Unlock() }()
 	if engine == nil || d.currentEngine() != engine { return }
+	networkChange := d.networkChanges.Load()
 	engine.warpMu.Lock()
 	manager := engine.warpManager
 	engine.warpMu.Unlock()
 	controller := engine.currentController()
-	if controller == nil || !controller.UsesScopedUpstream() {
+	if d.networkChanges.Load() != networkChange || controller == nil || !controller.UsesScopedUpstream() {
 		return
 	}
 	if warpTunnelNeedsRecovery(manager != nil, manager != nil && manager.Running(), manager != nil && manager.TunnelReady()) {
@@ -161,6 +173,9 @@ func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
 	ctx, cancel := context.WithTimeout(context.Background(), warpCheckWait)
 	err := checkCloudflareWarpPath(ctx, manager)
 	cancel()
+	if d.networkChanges.Load() != networkChange || d.currentEngine() != engine || engine.currentController() != controller {
+		return
+	}
 	if err == nil {
 		d.pathWatch.mu.Lock(); d.pathWatch.warpOK = time.Now(); d.pathWatch.mu.Unlock()
 		logx.Info("WARP path check succeeded; Mozilla server failure can be evaluated normally")
