@@ -58,6 +58,66 @@ class _BypassAppsPageState extends State<BypassAppsPage> {
   /// Apply every app-list change immediately to the active VPN interface.
   void _save() => AndroidCore.setAppRouting(_routing!, apply: true);
 
+  void _notify(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _importApps() async {
+    final routing = _routing!;
+    final l = AppLocalizations.of(context);
+    String? text;
+    try {
+      text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+    } on PlatformException {
+      if (mounted) _notify(l.appClipboardUnavailable);
+      return;
+    }
+    if (!mounted) return;
+    final installed = _apps!.map((app) => app.package).toSet();
+    final packages = (text ?? '')
+        .split(RegExp(r'[\\r\\n,]'))
+        .map((package) => package.trim())
+        .where((package) => package.isNotEmpty && installed.contains(package))
+        .toSet();
+    if (packages.isEmpty) {
+      _notify(l.appClipboardNoMatches);
+      return;
+    }
+    final merge = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(l.appClipboardImport),
+        content: Text(l.appClipboardImportPrompt(packages.length)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: Text(l.cancel)),
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(l.appClipboardReplace)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(l.appClipboardMerge)),
+        ],
+      ),
+    );
+    if (!mounted || merge == null) return;
+    setState(() {
+      routing.importPackages(packages, merge: merge);
+      _sort();
+    });
+    _save();
+    _notify(l.appClipboardImported(packages.length));
+  }
+
+  Future<void> _exportApps() async {
+    final packages = _routing!.chosenPackages;
+    final l = AppLocalizations.of(context);
+    try {
+      await Clipboard.setData(ClipboardData(text: packages.join('\\n')));
+    } on PlatformException {
+      if (mounted) _notify(l.appClipboardUnavailable);
+      return;
+    }
+    if (mounted) _notify(l.appClipboardExported(packages.length));
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
@@ -83,6 +143,13 @@ class _BypassAppsPageState extends State<BypassAppsPage> {
                   label: l.showSystemApps,
                   checked: _showSystem,
                   onTap: () => setState(() => _showSystem = !_showSystem),
+                ),
+                const PopupMenuDivider(),
+                PopupMenuItem<void>(onTap: _importApps, child: Text(l.appClipboardImport)),
+                PopupMenuItem<void>(
+                  enabled: (routing?.chosenCount ?? 0) > 0,
+                  onTap: _exportApps,
+                  child: Text(l.appClipboardExport),
                 ),
               ],
             ),
