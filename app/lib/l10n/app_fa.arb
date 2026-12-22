@@ -303,7 +303,7 @@
   "apiRelayHint": "Cloudflare Worker خودتان، یا فایل relay.php روی هاست خودتان.\nفقط وقتی موزیلا مستقیم جواب ندهد استفاده می‌شود: لاگین، حساب‌ها و لیست سرورها از آن عبور می‌کنند، نه ترافیک VPN.",
   "upstreamProxy": "پروکسی بالادستی",
   "upstreamProxyOn": "پروکسی بالادستی روشن است",
-  "upstreamProxyAddress": "آدرس پروکسی SOCKS5",
+  "upstreamProxyAddress": "آدرس پروکسی SOCKS5 یا HTTP CONNECT",
   "upstreamProxyPort": "پورت",
   "upstreamProxyHint": "اتصال به موزیلا از این پروکسی عبور می‌کند؛ برای شبکه‌هایی که موزیلا را مسدود یا کند می‌کنند.\nاگر پروکسی روی همین دستگاه است، آن را از VPN خارج کنید.",
   "upstreamProxyInvalid": "آدرس پروکسی را وارد کنید؛ مثلاً 127.0.0.1.",
