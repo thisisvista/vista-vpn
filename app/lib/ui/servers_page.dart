@@ -27,7 +27,7 @@ class ServersPage extends StatefulWidget {
 
 /// How old measured delays are before the page measures them again when
 /// it opens.
-const _pingStale = Duration(minutes: 30);
+const _pingStale = Duration(minutes: 10);
 
 const _warpChoice = 'warp';
 
