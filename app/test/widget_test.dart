@@ -1474,7 +1474,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final list = find.byType(SettingsGroup);
-    expect(list, findsNWidgets(4));
+    expect(list, findsNWidgets(5));
     String texts(int i) => tester
         .widgetList<Text>(
           find.descendant(of: list.at(i), matching: find.byType(Text)),
@@ -1482,13 +1482,14 @@ void main() {
         .map((t) => t.data)
         .join(', ');
     expect(texts(0), 'General, General, Connection, Routing, DNS');
+    expect(texts(1), 'WARP');
     expect(
-      texts(1),
+      texts(2),
       'If Mozilla is blocked, Relay server, TLS fragmentation, '
       'Upstream proxy, Custom Edge',
     );
-    expect(texts(2), 'App, Data usage');
-    expect(texts(3), 'App, Advanced, Logs');
+    expect(texts(3), 'App, Data usage');
+    expect(texts(4), 'App, Advanced, Logs');
 
     // Logs, in the side menu too, open that same page.
     await tester.tap(
@@ -2428,6 +2429,8 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(find.text('Listen on'), findsNothing);
+    await tester.ensureVisible(find.text('Advanced'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Advanced'));
     await tester.pumpAndSettle();
     // Only the computer's app port and web dashboard.
