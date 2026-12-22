@@ -25,6 +25,7 @@ object CrashReport {
     private const val SEEN = "last_exit"
     private const val MAX_REPORT_BYTES = 512 * 1024
     private const val MAX_TRACE_BYTES = 1024 * 1024
+    private val USER_CLEANS = listOf("SwipeUpClean", "OneKeyClean")
     @Volatile private var installed = false
 
     @Synchronized
