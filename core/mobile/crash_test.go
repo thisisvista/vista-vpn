@@ -26,4 +26,10 @@ func TestCatchCrashesReadsAndRemovesPreviousReports(t *testing.T) {
 	if again := catchCrashes(dir); len(again) != 0 {
 		t.Fatalf("reports were read more than once: %#v", again)
 	}
+	if err := os.WriteFile(filepath.Join(dir, androidLog), []byte("Android error after core restart\\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := catchCrashes(dir); got[androidLog] != "Android error after core restart\\n" || len(got) != 1 {
+		t.Fatalf("fresh Android diagnostic log was not consumed on restart: %#v", got)
+	}
 }
