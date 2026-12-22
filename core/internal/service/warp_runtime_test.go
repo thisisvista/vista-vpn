@@ -7,6 +7,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
 func TestNormalizeWarpPrewarmStartError(t *testing.T) {
