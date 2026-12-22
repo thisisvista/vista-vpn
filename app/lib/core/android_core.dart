@@ -71,8 +71,9 @@ class AppRouting {
     // All-apps mode preserves both saved lists. Import into the bypass list,
     // which is the default per-app selection when the user leaves this mode.
     if (allApps) {
-      if (!merge) bypass
-        ..retainAll(packages);
+      if (!merge) {
+        bypass.retainAll(packages);
+      }
       bypass.addAll(packages);
       return;
     }
