@@ -787,8 +787,13 @@ class CoreService : VpnService() {
         /** Ends the VPN's tunnel and its device, and the core's side of it. */
         @Synchronized
         private fun stopTunnel() {
-            Tun2Socks.stop()
-            mobile.Mobile.stopTun()
+            try {
+                Tun2Socks.stop()
+            } finally {
+                // Release the Go core's TUN device even if native worker
+                // shutdown reports an error.
+                mobile.Mobile.stopTun()
+            }
         }
 
         /** Turns the VPN and the proxy off; the core keeps its API. */
@@ -814,6 +819,11 @@ class CoreService : VpnService() {
                 try {
                     // Keep core shutdown ordered after any in-flight Restart.
                     if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
+                } catch (e: Throwable) {
+                    Log.e(TAG, "turning the VPN core off failed", e)
+                }
+                try {
+                    // Native TUN cleanup must still run if SetOn failed.
                     stopTunnel()
                 } catch (e: Throwable) {
                     Log.e(TAG, "stopping the VPN tunnel failed", e)
