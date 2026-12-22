@@ -8,7 +8,8 @@ void main() {
 
   test('startCore reports startup failures instead of masking them as starting', () async {
     const channel = MethodChannel('app/android');
-    channel.setMockMethodCallHandler((call) async {
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
       switch (call.method) {
         case 'isRunning':
           return false;
@@ -18,7 +19,7 @@ void main() {
           throw MissingPluginException('Unexpected method: ${call.method}');
       }
     });
-    addTearDown(() => channel.setMockMethodCallHandler(null));
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
     await expectLater(
       AndroidCore('/unused').connect(),
