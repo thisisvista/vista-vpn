@@ -856,6 +856,7 @@ class CoreService : VpnService() {
             CrashReport.install(context)
             if (mobile.Mobile.running()) return null
             CrashReport.collectExits(context)
+            CrashReport.collectLog(context)
             if ((context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
                 importFromComputer(context)
             } else {
