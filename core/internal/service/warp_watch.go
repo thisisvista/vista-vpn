@@ -203,9 +203,9 @@ func (d *Daemon) rebuildAfterWarpPathFailure(engine *proxyEngine, expected *prox
 	d.autoTest(engine, "WARP path failed; upstream route rebuilt")
 }
 
-// startWarpPathWatch starts one watcher for a fallback-mode engine. It checks
-// the actual Cloudflare data path through WARP and periodically checks whether
-// Mozilla is reachable directly again. It never changes ordinary latency tests.
+// startWarpPathWatch starts the fallback-mode Direct recovery watcher.
+// WARP health is checked on real Mozilla request failures in blameServer;
+// this watcher only tests whether Direct has become usable again.
 func (d *Daemon) startWarpPathWatch(e *proxyEngine) {
 	if e == nil || e.cfg.Warp.Mode != "fallback" || !e.warpWatchStarted.CompareAndSwap(false, true) {
 		return
