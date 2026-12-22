@@ -11,14 +11,13 @@ import (
 )
 
 func TestNormalizeWarpPrewarmStartError(t *testing.T) {
-	if err := normalizeWarpPrewarmStartError(warp.ErrAlreadyRunning, true); err != nil {
-		t.Fatalf("running supervisor child should be accepted and readiness checked separately: %v", err)
-	}
-	if err := normalizeWarpPrewarmStartError(warp.ErrAlreadyRunning, false); !errors.Is(err, warp.ErrAlreadyRunning) {
-		t.Fatalf("non-running child must preserve ErrAlreadyRunning, got %v", err)
+	// Running may already be false while Manager.Wait is still clearing the
+	// previous child and the lifetime supervisor is about to restart it.
+	if err := normalizeWarpPrewarmStartError(warp.ErrAlreadyRunning); err != nil {
+		t.Fatalf("in-flight supervisor transition should be readiness-checked: %v", err)
 	}
 	want := errors.New("startup failed")
-	if err := normalizeWarpPrewarmStartError(want, true); !errors.Is(err, want) {
+	if err := normalizeWarpPrewarmStartError(want); !errors.Is(err, want) {
 		t.Fatalf("ordinary startup failure must be preserved, got %v", err)
 	}
 }
