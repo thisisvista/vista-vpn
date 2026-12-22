@@ -20,12 +20,12 @@ import (
 )
 
 // The keepalive PINGs the connection this often and waits this long for
-// the answer: a connection the network stopped carrying (some cut the
-// connection to a server every minute or so) is found within about 15
-// seconds, while the tunnels on it wait. Tests shorten them.
+// the answer. After an unanswered PING, retry quickly rather than waiting
+// for another full interval; this detects a dead session sooner on lossy links.
 var (
 	upstreamKeepAliveInterval    = 5 * time.Second
-	upstreamKeepAlivePingTimeout = 5 * time.Second
+	upstreamKeepAlivePingTimeout = 4 * time.Second
+	upstreamKeepAliveRetry       = 1 * time.Second
 )
 
 const (
@@ -159,21 +159,22 @@ func newUpstreamH2Transport() (*http2.Transport, error) {
 // dropped session is noticed while idle, rather than when a client next tries
 // to open a tunnel through it.
 func (s *h2ProxySession) runKeepAlive(ctx context.Context) {
-	ticker := time.NewTicker(upstreamKeepAliveInterval)
-	defer ticker.Stop()
+	timer := time.NewTimer(upstreamKeepAliveInterval)
+	defer timer.Stop()
 
 	misses := 0
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
 			sent := time.Now()
 			pingCtx, cancel := context.WithTimeout(ctx, upstreamKeepAlivePingTimeout)
 			err := s.cc.Ping(pingCtx)
 			cancel()
 			if err == nil {
 				misses = 0
+				timer.Reset(upstreamKeepAliveInterval)
 				continue
 			}
 			if ctx.Err() != nil {
@@ -184,10 +185,12 @@ func (s *h2ProxySession) runKeepAlive(ctx context.Context) {
 				// Busy, not dead: data came while the PING waited, or it
 				// waits behind an upload.
 				misses = 0
+				timer.Reset(upstreamKeepAliveInterval)
 				continue
 			}
 			if misses++; misses < upstreamKeepAliveMisses && !closed {
 				logx.Debug("upstream HTTP/2 keepalive PING unanswered proxy=%s misses=%d err=%s", s.proxyHost, misses, logx.Err(err))
+				timer.Reset(upstreamKeepAliveRetry)
 				continue
 			}
 			s.alive.Store(false)
