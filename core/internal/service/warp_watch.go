@@ -55,13 +55,12 @@ func (w *pathWatch) noteDirectFailure(now time.Time) bool {
 	w.fails, w.changed = nil, now
 	return true
 }
-// warpTunnelReadyForServerBlame reports whether a failed Mozilla session can
-// be counted against its server while the request route is scoped through WARP.
-// TunnelReady is atomic and is cleared as soon as the tunnel drops. Avoid
-// Manager.Running here: Start holds the manager mutex while waiting for a
-// replacement tunnel, and request failure handling must not block on it.
-func warpTunnelReadyForServerBlame(managerPresent, tunnelReady bool) bool {
-	return managerPresent && tunnelReady
+// warpTunnelNeedsRecovery identifies a scoped WARP route that cannot carry
+// requests. A missing or stopped manager, or a live child without a ready
+// MASQUE tunnel, must trigger route recovery rather than merely suppressing
+// Mozilla server blame.
+func warpTunnelNeedsRecovery(managerPresent, managerRunning, tunnelReady bool) bool {
+	return !managerPresent || !managerRunning || !tunnelReady
 }
 
 // blameServer prevents server failover from penalizing Mozilla when the active network path failed.
@@ -76,17 +75,6 @@ func (d *Daemon) blameServer(err error) bool {
 		viaWarp = manager != nil && manager.TunnelReady()
 	}
 	if !viaWarp && (mode != config.WarpModeFallback || d.aetherBinaryPath == "") { return true }
-	if viaWarp {
-		engine.warpMu.Lock()
-		manager := engine.warpManager
-		engine.warpMu.Unlock()
-		if !warpTunnelReadyForServerBlame(manager != nil, manager != nil && manager.TunnelReady()) {
-			// A failure from a scoped WARP route while Aether is reconnecting
-			// is not evidence against the Mozilla server. Do not accumulate
-			// server strikes during this known-unready interval.
-			return false
-		}
-	}
 	now := time.Now()
 	w := &d.pathWatch
 	w.mu.Lock()
@@ -158,8 +146,21 @@ func (d *Daemon) rebuildAfterDirectPathStrikes(engine *proxyEngine) {
 func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
 	defer func() { d.pathWatch.mu.Lock(); d.pathWatch.checking = false; d.pathWatch.mu.Unlock() }()
 	if engine == nil || d.currentEngine() != engine { return }
-	engine.warpMu.Lock(); manager := engine.warpManager; engine.warpMu.Unlock()
-	if manager == nil || !manager.Running() || !manager.TunnelReady() { return }
+	engine.warpMu.Lock()
+	manager := engine.warpManager
+	engine.warpMu.Unlock()
+	controller := engine.currentController()
+	if controller == nil || !controller.UsesScopedUpstream() {
+		return
+	}
+	if warpTunnelNeedsRecovery(manager != nil, manager != nil && manager.Running(), manager != nil && manager.TunnelReady()) {
+		logx.Warn("WARP tunnel is missing or not ready after a Mozilla request failure; rebuilding the scoped upstream route")
+		if manager != nil && manager.Running() {
+			manager.RestartAfterHealthFailure()
+		}
+		go d.rebuildAfterWarpPathFailure(engine, controller)
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), warpCheckWait)
 	err := checkCloudflareWarpPath(ctx, manager)
 	cancel()
@@ -170,8 +171,7 @@ func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
 	}
 	d.pathWatch.mu.Lock(); d.pathWatch.changed = time.Now(); d.pathWatch.mu.Unlock()
 	logx.Warn("WARP path check failed; restarting WARP and rebuilding the upstream route: %s", logx.Err(err))
-	controller := engine.currentController()
-	if manager.RestartAfterHealthFailure() && controller != nil {
+	if manager.RestartAfterHealthFailure() {
 		go d.rebuildAfterWarpPathFailure(engine, controller)
 	}
 }
