@@ -46,6 +46,26 @@ func TestUnreadyWarpRouteTriggersRecovery(t *testing.T) {
 	}
 }
 
+func TestWarpRestartMustSucceedBeforeRebuildingRunningManager(t *testing.T) {
+	cases := []struct {
+		name string
+		present, running, restarted bool
+		want bool
+	}{
+		{name: "missing manager can be rebuilt", present: false, running: false, restarted: false, want: true},
+		{name: "stopped manager can be started again", present: true, running: false, restarted: false, want: true},
+		{name: "running manager restarted", present: true, running: true, restarted: true, want: true},
+		{name: "running manager failed to stop", present: true, running: true, restarted: false, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := warpRestartAllowsRebuild(tc.present, tc.running, tc.restarted); got != tc.want {
+				t.Fatalf("rebuild allowed = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPathWatchResetForNetworkChange(t *testing.T) {
 	now := time.Now()
 	w := pathWatch{
