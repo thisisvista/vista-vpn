@@ -581,7 +581,7 @@ func (s *dashboardServer) handleLocations(w http.ResponseWriter, r *http.Request
 			out[i].PingMS, out[i].PingError = p.PingMS, p.Error
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"locations": out, "pinged_at": pingedAt, "firefox_version": s.d.knownFirefoxVersion()})
+	writeJSON(w, http.StatusOK, map[string]any{"locations": out, "pinged_at": pingedAt, "pinged_through_warp": s.d.pingsViaWarp(), "firefox_version": s.d.knownFirefoxVersion()})
 }
 
 // handleLocationPing measures location latency. With stream=true it sends
@@ -628,7 +628,7 @@ func (s *dashboardServer) handleLocationPing(w http.ResponseWriter, r *http.Requ
 		}
 	}
 	pings, pingedAt, err := s.d.PingAllWithProgress(ctx, in.Codes, in.Fresh, progress)
-	result := map[string]any{"locations": pings, "pinged_at": pingedAt, "target": proxy.PingTarget}
+	result := map[string]any{"locations": pings, "pinged_at": pingedAt, "pinged_through_warp": s.d.pingsViaWarp(), "target": proxy.PingTarget}
 	switch {
 	case err != nil && !started:
 		writeError(w, http.StatusConflict, err.Error())
