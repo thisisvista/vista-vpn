@@ -269,10 +269,17 @@ func (d *Daemon) watchWarpFallback(e *proxyEngine) {
 			continue
 		}
 		if d.networkChanges.Load() != networkChange {
+			// The probe belonged to the previous physical network. Keep
+			// this engine's watcher alive for the next WARP session.
+			continue
+		}
+		if d.currentEngine() != e {
 			return
 		}
-		if d.currentEngine() != e || e.currentController() != controller {
-			return
+		if e.currentController() != controller {
+			// Route recovery replaced the controller while the Direct probe
+			// was in flight. The next tick must inspect the new controller.
+			continue
 		}
 		e.warpMu.Lock()
 		manager := e.warpManager
