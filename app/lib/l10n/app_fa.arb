@@ -359,6 +359,7 @@
   "tapToDisconnect": "برای قطع اتصال کلیک کنید",
   "startOnBoot": "اجرا با روشن شدن سیستم",
   "connectOnStartup": "اتصال خودکار هنگام روشن شدن",
+  "autostartShowsWindow": "نمایش پنجرهٔ برنامه",
   "proxyServiceActive": "سرویس پروکسی فعال",
   "navHome": "خانه",
   "groupApp": "برنامه",
