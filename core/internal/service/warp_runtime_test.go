@@ -10,6 +10,25 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
 
+func TestWarpOnlyNeedsReset(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		running     bool
+		tunnelReady bool
+		want        bool
+	}{
+		{name: "stopped engine", running: false, tunnelReady: false, want: false},
+		{name: "ready engine", running: true, tunnelReady: true, want: false},
+		{name: "running without tunnel", running: true, tunnelReady: false, want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := warpOnlyNeedsReset(tt.running, tt.tunnelReady); got != tt.want {
+				t.Fatalf("warpOnlyNeedsReset(%t, %t) = %t, want %t", tt.running, tt.tunnelReady, got, tt.want)
+			}
+		})
+	}
+}
+
 func TestWaitForWarpManagerReadyHonorsCancellation(t *testing.T) {
 	manager := warp.New("/unused", t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
