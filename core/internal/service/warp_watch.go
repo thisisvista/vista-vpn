@@ -72,6 +72,14 @@ func warpPathCheckRequired(managerPresent, managerRunning, tunnelReady, lastChec
 	return warpTunnelNeedsRecovery(managerPresent, managerRunning, tunnelReady) || !lastCheckFresh
 }
 
+// A running Aether process must be successfully stopped before its controller
+// is discarded. If the stop request fails, keep the current controller and
+// let a later request retry recovery instead of rebuilding onto the same
+// unhealthy process.
+func warpRestartAllowsRebuild(managerPresent, managerRunning, restartSucceeded bool) bool {
+	return !managerPresent || !managerRunning || restartSucceeded
+}
+
 // blameServer prevents server failover from penalizing Mozilla when the active network path failed.
 func (d *Daemon) blameServer(err error) bool {
 	engine := d.currentEngine()
@@ -181,8 +189,15 @@ func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
 		d.pathWatch.changed = time.Now()
 		d.pathWatch.mu.Unlock()
 		logx.Warn("WARP tunnel is missing or not ready after a Mozilla request failure; rebuilding the scoped upstream route")
-		if manager != nil && manager.Running() {
-			manager.RestartAfterHealthFailure()
+		managerPresent := manager != nil
+		managerRunning := managerPresent && manager.Running()
+		restartSucceeded := false
+		if managerRunning {
+			restartSucceeded = manager.RestartAfterHealthFailure()
+		}
+		if !warpRestartAllowsRebuild(managerPresent, managerRunning, restartSucceeded) {
+			logx.Warn("WARP process could not be stopped for recovery; keeping the current controller and retrying on a later request")
+			return
 		}
 		go d.rebuildAfterWarpPathFailure(engine, controller)
 		return
