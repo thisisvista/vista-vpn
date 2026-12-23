@@ -6,8 +6,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/netcheck"
 	"github.com/thisisvista/vista-vpn/core/internal/netstate"
+	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
 func connectFailure(t *testing.T, d *Daemon) string {
@@ -19,34 +21,131 @@ func connectFailure(t *testing.T, d *Daemon) string {
 	return view.ConnectFailure
 }
 
-// A temporary upstream failure does not turn an explicit connect off.
-func TestConnectRemainsPendingAfterTransientFailures(t *testing.T) {
-	netstate.Report(true)
-	d := newTestDaemon(t) // no supervisor, so no wake can complete
-	d.Connect()
-	time.Sleep(3 * connectPoll)
-	if !d.IsOn() || !d.ConnectPending() {
-		t.Fatalf("connect ended after transient failure: on=%t pending=%t failure=%q", d.IsOn(), d.ConnectPending(), connectFailure(t, d))
-	}
-	if got := connectFailure(t, d); got != "" {
-		t.Fatalf("unexpected failure reason %q", got)
+func shortConnectWindows(t *testing.T) {
+	t.Helper()
+	oldNormal, oldFallback, oldWarpOnly := connectWindow, connectWindowWarp, connectWindowWarpOnly
+	connectWindow, connectWindowWarp, connectWindowWarpOnly = 150*time.Millisecond, 150*time.Millisecond, 150*time.Millisecond
+	t.Cleanup(func() {
+		connectWindow, connectWindowWarp, connectWindowWarpOnly = oldNormal, oldFallback, oldWarpOnly
+	})
+}
+
+// The explicit-connect deadline follows Arman's warpWanted policy.
+func TestExplicitConnectWindowMatchesArman(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		cfg config.Config
+		aether bool
+		warpChosen bool
+		want time.Duration
+	}{
+		{name: "WARP off", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeOff}}, aether: true, want: time.Minute},
+		{name: "Automatic", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeFallback}}, aether: true, want: 3 * time.Minute},
+		{name: "Always", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeAlways}}, aether: true, want: 10 * time.Minute},
+		{name: "WARP only", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeOnly}}, aether: true, want: 10 * time.Minute},
+		{name: "WARP only with active upstream proxy", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeOnly}, Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}, aether: true, want: 10 * time.Minute},
+		{name: "temporary WARP choice with active upstream proxy", cfg: config.Config{Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}, aether: true, warpChosen: true, want: 10 * time.Minute},
+		{name: "Automatic without Aether", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeFallback}}, want: time.Minute},
+		{name: "Automatic with active upstream proxy", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeFallback}, Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}, aether: true, want: time.Minute},
+		{name: "Always with active upstream proxy", cfg: config.Config{Warp: config.Warp{Mode: config.WarpModeAlways}, Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}, aether: true, want: time.Minute},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := explicitConnectWindow(test.cfg, test.aether, test.warpChosen); got != test.want {
+				t.Errorf("window=%s, want %s", got, test.want)
+			}
+		})
 	}
 }
 
-// An offline phone keeps the explicit connect pending until the network returns.
-func TestConnectWaitsIndefinitelyWhileOffline(t *testing.T) {
+// Restart must wait for a fresh engine: the old engine cannot complete
+// the attempt or consume its retry budget while the supervisor replaces it.
+func TestRestartWaitsForFreshEngine(t *testing.T) {
+	d := newTestDaemon(t)
+	d.warpChosen.Store(true)
+	stale := &proxyEngine{}
+	d.mu.Lock()
+	d.engine = stale
+	d.off = false
+	d.mu.Unlock()
+
+	d.Restart()
+	t.Cleanup(d.endConnect)
+
+	d.mu.Lock()
+	attempt := d.connectAttempt
+	d.mu.Unlock()
+	if attempt == nil || attempt.stale != stale {
+		t.Fatal("Restart did not retain the engine it is replacing")
+	}
+	if !d.warpChosen.Load() {
+		t.Fatal("Restart must preserve the user's temporary WARP choice")
+	}
+	select {
+	case <-d.restart:
+	default:
+		t.Fatal("Restart did not wake the engine supervisor")
+	}
+
+	d.markConnected(stale, attempt)
+	d.noteConnectFailure(stale, attempt, proxy.FailureOther, false)
+	d.mu.Lock()
+	pending, failures := d.connectAttempt == attempt, attempt.failures
+	d.mu.Unlock()
+	if !pending || failures != 0 {
+		t.Fatalf("stale engine affected restarted attempt: pending=%t failures=%d", pending, failures)
+	}
+}
+
+// A connect that never reaches Mozilla is given up within the selected window.
+func TestConnectGivesUpWhenNoAttemptCompletes(t *testing.T) {
+	netstate.Report(true)
+	shortConnectWindows(t)
+	d := newTestDaemon(t) // no supervisor, so no wake can complete
+	d.Connect()
+	waitForCondition(t, time.Second, func() bool { return !d.IsOn() })
+	if got := connectFailure(t, d); got != proxy.FailureOther {
+		t.Fatalf("reason %q, want %q", got, proxy.FailureOther)
+	}
+	d.Connect()
+	if got := connectFailure(t, d); got != "" {
+		t.Fatalf("the old failure remains after a new connect: %q", got)
+	}
+	d.endConnect()
+}
+
+// An offline phone also gets a bounded attempt, with a specific no-network reason.
+func TestConnectGivesUpWhenOffline(t *testing.T) {
 	netstate.Report(false)
 	t.Cleanup(func() { netstate.Report(true) })
+	shortConnectWindows(t)
 	d := newTestDaemon(t)
 	d.Connect()
-	time.Sleep(3 * connectPoll)
-	if !d.IsOn() || !d.ConnectPending() {
-		t.Fatalf("offline connect ended: on=%t pending=%t failure=%q", d.IsOn(), d.ConnectPending(), connectFailure(t, d))
+	waitForCondition(t, time.Second, func() bool { return !d.IsOn() })
+	if got := connectFailure(t, d); got != proxy.FailureNoNetwork {
+		t.Fatalf("reason %q, want %q", got, proxy.FailureNoNetwork)
 	}
+}
+
+// WARP gateway searches and lost-tunnel recoveries do not consume the
+// limited Guardian/Direct wake retries; two other failed wakes end Connect.
+func TestConnectKeepsGoingWhileWarpSearches(t *testing.T) {
 	netstate.Report(true)
-	time.Sleep(3 * connectPoll)
-	if !d.IsOn() || !d.ConnectPending() {
-		t.Fatalf("connect ended after network returned without upstream: on=%t pending=%t failure=%q", d.IsOn(), d.ConnectPending(), connectFailure(t, d))
+	d := newTestDaemon(t)
+	d.Connect()
+	d.mu.Lock()
+	attempt, engine := d.connectAttempt, d.engine
+	d.mu.Unlock()
+	for range 3 {
+		d.noteConnectFailure(engine, attempt, failureWarp, false)
+	}
+	if !d.IsOn() {
+		t.Fatal("WARP failures ended the explicit connect")
+	}
+	for range connectWakeLimit {
+		d.noteConnectFailure(engine, attempt, proxy.FailureOther, false)
+	}
+	if d.IsOn() || d.ConnectPending() {
+		t.Fatalf("non-WARP failures did not end connect: on=%t pending=%t", d.IsOn(), d.ConnectPending())
 	}
 }
 
@@ -85,10 +184,10 @@ func TestConnectRetriesBeforePublishingFailure(t *testing.T) {
 	if view, _ := d.StatusView(); !view.ConnectPending || view.ConnectFailure != "" || !d.IsOn() {
 		t.Fatalf("the first failure must leave the connect pending: pending=%t failure=%q", view.ConnectPending, view.ConnectFailure)
 	}
-	waitForCondition(t, 8*time.Second, func() bool { return f.passes.Load() >= 3 })
+	waitForCondition(t, 8*time.Second, func() bool { return !d.IsOn() })
 	view, _ := d.StatusView()
-	if got := f.passes.Load(); got < 3 || !view.ConnectPending || view.ConnectFailure != "" || !d.IsOn() {
-		t.Fatalf("after transient retries: %d pass requests, pending=%t, failure=%q", got, view.ConnectPending, view.ConnectFailure)
+	if got := f.passes.Load(); got != connectWakeLimit || view.ConnectPending || view.ConnectFailure != proxy.FailureOther {
+		t.Fatalf("after bounded retries: %d pass requests, pending=%t, failure=%q", got, view.ConnectPending, view.ConnectFailure)
 	}
 }
 
@@ -113,5 +212,43 @@ func TestADaemonSetOffSaysOffBeforeItRuns(t *testing.T) {
 	d.Off()
 	if d.state.Phase != PhaseOff || d.state.Message != "Proxy off" {
 		t.Fatalf("state %q %q before the run", d.state.Phase, d.state.Message)
+	}
+}
+
+
+func TestManualRestartDoesNotPreserveActiveWarp(t *testing.T) {
+	engine := &proxyEngine{cfg: config.Config{
+		Network: config.Network{},
+		Warp: config.Warp{Mode: config.WarpModeAlways},
+	}}
+	current := engine.cfg
+	if shouldPreserveWarpAfterStop(false, true, current, engine) {
+		t.Fatal("manual Restart must discard the active WARP sidecar")
+	}
+	if !shouldPreserveWarpAfterStop(false, false, current, engine) {
+		t.Fatal("ordinary reconnect should preserve a matching WARP sidecar")
+	}
+	if shouldPreserveWarpAfterStop(true, false, current, engine) {
+		t.Fatal("shutdown must not preserve the WARP sidecar")
+	}
+}
+
+
+func TestRestartDuringStartupForcesFreshEngine(t *testing.T) {
+	d := newTestDaemon(t)
+	d.mu.Lock()
+	d.off = false
+	d.engine = nil
+	d.mu.Unlock()
+
+	d.Restart()
+	t.Cleanup(d.endConnect)
+	if !d.restartDropIdleWarp.Load() {
+		t.Fatal("Restart during startup must discard any idle or prewarming WARP sidecar")
+	}
+	select {
+	case <-d.restart:
+	default:
+		t.Fatal("Restart during startup did not wake the supervisor")
 	}
 }

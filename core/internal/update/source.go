@@ -17,6 +17,39 @@ type Source struct {
 	URL          string `json:"url"`
 	ChecksumsURL string `json:"checksums_url"`
 	SignatureURL string `json:"signature_url"`
+	// Mirrors are HTTPS prefixes that proxy GitHub release URLs when the
+	// direct and VPN-routed requests cannot reach GitHub. Nil uses the
+	// built-in mirrors; an empty list disables them.
+	Mirrors []string `json:"mirrors,omitempty"`
+}
+
+// DefaultMirrors are tried when a source does not name its own mirrors.
+var DefaultMirrors = []string{"https://gh-proxy.org/"}
+
+// mirrors returns the source's configured mirrors or the safe defaults.
+func (s Source) mirrors() []string {
+	if s.Mirrors == nil {
+		return DefaultMirrors
+	}
+	return s.Mirrors
+}
+
+// through returns this source with GitHub URLs prefixed by a mirror.
+func (s Source) through(mirror string) (out Source, ok bool) {
+	out = s
+	for _, raw := range []*string{&out.URL, &out.ChecksumsURL, &out.SignatureURL} {
+		if u, err := url.Parse(*raw); err == nil && u.Scheme == "https" && strings.EqualFold(u.Hostname(), "github.com") {
+			*raw, ok = mirror+*raw, true
+		}
+	}
+	return out, ok
+}
+
+// validMirror accepts only HTTPS URL prefixes ending in a slash.
+func validMirror(raw string) bool {
+	u, err := url.Parse(raw)
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil &&
+		u.RawQuery == "" && u.Fragment == "" && strings.HasSuffix(raw, "/")
 }
 
 const packageFile = "package.json"
@@ -24,7 +57,7 @@ const versionPrefix = "# Vista VPN version: "
 
 func (m *Manager) defaultSource(v string) Source {
 	base := m.baseURL + "v" + v + "/"
-	return Source{AssetName(v), base + AssetName(v), base + SumsFile, base + SigFile}
+	return Source{File: AssetName(v), URL: base + AssetName(v), ChecksumsURL: base + SumsFile, SignatureURL: base + SigFile}
 }
 
 func (s Source) validate() error {
@@ -40,6 +73,11 @@ func (s Source) validate() error {
 		loopback := u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback())
 		if u.Scheme != "https" && !(u.Scheme == "http" && loopback) {
 			return fmt.Errorf("update URLs must use HTTPS")
+		}
+	}
+	for _, mirror := range s.Mirrors {
+		if !validMirror(mirror) {
+			return fmt.Errorf("invalid update mirror %q", mirror)
 		}
 	}
 	return nil

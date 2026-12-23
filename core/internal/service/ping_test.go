@@ -1,11 +1,13 @@
 package service
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
@@ -41,6 +43,76 @@ func TestSetLocationEndpoint(t *testing.T) {
 	d.mu.Unlock()
 	if got := d.config().Proxy.Country; got != "" || failure != "" {
 		t.Fatalf("country = %q, connect_failure = %q", got, failure)
+	}
+}
+
+func TestOffProxyPingWARPPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		mode string
+		remembered bool
+		directFailed bool
+		aether bool
+		want bool
+	}{
+		{name: "remembered WARP network starts through WARP", mode: "fallback", remembered: true, aether: true, want: true},
+		{name: "remembered WARP operator starts through WARP", mode: "fallback", remembered: true, aether: true, want: true},
+		{name: "unanswered Direct round retries through WARP", mode: "fallback", directFailed: true, aether: true, want: true},
+		{name: "WARP Always starts through WARP", mode: "always", aether: true, want: true},
+		{name: "WARP Always without Aether cannot start WARP", mode: "always", want: false},
+		{name: "successful Direct does not start WARP", mode: "fallback", aether: true, want: false},
+		{name: "WARP off does not start WARP", mode: "off", directFailed: true, aether: true, want: false},
+		{name: "missing Aether does not start WARP", mode: "fallback", directFailed: true, want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := shouldTryOffPingWarp(tc.mode, tc.remembered, tc.directFailed, tc.aether); got != tc.want {
+				t.Fatalf("shouldTryOffPingWarp() = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPingWarpOnlyPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		mode string
+		temporary bool
+		engineOnly bool
+		want bool
+	}{
+		{mode: "only", want: true},
+		{mode: "fallback", temporary: true, want: true},
+		{mode: "fallback", engineOnly: true, want: true},
+		{mode: "fallback", want: false},
+		{mode: "off", want: false},
+	} {
+		if got := pingIsWarpOnly(tc.mode, tc.temporary, tc.engineOnly); got != tc.want {
+			t.Errorf("pingIsWarpOnly(%q, %t, %t) = %t, want %t", tc.mode, tc.temporary, tc.engineOnly, got, tc.want)
+		}
+	}
+}
+
+func TestPingHasAnswer(t *testing.T) {
+	if pingHasAnswer(nil) {
+		t.Fatal("empty result has no answer")
+	}
+	if pingHasAnswer([]proxy.LocationPing{{Code: "NL", Error: "timeout"}}) {
+		t.Fatal("failed result is not an answer")
+	}
+	if !pingHasAnswer([]proxy.LocationPing{{Code: "NL", PingMS: 42}}) {
+		t.Fatal("successful result should count as an answer")
+	}
+}
+
+func TestPingRouteKeySeparatesDirectAndWarp(t *testing.T) {
+	const network = "wifi-fingerprint"
+	if got := pingRouteKey(network, false); got != network {
+		t.Fatalf("Direct route key = %q, want %q", got, network)
+	}
+	if got := pingRouteKey(network, true); got != network+" via WARP" {
+		t.Fatalf("WARP route key = %q", got)
+	}
+	if pingRouteKey(network, false) == pingRouteKey(network, true) {
+		t.Fatal("Direct and WARP measurements must not share the slow-location cache")
 	}
 }
 
@@ -97,6 +169,7 @@ func TestNetworkChangeInvalidatesLocationPingAge(t *testing.T) {
 	d.mu.Lock()
 	d.pings = []proxy.LocationPing{{Code: "NL", PingMS: 40}}
 	d.pingedAt = time.Now()
+	d.pingedViaWarp = true
 	d.mu.Unlock()
 
 	d.networkChange(false)
@@ -106,5 +179,90 @@ func TestNetworkChangeInvalidatesLocationPingAge(t *testing.T) {
 	d.mu.Unlock()
 	if !at.IsZero() {
 		t.Fatalf("ping timestamp survived network change: %s", at)
+	}
+	if d.pingsViaWarp() {
+		t.Fatal("WARP route marker survived network change")
+	}
+}
+
+func TestPingsViaWarpReportsLastMeasurementRoute(t *testing.T) {
+	d := &Daemon{}
+	if d.pingsViaWarp() {
+		t.Fatal("zero-value daemon must not report a WARP measurement")
+	}
+	d.mu.Lock()
+	d.pingedViaWarp = true
+	d.mu.Unlock()
+	if !d.pingsViaWarp() {
+		t.Fatal("WARP measurement route was not reported")
+	}
+}
+
+
+func TestCanStartOffWarpPingRequiresOffAndNoEngine(t *testing.T) {
+	d := newTestDaemon(t)
+	d.mu.Lock()
+	d.off = true
+	d.engine = nil
+	d.mu.Unlock()
+	if !d.canStartOffWarpPing() {
+		t.Fatal("off proxy without an engine should allow a temporary WARP ping")
+	}
+
+	d.mu.Lock()
+	d.off = false
+	d.mu.Unlock()
+	if d.canStartOffWarpPing() {
+		t.Fatal("an on proxy must not start a temporary off-proxy WARP engine")
+	}
+
+	d.mu.Lock()
+	d.off = true
+	d.engine = &proxyEngine{}
+	d.mu.Unlock()
+	if d.canStartOffWarpPing() {
+		t.Fatal("a published proxy engine must prevent a temporary WARP engine")
+	}
+}
+
+
+func TestWarpAllowedMatchesArmanEligibility(t *testing.T) {
+	d := newTestDaemon(t)
+	d.aetherBinaryPath = "/test/aether"
+	if !d.warpAllowed(config.Config{}) {
+		t.Fatal("WARP should be available on a direct network when Aether is bundled")
+	}
+	if !d.warpOnlyAvailable(config.Config{Warp: config.Warp{Mode: config.WarpModeOnly}, Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}) {
+		t.Fatal("WARP Only must remain available with an upstream proxy, matching Arman's warpOnly")
+	}
+	d.warpChosen.Store(true)
+	if !d.warpOnlyAvailable(config.Config{Network: config.Network{UpstreamProxyEnabled: true, UpstreamProxy: "127.0.0.1:1080"}}) {
+		t.Fatal("the temporary WARP choice must remain available with an upstream proxy")
+	}
+	d.warpChosen.Store(false)
+	cfg := config.Config{Network: config.Network{
+		UpstreamProxyEnabled: true,
+		UpstreamProxy: "127.0.0.1:1080",
+	}}
+	if d.warpAllowed(cfg) {
+		t.Fatal("an active upstream proxy must disable WARP, matching Arman's warpWanted")
+	}
+	d.aetherBinaryPath = ""
+	if d.warpAllowed(config.Config{}) {
+		t.Fatal("WARP must be unavailable when Aether is not bundled")
+	}
+}
+
+
+func TestCancelOffWarpPingCancelsActiveMeasurement(t *testing.T) {
+	d := newTestDaemon(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	d.offWarpPingMu.Lock()
+	d.offWarpPingCancel = cancel
+	d.offWarpPingMu.Unlock()
+
+	d.cancelOffWarpPing()
+	if ctx.Err() == nil {
+		t.Fatal("active off-proxy WARP Ping was not cancelled")
 	}
 }

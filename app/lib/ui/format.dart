@@ -19,6 +19,14 @@ String maskEmail(String email) {
   return '$shown•••••$domain';
 }
 
+/// Normalizes text so Persian and Arabic keyboard variants match.
+String foldForSearch(String text) => text
+    .toLowerCase()
+    .trim()
+    .replaceAll('\u064A', '\u06CC')
+    .replaceAll('\u0643', '\u06A9')
+    .replaceAll('\u200C', ' ');
+
 String formatBytes(int bytes) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   var value = bytes.toDouble();

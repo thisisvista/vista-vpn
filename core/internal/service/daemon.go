@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -22,6 +24,7 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/routing"
 	"github.com/thisisvista/vista-vpn/core/internal/securefile"
 	"github.com/thisisvista/vista-vpn/core/internal/serverlist"
+	"github.com/thisisvista/vista-vpn/core/internal/sysinfo"
 	"github.com/thisisvista/vista-vpn/core/internal/update"
 	"github.com/thisisvista/vista-vpn/core/internal/version"
 	"github.com/thisisvista/vista-vpn/core/internal/warp"
@@ -177,6 +180,7 @@ type Daemon struct {
 		// refusedUDP is the last program whose UDP the running TUN refused,
 		// and refusedUDPPath its executable.
 		refusedUDP, refusedUDPPath string
+		upstreamProgram, upstreamLoop string
 	}
 	// folderRequests counts requests to open the data folder; the tray
 	// opens it when the count in the status rises.
@@ -193,7 +197,19 @@ type Daemon struct {
 	networkIdentityMu sync.RWMutex
 	networkIdentity   string
 	networkMemoryMu   sync.Mutex
+	operatorCacheMu sync.Mutex
+	operatorCacheNetwork string
+	operatorCacheKey string
+	operatorCacheCountry string
+	// warpProcessMu serializes temporary off-proxy WARP pings against the
+	// supervisor's transition from an off state to a live proxy engine.
+	warpProcessMu sync.Mutex
+	offWarpPingMu sync.Mutex
+	offWarpPingCancel context.CancelFunc
 	warpChosen        atomic.Bool // WARP selected temporarily from the Servers page.
+	idleWarpHeld       atomic.Bool
+	restartDropIdleWarp atomic.Bool
+	restartDropWarp     atomic.Bool
 	pathWatch         pathWatch
 	// warpDirectRecovered remembers that Direct recovered while WARP carried traffic.
 	// The next fallback reconnect gets an immediate WARP prewarm, matching Arman's policy.
@@ -219,9 +235,13 @@ type Daemon struct {
 	countries      []serverlist.Country
 	exit           *proxy.ExitProbeResult
 	lastTest       *proxy.ConnectionTestResult
+	lastPassAt     time.Time
+	testPassPlace  string
+	testPassAt     time.Time
 	dashboard      *dashboardServer
 	pings          []proxy.LocationPing
 	pingedAt       time.Time
+	pingedViaWarp  bool
 
 	// ffVersion is the Firefox version the server list is evaluated for.
 	ffVersion   string
@@ -251,11 +271,41 @@ type Daemon struct {
 }
 
 func NewDaemon(paths DataPaths, forceVerbose bool) (*Daemon, error) {
-	return NewDaemonWithAetherBinaryPath(paths, forceVerbose, "")
+	return NewDaemonWithAetherBinaryPath(paths, forceVerbose, packagedAetherBinary())
 }
 
-// NewDaemonWithAetherBinaryPath is the mobile entry point for a packaged
-// Aether sidecar. Desktop callers keep using NewDaemon and remain unchanged.
+// packagedAetherBinary finds the optional desktop sidecar beside the core.
+// Android supplies its extracted nativeLibraryDir path through the mobile
+// entry point instead.
+func packagedAetherBinary() string {
+	if runtime.GOOS == "android" {
+		return ""
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	return aetherBinaryBeside(exe, runtime.GOOS)
+}
+
+func aetherBinaryBeside(executable, goos string) string {
+	if goos == "android" || executable == "" {
+		return ""
+	}
+	name := "aether"
+	if goos == "windows" {
+		name = "aether.exe"
+	}
+	path := filepath.Join(filepath.Dir(executable), name)
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return path
+}
+
+// NewDaemonWithAetherBinaryPath lets Android supply its extracted Aether
+// sidecar. Desktop callers use NewDaemon, which discovers the sibling binary.
 func NewDaemonWithAetherBinaryPath(paths DataPaths, forceVerbose bool, aetherBinaryPath string) (*Daemon, error) {
 	cfg, err := LoadConfig(paths, forceVerbose)
 	if err != nil {
@@ -317,6 +367,9 @@ func (d *Daemon) Run() error {
 	defer close(d.finished)
 	cfg := d.config()
 	logx.Info("service starting version=%s data_dir=%s accounts=%d switch_threshold=%g%%", version.Current, d.paths.Dir, d.mgr.Len(), cfg.Accounts.SwitchThresholdPercent)
+	// Identify the operating system in diagnostic logs; Android records device details in its app layer.
+	if name := sysinfo.OS(); name != "" { logx.Info("system os=%q arch=%s", name, runtime.GOARCH) }
+	logx.Info("settings %s", settingsSummary(cfg))
 	token, err := newLocalToken()
 	if err != nil {
 		return err
@@ -395,9 +448,17 @@ func (d *Daemon) superviseEngine() {
 			return
 		default:
 		}
+		if !d.isOff() {
+			// Connect may arrive while an off-proxy Ping is waiting for the
+			// idle sidecar to be released. Clear the flag before trying to
+			// acquire warpProcessMu, which that Ping currently owns.
+			d.idleWarpHeld.Store(false)
+		}
 		if d.isOff() {
 			if reusableWarp != nil {
+				d.idleWarpHeld.Store(true)
 				restart, keep := d.waitWhileOffWithWarp(reusableWarp)
+				d.idleWarpHeld.Store(false)
 				if !keep {
 					reusableWarp = nil
 				}
@@ -417,6 +478,19 @@ func (d *Daemon) superviseEngine() {
 			continue
 		}
 		d.setState(PhaseStarting, "Starting the proxy", time.Time{})
+		// If Connect arrived while the supervisor was between engine teardown
+		// and the idle hold, discard the sidecar before starting the new engine.
+		if d.restartDropIdleWarp.Swap(false) && reusableWarp != nil {
+			if err := reusableWarp.Stop(); err != nil && !errors.Is(err, warp.ErrNotRunning) {
+				logx.Warn("stopping WARP sidecar requested for Restart failed: %s", logx.Err(err))
+			}
+			reusableWarp = nil
+			d.idleWarpHeld.Store(false)
+		}
+		// An off-proxy Ping may own a temporary Aether process in the same
+		// private data directory. Publish the new engine while holding the
+		// ownership lock so a late off-proxy Ping cannot start beside it.
+		d.warpProcessMu.Lock()
 		engine, err := d.startEngine(reusableWarp)
 		if err == nil {
 			reusableWarp = nil
@@ -425,6 +499,10 @@ func (d *Daemon) superviseEngine() {
 			// The public IP is found again once the new engine connects.
 			d.exit = nil
 			d.mu.Unlock()
+			d.idleWarpHeld.Store(false)
+		}
+		d.warpProcessMu.Unlock()
+		if err == nil {
 			d.setState(PhaseRunning, "Proxy running", time.Time{})
 			engineStopped := make(chan struct{})
 			go d.sleepWhenIdle(engine, engineStopped)
@@ -435,15 +513,25 @@ func (d *Daemon) superviseEngine() {
 			case <-d.stop:
 				stopping = true
 			}
+			// Serialize engine teardown with an off-proxy Ping. Publish the
+			// idle-sidecar flag before releasing the ownership lock so a Ping
+			// cannot slip into the gap between engine.stop and the idle hold.
+			d.warpProcessMu.Lock()
 			d.mu.Lock()
 			d.engine = nil
 			d.mu.Unlock()
 			close(engineStopped)
 			current := d.config()
-			preserveWarp := !stopping &&
-				current.Warp.Mode != config.WarpModeOff &&
-				engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
+			dropWarpForRestart := d.restartDropWarp.Swap(false)
+			dropIdleWarpForRestart := d.restartDropIdleWarp.Swap(false)
+			preserveWarp := shouldPreserveWarpAfterStop(stopping, dropWarpForRestart || dropIdleWarpForRestart, current, engine)
 			reusableWarp = engine.stop(preserveWarp)
+			if d.isOff() && reusableWarp != nil {
+				d.idleWarpHeld.Store(true)
+			} else {
+				d.idleWarpHeld.Store(false)
+			}
+			d.warpProcessMu.Unlock()
 			d.noteEngineUsage(engine)
 			if stopping {
 				return
@@ -540,6 +628,9 @@ func (d *Daemon) waitForNetwork() bool {
 // it is not stored. It ends an auto-connect attempt and a connect that
 // waits to reach Mozilla (Connect).
 func (d *Daemon) SetOn(on bool) {
+	if on {
+		d.cancelOffWarpPing()
+	}
 	d.endAutoConnect()
 	d.endConnect()
 	if !on {
@@ -661,6 +752,9 @@ func (d *Daemon) NetworkChangedWithIdentityAndForce(up bool, identity string, fo
 // watchNetwork.
 func (d *Daemon) networkChange(up bool) {
 	change := d.networkChanges.Add(1)
+	d.pathWatch.resetForNetworkChange()
+	// A route remembered for the previous physical network must not be reused here.
+	netstate.SetLabel("")
 	// Keep the WARP supervisor informed about the underlying physical network.
 	// It must not rotate methods or burn restart attempts while the device is offline.
 	var restartWarp func() bool
@@ -685,6 +779,7 @@ func (d *Daemon) networkChange(up bool) {
 	// Measurements belong to the network that produced them. Keep the old
 	// rows visible, but force Fastest to measure again after a network change.
 	d.pingedAt = time.Time{}
+	d.pingedViaWarp = false
 	d.mu.Unlock()
 	logx.Info("network changed connected=%t", up)
 	// Transport failures belong to the old network; start the next network
@@ -705,6 +800,38 @@ func (d *Daemon) networkChange(up bool) {
 		// Asleep: the next connection connects on the new network, without
 		// waiting out a failure on the old one.
 		engine.wakeAgainNow()
+		return
+	}
+	if engine.warpOnly {
+		// Match Arman's WARP-only lifecycle: keep the stateless WARP
+		// controller while Aether's supervisor rebinds its tunnel. Rebuilding
+		// the controller here would report success before the MASQUE path is
+		// ready; warpReady performs the connection test after Aether is ready.
+		return
+	}
+	d.scheduleNetworkReconnect(engine, controller, change)
+}
+
+// scheduleNetworkReconnect starts at most one recovery task for each network
+// generation. wake also calls it after publishing a controller, covering a
+// network change that arrived while the engine was still connecting.
+func claimNetworkReconnect(engine *proxyEngine, change uint64) bool {
+	if engine == nil || change == 0 {
+		return false
+	}
+	for {
+		last := engine.networkReconnectChange.Load()
+		if last >= change {
+			return false
+		}
+		if engine.networkReconnectChange.CompareAndSwap(last, change) {
+			return true
+		}
+	}
+}
+
+func (d *Daemon) scheduleNetworkReconnect(engine *proxyEngine, controller *proxy.Controller, change uint64) {
+	if engine == nil || controller == nil || engine.warpOnly || !claimNetworkReconnect(engine, change) {
 		return
 	}
 	go d.reconnectOnNewNetwork(engine, controller, change)
@@ -907,6 +1034,8 @@ func (d *Daemon) waitWhileOff() bool {
 	d.setState(PhaseOff, "Proxy off", time.Time{})
 	select {
 	case <-d.restart:
+		// No reusable WARP manager was held while the proxy was off.
+		d.restartDropIdleWarp.Store(false)
 		return true
 	case <-d.stop:
 		return false
@@ -973,6 +1102,14 @@ func (d *Daemon) accountsChanged() error {
 	if err := d.mgr.Reload(enabled); err != nil {
 		return err
 	}
+	// If the active account stopped working, settle on the first ready one
+	// so the account list immediately reflects what the next connection uses.
+	acc, settled, err := d.mgr.SettleActive()
+	if err != nil {
+		logx.Warn("making an account the active one failed err=%s", logx.Err(err))
+	} else if settled {
+		logx.Info("account is now the active one account=%s id=%s", logx.Email(acc.Name()), acc.ID)
+	}
 	engine := d.currentEngine()
 	if engine == nil {
 		d.RequestRestart()
@@ -980,7 +1117,7 @@ func (d *Daemon) accountsChanged() error {
 	}
 	// An account signed in again or added may wake what failed before.
 	engine.wakeAgainNow()
-	if _, ok := d.mgr.Active(); !ok {
+	if _, ok := d.mgr.Active(); settled || !ok {
 		go d.switchAccount(engine)
 	}
 	return nil
@@ -1222,6 +1359,13 @@ func (d *Daemon) updateSettings(next config.Config, newPassword *string) (settin
 	if err := config.Save(d.paths.Config, next); err != nil {
 		return settingsChange{}, err
 	}
+	// A Guardian route learned with the previous DNS or network settings
+	// must not bias token acquisition after those settings change.
+	if !slices.Equal(next.DNS.Servers, prev.DNS.Servers) ||
+		next.DNS.FallbackToSystem != prev.DNS.FallbackToSystem ||
+		next.Network != prev.Network {
+		guardian.ClearTokenRouteCache()
+	}
 	d.mu.Lock()
 	d.cfg = next
 	d.mu.Unlock()
@@ -1265,4 +1409,13 @@ func dashboardExposedWithoutLogin(cfg config.Config) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip == nil || !ip.IsLoopback()
+}
+
+
+// shouldPreserveWarpAfterStop keeps a matching sidecar for ordinary reconnects,
+// but not for shutdown or an explicit manual Restart.
+func shouldPreserveWarpAfterStop(stopping, dropForRestart bool, current config.Config, engine *proxyEngine) bool {
+	return !stopping && !dropForRestart && engine != nil &&
+		current.Warp.Mode != config.WarpModeOff &&
+		engine.cfg.Network == current.Network && engine.cfg.Warp == current.Warp
 }

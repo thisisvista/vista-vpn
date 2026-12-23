@@ -219,6 +219,27 @@ func TestPingLocationsWithRunStreamsResults(t *testing.T) {
 	}
 }
 
+func TestPingLocationsWithRunGivesUpAfterDirectFailures(t *testing.T) {
+	targets := make([]Candidate, 32)
+	for i := range targets {
+		targets[i] = Candidate{CountryCode: fmt.Sprintf("C%02d", i), CountryName: fmt.Sprintf("Country %d", i), Addr: fmt.Sprintf("server-%d.example:2499", i)}
+	}
+	var calls atomic.Int32
+	results := PingLocationsWithRun(context.Background(), targets, PingRun{
+		GiveUpAfter: 1,
+		Meter: func(context.Context, Candidate) (time.Duration, error) {
+			calls.Add(1)
+			return 0, errors.New("blocked")
+		},
+	})
+	if len(results) != len(targets) {
+		t.Fatalf("results = %d, want %d", len(results), len(targets))
+	}
+	if calls.Load() >= int32(len(targets)) {
+		t.Fatalf("early give-up did not stop queued probes: calls=%d targets=%d", calls.Load(), len(targets))
+	}
+}
+
 func TestPingLocationsWithRunStopsQueuedWorkOnCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

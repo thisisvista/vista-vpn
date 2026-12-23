@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"bufio"
+	"context"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -125,6 +126,9 @@ func (s *SOCKSServer) openTarget(client net.Conn, target, clientAddr, inbound st
 	}
 	if err == nil {
 		logx.Debug("upstream tunnel open succeeded client=%s target=%s", clientAddr, logx.Target(target))
+		if reason, held := s.failures.settled(); held > 0 {
+			logx.Info("connections are opening again; %d more waited on: %s", held, reason)
+		}
 		transport := ""
 		if s.Transport != nil {
 			transport = s.Transport()
@@ -132,12 +136,34 @@ func (s *SOCKSServer) openTarget(client net.Conn, target, clientAddr, inbound st
 		return s.Conns.opened(tracked, conn, transport), nil
 	}
 	s.Conns.failed(tracked, target, err)
-	if portRefused(target, err) {
-		host, port, _ := net.SplitHostPort(target)
+	// Waiting connections during one outage share its cause; log it once
+	// rather than filling the diagnostic log with identical warnings.
+	reason := logx.Err(err)
+	host, port, _ := net.SplitHostPort(target)
+	var warpErr *WarpError
+	if errors.As(err, &warpErr) {
+		reason = warpErr.Reason()
+	}
+	refused := portRefused(target, err)
+	if refused {
 		s.Notices.record(NoticePort, port, host)
-		logx.Warn("Mozilla's proxy does not connect to port %s; it connects to ports %s only client=%s target=%s", port, UpstreamPortsText, clientAddr, logx.Target(target))
-	} else {
-		logx.Warn("upstream tunnel open failed client=%s target=%s err=%s", clientAddr, logx.Target(target), logx.Err(err))
+		reason = "Mozilla's proxy does not connect to port " + port
+	}
+	logx.Debug("upstream tunnel open failed client=%s target=%s err=%s", clientAddr, logx.Target(target), logx.Err(err))
+	if errors.Is(err, context.Canceled) || isNotConnected(err) ||
+		errors.Is(err, errRebuildCoolingDown) || errors.Is(err, ErrNoUsableSession) {
+		return nil, err
+	}
+	if log, held := s.failures.note(reason); log {
+		more := ""
+		if held > 0 {
+			more = fmt.Sprintf(" (and %d more connections waited on the previous reason)", held)
+		}
+		if refused {
+			logx.Warn("Mozilla's proxy does not connect to port %s; it connects to ports %s only client=%s target=%s%s", port, UpstreamPortsText, clientAddr, logx.Target(target), more)
+		} else {
+			logx.Warn("upstream tunnel open failed client=%s target=%s err=%s%s", clientAddr, logx.Target(target), logx.Err(err), more)
+		}
 	}
 	return nil, err
 }

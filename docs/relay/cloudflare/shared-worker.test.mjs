@@ -146,6 +146,29 @@ test("rejects request bodies larger than 1 MiB", async () => {
   }
 });
 
+test("accepts a valid declared Content-Length on Guardian activation", async () => {
+  const originalFetch = globalThis.fetch;
+  let seenBody = "";
+  try {
+    globalThis.fetch = async (_target, init) => {
+      seenBody = new TextDecoder().decode(init.body);
+      return new Response('{"ok":true}', { status: 200 });
+    };
+    const response = await sharedWorker.fetch(
+      relayRequest("https://vpn.mozilla.org/api/v1/fpn/activate", {
+        method: "POST",
+        headers: { "Content-Length": "4", "Content-Type": "application/json" },
+        body: "test",
+      }),
+      makeEnv(),
+    );
+    assert.equal(response.status, 200);
+    assert.equal(seenBody, "test");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("rejects upstream responses larger than 1 MiB", async () => {
   const originalFetch = globalThis.fetch;
   try {

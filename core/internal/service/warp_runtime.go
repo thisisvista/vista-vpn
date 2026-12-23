@@ -130,17 +130,53 @@ func (d *Daemon) beginWarpStartup(e *proxyEngine, parent context.Context) (conte
 	}
 }
 
+func warpOnlyNeedsReset(running, tunnelReady bool) bool {
+	return running && !tunnelReady
+}
+
+// shouldRetestWarpAfterReady mirrors Arman's warpReady policy: WARP-only
+// always needs a fresh test after a network rebind; a scoped WARP fallback
+// needs one only when the last connection test failed.
+func shouldRetestWarpAfterReady(warpOnly, usingScopedUpstream, hasLastTest, lastTestOK bool) bool {
+	if warpOnly {
+		return true
+	}
+	return usingScopedUpstream && hasLastTest && !lastTestOK
+}
+
+// warpReady runs after every successful Aether startup, including supervisor
+// restarts after a physical-network change. Only retest when this engine still
+// owns the active WARP route; a background prewarm must not trigger a test.
+func (d *Daemon) warpReady(e *proxyEngine) {
+	if e == nil || d.currentEngine() != e {
+		return
+	}
+	controller := e.currentController()
+	if controller == nil {
+		return
+	}
+	usingScoped := controller.UsesScopedUpstream()
+	d.mu.Lock()
+	hasLastTest := d.lastTest != nil
+	lastTestOK := hasLastTest && d.lastTest.OK
+	d.mu.Unlock()
+	if !shouldRetestWarpAfterReady(e.warpOnly, usingScoped, hasLastTest, lastTestOK) {
+		return
+	}
+	go d.autoTest(e, "WARP connected")
+}
+
 // connectWarpOnly starts Aether and creates a controller whose TCP sessions
 // dial destinations through WARP directly. UDP is routed separately by the
 // RoutedOpener through Aether's SOCKS5 UDP association. No Mozilla pass is used.
 func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Controller, error) {
+	e.warpAttempted.Store(true)
 	if d.aetherBinaryPath == "" {
 		return nil, errors.New("WARP-only mode requires the packaged Aether engine")
 	}
-	upstreamURL, err := aetherUpstreamURL(e.cfg.Network)
-	if err != nil {
-		return nil, fmt.Errorf("WARP cannot use the configured upstream proxy: %w", err)
-	}
+	// Match Arman's warpOnly: the explicit WARP-only route bypasses the
+	// user's Mozilla upstream proxy and sends TCP/UDP directly through Aether.
+	upstreamURL := ""
 
 	e.idle.mu.Lock()
 	stopped := e.idle.stopped
@@ -158,7 +194,17 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	// explicit Disconnect must be able to cancel the connect context without
 	// waiting for this potentially long startup operation.
 	manager.SetNetworkAvailable(netstate.Connected())
-	if !manager.Running() {
+	wasRunning := manager.Running()
+	if warpOnlyNeedsReset(wasRunning, manager.TunnelReady()) {
+		// Match Arman's connectWarpOnly: a live Aether process without a
+		// ready MASQUE tunnel is stale, not a process to wait on indefinitely.
+		// Stop it before starting a fresh WARP-only session.
+		logx.Warn("WARP-only engine is running without a ready tunnel; restarting the stale session")
+		if err := manager.Stop(); err != nil && !errors.Is(err, warp.ErrNotRunning) {
+			return nil, fmt.Errorf("stopping stale WARP-only engine: %w", err)
+		}
+	}
+	if !manager.Running() || !manager.TunnelReady() {
 		startupCtx, finishStartup := d.beginWarpStartup(e, ctx)
 		defer finishStartup()
 		options := warpOptions(e.cfg.Warp, upstreamURL)
@@ -180,6 +226,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 				if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
 				d.rememberOperatorWarpSession(options.OperatorKey, way, info, options.Way == "")
 			}
+			d.warpReady(e)
 		}
 		d.stopWarpProvision()
 		// WARP Only has no Mozilla session or local Mozilla proxy to carry
@@ -187,7 +234,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 		// the sidecar; otherwise a fresh install can fail before the tunnel
 		// gets a chance to establish itself.
 		warpDir := filepath.Join(d.paths.Dir, "warp")
-		if !warp.HasIdentity(warpDir) {
+		if !wasRunning && !warp.HasIdentity(warpDir) {
 			registerCtx, cancel := context.WithTimeout(startupCtx, warpProvisionTimeout)
 			_, registerErr := warp.RegisterWithFallback(registerCtx, d.aetherBinaryPath, warpDir, "")
 			cancel()
@@ -200,11 +247,17 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 			}
 			logx.Info("WARP: MASQUE identity registered directly for WARP-only startup")
 		}
-		if _, err := manager.Start(startupCtx, options); err != nil {
+		if _, err := manager.Start(startupCtx, options); err != nil && !errors.Is(err, warp.ErrAlreadyRunning) {
 			e.warpMu.Lock()
 			e.warpStartErr = err
 			e.warpMu.Unlock()
 			return nil, fmt.Errorf("starting WARP-only engine: %w", err)
+		}
+		if err := waitForWarpManagerReady(startupCtx, manager); err != nil {
+			e.warpMu.Lock()
+			e.warpStartErr = err
+			e.warpMu.Unlock()
+			return nil, fmt.Errorf("waiting for WARP-only tunnel readiness: %w", err)
 		}
 	}
 	e.warpMu.Lock()
@@ -234,15 +287,18 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 	e.idle.mu.Lock()
 	e.selected, e.selectionSource = server, "warp_only"
 	e.idle.mu.Unlock()
-	d.startWarpOnlyPathWatch(e)
+	// Match Arman v1.0.24: WARP Only relies on Aether's own tunnel
+	// supervision and real traffic failures; it does not run an extra
+	// ten-second Cloudflare probe loop that can trigger repeated restarts.
 	logx.Info("connected through WARP alone; TCP and UDP use Aether, Mozilla is not used")
 	return controller, nil
 }
 
 // prepareWarp configures the Aether sidecar for WARP Always and scopes
-// Mozilla's upstream dials to its loopback SOCKS5 endpoint. Guardian and
-// control-plane requests keep using the existing resolver. Fallback is
-// prewarmed separately and is selected only after the direct route fails.
+// Mozilla's upstream dials to its loopback SOCKS5 endpoint. Guardian pass
+// acquisition is routed through WARP before this function; other control-plane
+// requests keep using the existing resolver. Fallback is prewarmed separately
+// and is selected only after the direct route fails.
 func warpOptions(w config.Warp, upstreamURL string) warp.Options {
 	// Arman's v1.0.24 contract defines an unset WARP MTU as 1280.
 	// Pass it explicitly so Aether behaves identically instead of relying
@@ -315,7 +371,7 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 	// Startup can include network probes and Aether readiness waits. Keep
 	// warpMu free so Disconnect and status readers remain responsive.
 	warpManager.SetNetworkAvailable(netstate.Connected())
-	if !warpManager.Running() {
+	if !warpManager.Running() || !warpManager.TunnelReady() {
 		startupCtx, finishStartup := d.beginWarpStartup(e, ctx)
 		defer finishStartup()
 		options := warpOptions(e.cfg.Warp, upstreamURL)
@@ -328,22 +384,29 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 		}
 		e.warpSNICandidates = append([]string(nil), options.SNICandidates...)
 		options.OnGatewayCheck = func(answered, silent []string) {
-				d.recordCurrentNetworkWarpGatewayCheck(answered, silent)
-				d.recordOperatorWarpGatewayCheck(options.OperatorKey, answered, silent)
-			}
+			d.recordCurrentNetworkWarpGatewayCheck(answered, silent)
+			d.recordOperatorWarpGatewayCheck(options.OperatorKey, answered, silent)
+		}
 		options.OnReady = func(way string, info warp.Info) {
 			d.rememberCurrentNetworkWarpSession(way, info, options.Way == "")
 			if options.OperatorKey != "" {
 				if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
 				d.rememberOperatorWarpSession(options.OperatorKey, way, info, options.Way == "")
 			}
+			d.warpReady(e)
 		}
 		d.stopWarpProvision()
-		if _, err := warpManager.Start(startupCtx, options); err != nil {
+		if _, err := warpManager.Start(startupCtx, options); err != nil && !errors.Is(err, warp.ErrAlreadyRunning) {
 			e.warpMu.Lock()
 			e.warpStartErr = err
 			e.warpMu.Unlock()
 			return fmt.Errorf("starting WARP engine: %w", err)
+		}
+		if err := waitForWarpManagerReady(startupCtx, warpManager); err != nil {
+			e.warpMu.Lock()
+			e.warpStartErr = err
+			e.warpMu.Unlock()
+			return fmt.Errorf("waiting for WARP engine readiness: %w", err)
 		}
 	}
 	e.warpMu.Lock()
@@ -358,6 +421,18 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 	return nil
 }
 
+
+func normalizeWarpPrewarmStartError(err error) error {
+	// Manager.Start serializes with the lifetime supervisor. During child
+	// teardown Running is cleared before the child pointer is released, so
+	// ErrAlreadyRunning can be returned while Running is briefly false.
+	// Treat it as an in-flight lifecycle transition and let waitWarpPrewarm
+	// require both Running and TunnelReady before routing traffic through it.
+	if errors.Is(err, warp.ErrAlreadyRunning) {
+		return nil
+	}
+	return err
+}
 
 // prewarmWarp starts Aether without making it the active route. The caller
 // can continue its direct connection attempt while Aether discovers a
@@ -423,9 +498,15 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 					if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
 					d.rememberOperatorWarpSession(options.OperatorKey, way, info, options.Way == "")
 				}
+				d.warpReady(e)
 			}
 			d.stopWarpProvision()
 			_, err = manager.Start(startCtx, options)
+			// Aether's lifetime supervisor may win the restart race after a
+			// health-triggered child kill. In that case our queued Start sees
+			// ErrAlreadyRunning even though the supervisor has restored (or is
+			// restoring) the child. Let waitWarpPrewarm verify TunnelReady.
+			err = normalizeWarpPrewarmStartError(err)
 		}
 		e.warpMu.Lock()
 		e.warpStartErr = err
@@ -451,6 +532,26 @@ const (
 // waitWarpPrewarm waits only after the direct route has failed. A successful
 // process start is not enough: Automatic must not route through an Aether
 // child whose MASQUE data tunnel is still down or being rebound to a network.
+func waitForWarpManagerReady(ctx context.Context, manager *warp.Manager) error {
+	if manager == nil {
+		return errors.New("WARP engine is unavailable")
+	}
+	readyCtx, cancel := context.WithTimeout(ctx, warpTunnelReadyWait)
+	defer cancel()
+	ticker := time.NewTicker(warpTunnelReadyPoll)
+	defer ticker.Stop()
+	for {
+		if manager.Running() && manager.TunnelReady() {
+			return nil
+		}
+		select {
+		case <-readyCtx.Done():
+			return fmt.Errorf("waiting for the WARP MASQUE tunnel to become ready: %w", readyCtx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
 func (d *Daemon) waitWarpPrewarm(ctx context.Context, e *proxyEngine, done <-chan struct{}) error {
 	if done == nil {
 		return errors.New("WARP prewarm was not started")
@@ -467,24 +568,7 @@ func (d *Daemon) waitWarpPrewarm(ctx context.Context, e *proxyEngine, done <-cha
 	if startErr != nil {
 		return startErr
 	}
-	if manager == nil {
-		return errors.New("WARP engine is unavailable after prewarm")
-	}
-
-	readyCtx, cancel := context.WithTimeout(ctx, warpTunnelReadyWait)
-	defer cancel()
-	ticker := time.NewTicker(warpTunnelReadyPoll)
-	defer ticker.Stop()
-	for {
-		if manager.Running() && manager.TunnelReady() {
-			return nil
-		}
-		select {
-		case <-readyCtx.Done():
-			return fmt.Errorf("waiting for the WARP MASQUE tunnel to become ready: %w", readyCtx.Err())
-		case <-ticker.C:
-		}
-	}
+	return waitForWarpManagerReady(ctx, manager)
 }
 
  

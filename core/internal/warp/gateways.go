@@ -14,8 +14,8 @@ const (
 
 // checkPreferredGateways verifies gateways saved for this network before
 // handing them to Aether. Successful handshakes are ordered by response time;
-// if none answer, Aether starts its own fresh scan instead of wasting time
-// retrying a stale list.
+// every valid gateway that does not answer within the bounded check is
+// returned as silent, including when none of the remembered gateways answer.
 func checkPreferredGateways(ctx context.Context, gateways []string, serverName string) (answered, silent []string) {
 	if len(gateways) == 0 || strings.TrimSpace(serverName) == "" {
 		return nil, nil
@@ -65,11 +65,11 @@ wait:
 			break wait
 		}
 	}
-	if len(answered) > 0 {
-		for _, address := range valid {
-			if !containsGateway(answered, address) {
-				silent = append(silent, address)
-			}
+	// Match Arman's NetworkMemory.Checked: misses are recorded even when
+	// every remembered gateway is silent, so stale endpoints age out.
+	for _, address := range valid {
+		if !containsGateway(answered, address) {
+			silent = append(silent, address)
 		}
 	}
 	return answered, silent
@@ -77,7 +77,9 @@ wait:
 
 func containsGateway(values []string, want string) bool {
 	for _, value := range values {
-		if value == want { return true }
+		if value == want {
+			return true
+		}
 	}
 	return false
 }

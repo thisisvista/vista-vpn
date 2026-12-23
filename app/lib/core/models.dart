@@ -245,6 +245,7 @@ class Traffic {
 abstract final class Failure {
   static const noNetwork = 'no_network';
   static const unreachable = 'unreachable';
+  static const warp = 'warp';
 
   /// As [unreachable], through the user's own proxy
   /// (network.upstream_proxy).
@@ -278,7 +279,9 @@ class TunState {
       serviceVersion = _str(j['service_version']),
       installed = _bool(j['installed']),
       programsSupported = _bool(j['programs_supported']),
-      refusedUdp = _str(j['refused_udp']);
+      refusedUdp = _str(j['refused_udp']),
+      upstreamProgram = _str(j['upstream_program']),
+      upstreamLoop = _str(j['upstream_loop']);
 
   /// off, starting, on, or error.
   final String state;
@@ -298,6 +301,12 @@ class TunState {
   /// The file name of the last program whose UDP (a call or a game) the
   /// running TUN refused, while it does not skip the VPN; "" for none.
   final String refusedUdp;
+
+  /// Local upstream executable automatically excluded from TUN, if found.
+  final String upstreamProgram;
+
+  /// Local upstream address that could not be excluded; an empty string means none.
+  final String upstreamLoop;
 
   bool get on => state == 'on';
   bool get starting => state == 'starting';
@@ -697,6 +706,7 @@ abstract final class SignInError {
   static const tooManyCodes = 'too_many_codes';
   static const timedOut = 'timed_out';
   static const network = 'network';
+  static const dns = 'dns';
   static const blocked = 'blocked';
   static const tokenBlocked = 'token_blocked';
 }

@@ -175,7 +175,9 @@ Future<({Release release, List<Announcement> announcements})?> _updateMetadata(
       );
       return release != null && release.downloads.isNotEmpty
           ? (
-              release: release,
+              release: release.withMirrors(
+                downloadMirrors(json['download_mirrors']),
+              ),
               announcements: parseAnnouncements(json['announcements']),
             )
           : null;

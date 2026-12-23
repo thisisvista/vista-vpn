@@ -212,7 +212,7 @@ func upstreamHandshakeWithSpares(ctx context.Context, proxyHost, name string, sh
 	if splitErr != nil {
 		return upstreamHandshakeDirect(ctx, proxyHost, name, shake, dialer)
 	}
-	if dialer != nil || resolver.UpstreamProxy() != "" {
+	if resolver.UpstreamProxy() != "" {
 		return upstreamHandshakeDirect(ctx, customEdgeAddress(proxyHost), name, shake, dialer)
 	}
 	spares := spareAddressesFor(host)
@@ -252,7 +252,10 @@ func upstreamHandshakeWithSpares(ctx context.Context, proxyHost, name string, sh
 		address := order[started]
 		started++
 		go func() {
-			conn, raw, err := upstreamHandshakeDirect(raceCtx, address, name, shake, nil)
+			// Use the same dynamic dialer for every candidate. In Direct mode
+			// it stays outside the VPN; after Automatic switches to WARP, the
+			// spare attempts follow that route instead of escaping it.
+			conn, raw, err := upstreamHandshakeDirect(raceCtx, address, name, shake, dialer)
 			done <- handshakeOutcome{address: address, conn: conn, raw: raw, err: err}
 		}()
 	}

@@ -111,8 +111,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "dataDir" -> result.success(CoreService.dataDir(this).absolutePath)
                 "startCore" -> {
-                    CoreService.startCore(this, on = false)
-                    result.success(null)
+                    result.success(CoreService.startCore(this, on = false))
                 }
                 "setOn" -> {
                     if (call.argument<Boolean>("on") != true) {
@@ -169,13 +168,21 @@ class MainActivity : FlutterActivity() {
                     inBackground(result) { appIcon(pkg) }
                 }
                 "appRouting" -> inBackground(result) {
-                    // Include is now a supported Tunnel Selected Apps mode;
-                    // do not reinterpret its saved selections as legacy bypasses.
+                    val mode = CoreService.appMode(this)
+                    // Reconcile regional suggestions when the user opens the
+                    // page; the core's own region list remains Vista's source.
+                    if (mode == CoreService.MODE_EXCLUDE && CoreService.suggest(this, force = true)) {
+                        CoreService.reconnect(this)
+                    }
+                    val bypass = CoreService.appSet(this, CoreService.BYPASS)
+                    val only = CoreService.appSet(this, CoreService.ONLY)
                     mapOf(
-                        "mode" to CoreService.appMode(this),
-                        "bypass" to CoreService.appSet(this, CoreService.BYPASS).toList(),
-                        "only" to CoreService.appSet(this, CoreService.ONLY).toList(),
+                        "mode" to mode,
+                        "bypass" to bypass.toList(),
+                        "only" to only.toList(),
                         "declined" to CoreService.appSet(this, CoreService.DECLINED).toList(),
+                        "region" to CoreService.regionAppList(),
+                        "missing" to ((bypass + only) - installedApps().mapNotNull { it["package"] as? String }.toSet()).toList(),
                     )
                 }
                 "setAppRouting" -> {
@@ -470,6 +477,16 @@ class MainActivity : FlutterActivity() {
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } ?: uri.lastPathSegment ?: ""
+
+    override fun onTrimMemory(level: Int) {
+        CrashReport.noteTrim("the app", level)
+        super.onTrimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        CrashReport.note("Android reports low memory in the app")
+        super.onLowMemory()
+    }
 
     override fun onDestroy() {
         // Off, nothing needs the core once the UI is gone.

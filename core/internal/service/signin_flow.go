@@ -15,6 +15,7 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/fxa"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
+	"github.com/thisisvista/vista-vpn/core/internal/resolver"
 )
 
 const (
@@ -170,6 +171,7 @@ const (
 	signInTooManyCodes    = "too_many_codes"        // the sign-in gave up after wrong codes
 	signInTimedOut        = "timed_out"             // nobody answered in time
 	signInNetwork         = "network"               // Mozilla could not be reached
+	signInDNS             = "dns"                   // configured DNS servers failed without system fallback
 	signInBlocked         = "blocked"               // Fastly's bot check refused the sign-in
 	signInTokenBlocked    = "token_blocked"         // Fastly refused the final direct token exchange
 )
@@ -441,7 +443,7 @@ func (s *signIn) verify(ctx context.Context, email string, resp *fxa.LoginRespon
 		switch {
 		case failure.code == signInBlocked:
 			problem = signInProblem{signInBlocked, "Mozilla's security check blocked code verification. Try again."}
-		case failure.code == signInNetwork:
+		case failure.code == signInNetwork, failure.code == signInDNS:
 			problem = failure
 		case failure.code == signInThrottled:
 			return err
@@ -473,6 +475,9 @@ func codeProblem(err error, totp bool) signInProblem {
 
 // signInFailure explains why a sign-in failed.
 func signInFailure(err error) signInProblem {
+	if errors.Is(err, resolver.ErrServersOnly) {
+		return signInProblem{signInDNS, "DNS did not answer. Turn on the system DNS in Settings, or reset the settings."}
+	}
 	switch fxa.Errno(err) {
 	case 102:
 		return signInProblem{signInNoAccount, "No Firefox Account exists for this email."}

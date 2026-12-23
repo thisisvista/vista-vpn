@@ -9,6 +9,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/accounts"
 	"github.com/thisisvista/vista-vpn/core/internal/config"
+	"github.com/thisisvista/vista-vpn/core/internal/guardian"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 )
 
@@ -93,6 +94,7 @@ func LoadConfig(paths DataPaths, forceVerbose bool) (config.Config, error) {
 	if created {
 		logx.Info("created default config path=%s", paths.Config)
 	}
+	guardian.LoadTokenRouteCache(filepath.Join(paths.Dir, "guardian-route.json"))
 	logx.Verbose.Store(cfg.Logging.Verbose || forceVerbose)
 	if err := configureDNS(cfg.DNS); err != nil {
 		return config.Config{}, fmt.Errorf("invalid dns.servers: %w", err)

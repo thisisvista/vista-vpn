@@ -153,10 +153,14 @@ jobs:
     # On release tags, PLATFORMS is required and selects exactly which
     # platform jobs run. Configure it under Settings > Secrets and variables
     # > Actions > Variables, e.g. "android" or "android,windows".
-    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (github.head_ref == 'fix/windows-iss-files-section' || github.head_ref == 'fix/windows-vista-branding')) || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/windows-iss-files-section' || github.ref == 'refs/heads/fix/windows-vista-branding'))) && (vars.PLATFORMS == '' || contains(vars.PLATFORMS, 'windows'))
+    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (github.head_ref == 'fix/windows-iss-files-section' || github.head_ref == 'fix/windows-vista-branding' || github.head_ref == 'port/arman-warp-engine-behavior')) || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/windows-iss-files-section' || github.ref == 'refs/heads/fix/windows-vista-branding' || github.ref == 'refs/heads/port/arman-warp-engine-behavior'))) && (vars.PLATFORMS == '' || contains(vars.PLATFORMS, 'windows'))
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Pinned WARP engine
+        uses: ./.github/actions/warp-engine
+        with:
+          platforms: windows-x86_64.zip=windows-x64
       - uses: actions/setup-go@v7
         with:
           go-version-file: core/go.mod
@@ -184,6 +188,12 @@ jobs:
           # it they take none.
           VISTA_VPN_SIGNING_KEY: ${{ secrets.VISTA_VPN_SIGNING_KEY }}
         run: ./scripts/build-windows.ps1
+      - name: Verify WARP engine payload
+        shell: pwsh
+        run: |
+          $v = '${{ needs.test.outputs.version }}'
+          $engine = "dist/Vista-VPN-$v/core/aether.exe"
+          if (-not (Test-Path $engine)) { throw "WARP engine missing from Windows package: $engine" }
       - name: Release names
         shell: pwsh
         run: |
@@ -340,7 +350,7 @@ jobs:
 
   linux:
     needs: test
-    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.head_ref == 'fix/windows-vista-branding') || (github.event_name == 'push' && github.ref == 'refs/heads/fix/windows-vista-branding')) && (vars.PLATFORMS == '' || contains(vars.PLATFORMS, 'linux'))
+    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (github.head_ref == 'fix/windows-vista-branding' || github.head_ref == 'port/arman-warp-engine-behavior')) || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/windows-vista-branding' || github.ref == 'refs/heads/port/arman-warp-engine-behavior'))) && (vars.PLATFORMS == '' || contains(vars.PLATFORMS, 'linux'))
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -363,7 +373,7 @@ jobs:
 
   linux-desktop:
     needs: test
-    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.head_ref == 'fix/windows-vista-branding') || (github.event_name == 'push' && github.ref == 'refs/heads/fix/windows-vista-branding')) && (vars.PLATFORMS == '' || contains(vars.PLATFORMS, 'linux'))
+    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (github.head_ref == 'fix/windows-vista-branding' || github.head_ref == 'port/arman-warp-engine-behavior')) || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/windows-vista-branding' || github.ref == 'refs/heads/port/arman-warp-engine-behavior'))) && (vars.PLATFORMS == '' || contains(vars.PLATFORMS, 'linux'))
     strategy:
       matrix:
         include:
@@ -393,6 +403,10 @@ jobs:
           git clone --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$HOME/flutter"
           echo "$HOME/flutter/bin" >> "$GITHUB_PATH"
           "$HOME/flutter/bin/flutter" --version
+      - name: Pinned WARP engine
+        uses: ./.github/actions/warp-engine
+        with:
+          platforms: ${{ matrix.arch == 'amd64' && 'linux-x86_64.tar.gz=linux-amd64' || 'linux-arm64.tar.gz=linux-arm64' }}
       - name: Build tools
         run: |
           sudo apt-get update -qq
@@ -428,10 +442,20 @@ jobs:
           # take only updates it signed; without it they take none.
           VISTA_VPN_SIGNING_KEY: ${{ secrets.VISTA_VPN_SIGNING_KEY }}
         run: bash scripts/build-linux.sh
+      - name: Verify Linux archives
+        run: |
+          stem="dist/Vista-VPN-${{ needs.test.outputs.version }}-Linux-${{ matrix.arch }}"
+          tar -tzf "$stem.tar.gz" | grep -Fx "vista-vpn/core/aether"
+          unzip -Z1 "$stem.zip" | grep -Fx "vista-vpn/core/aether"
+          tar -tzf "$stem.tar.gz" | sort > "$RUNNER_TEMP/tar-files"
+          unzip -Z1 "$stem.zip" | sort > "$RUNNER_TEMP/zip-files"
+          diff -u "$RUNNER_TEMP/tar-files" "$RUNNER_TEMP/zip-files"
       - name: Release name
         run: |
           mkdir out
-          mv "dist/Vista-VPN-${{ needs.test.outputs.version }}-Linux-${{ matrix.arch }}.tar.gz" "out/Vista-VPN-Linux-${{ matrix.arch }}.tar.gz"
+          stem="dist/Vista-VPN-${{ needs.test.outputs.version }}-Linux-${{ matrix.arch }}"
+          mv "$stem.tar.gz" "out/Vista-VPN-Linux-${{ matrix.arch }}.tar.gz"
+          mv "$stem.zip" "out/Vista-VPN-Linux-${{ matrix.arch }}.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: linux-desktop-${{ matrix.arch }}
@@ -440,10 +464,14 @@ jobs:
 
   macos:
     needs: test
-    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.head_ref == 'fix/windows-vista-branding') || (github.event_name == 'push' && github.ref == 'refs/heads/fix/windows-vista-branding')) && (vars.PLATFORMS == '' || contains(vars.PLATFORMS, 'macos'))
+    if: (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && (github.head_ref == 'fix/windows-vista-branding' || github.head_ref == 'port/arman-warp-engine-behavior')) || (github.event_name == 'push' && (github.ref == 'refs/heads/fix/windows-vista-branding' || github.ref == 'refs/heads/port/arman-warp-engine-behavior'))) && (vars.PLATFORMS == '' || contains(vars.PLATFORMS, 'macos'))
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Pinned WARP engine
+        uses: ./.github/actions/warp-engine
+        with:
+          platforms: macos-arm64.tar.gz=macos-arm64 macos-x86_64.tar.gz=macos-amd64
       - uses: actions/setup-go@v7
         with:
           go-version-file: core/go.mod
@@ -503,6 +531,10 @@ jobs:
           # take only updates it signed; without it they take none.
           VISTA_VPN_SIGNING_KEY: ${{ secrets.VISTA_VPN_SIGNING_KEY }}
         run: bash scripts/build-macos.sh
+      - name: Verify WARP engine payload
+        run: |
+          archive="dist/Vista-VPN-${{ needs.test.outputs.version }}-macOS.tar.gz"
+          tar -tzf "$archive" | grep -F "Vista VPN.app/Contents/MacOS/aether"
       # The app's own update, end to end: the app just built, in
       # /Applications, updates itself to a test release on loopback
       # (scripts/test-update-macos.sh). Not yet run on a Mac but here, so a

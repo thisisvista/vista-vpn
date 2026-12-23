@@ -5,9 +5,10 @@ import 'core_api.dart';
 /// The flags of Mozilla's locations, which the app carries in
 /// assets/flags; the core has the same ones.
 const bundledFlags = {
-  'ar', 'at', 'au', 'be', 'bg', 'br', 'ca', 'cl', 'co', 'de', 'dk', //
-  'es', 'fi', 'fr', 'gb', 'gh', 'ie', 'it', 'jp', 'kr', 'mx', 'my', //
-  'nl', 'no', 'nz', 'pe', 'ph', 'pt', 'se', 'sg', 'th', 'us', 'za', //
+  'ar', 'at', 'au', 'az', 'bd', 'be', 'bg', 'br', 'ca', 'cl', 'cn', //
+  'co', 'de', 'dk', 'es', 'fi', 'fr', 'gb', 'gh', 'hu', 'id', 'ie', //
+  'ir', 'it', 'jp', 'kr', 'mx', 'my', 'nl', 'no', 'nz', 'pe', 'ph', //
+  'pt', 'ru', 'sa', 'se', 'sg', 'th', 'tr', 'tw', 'us', 'vn', 'za', //
 };
 
 /// Flags the app does not carry (a location Mozilla added later), asked

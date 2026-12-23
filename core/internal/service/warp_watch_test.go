@@ -1,10 +1,89 @@
 package service
 
 import (
-	"errors"
 	"testing"
 	"time"
 )
+
+func TestUnreadyWarpRouteOverridesFreshHealthCache(t *testing.T) {
+	cases := []struct {
+		name string
+		present, running, ready, fresh bool
+		want bool
+	}{
+		{name: "ready and fresh", present: true, running: true, ready: true, fresh: true, want: false},
+		{name: "lost tunnel despite fresh result", present: true, running: true, ready: false, fresh: true, want: true},
+		{name: "stopped process despite fresh result", present: true, running: false, ready: false, fresh: true, want: true},
+		{name: "missing manager despite fresh result", present: false, running: false, ready: false, fresh: true, want: true},
+		{name: "ready but stale result", present: true, running: true, ready: true, fresh: false, want: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := warpPathCheckRequired(tc.present, tc.running, tc.ready, tc.fresh); got != tc.want {
+				t.Fatalf("check required = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUnreadyWarpRouteTriggersRecovery(t *testing.T) {
+	cases := []struct {
+		name string
+		present, running, ready bool
+		want bool
+	}{
+		{name: "missing manager", present: false, running: false, ready: false, want: true},
+		{name: "stopped manager", present: true, running: false, ready: false, want: true},
+		{name: "reconnecting tunnel", present: true, running: true, ready: false, want: true},
+		{name: "healthy tunnel", present: true, running: true, ready: true, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := warpTunnelNeedsRecovery(tc.present, tc.running, tc.ready); got != tc.want {
+				t.Fatalf("needs recovery = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestWarpRestartMustSucceedBeforeRebuildingRunningManager(t *testing.T) {
+	cases := []struct {
+		name string
+		present, running, restarted bool
+		want bool
+	}{
+		{name: "missing manager can be rebuilt", present: false, running: false, restarted: false, want: true},
+		{name: "stopped manager can be started again", present: true, running: false, restarted: false, want: true},
+		{name: "running manager restarted", present: true, running: true, restarted: true, want: true},
+		{name: "running manager failed to stop", present: true, running: true, restarted: false, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := warpRestartAllowsRebuild(tc.present, tc.running, tc.restarted); got != tc.want {
+				t.Fatalf("rebuild allowed = %t, want %t", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestPathWatchResetForNetworkChange(t *testing.T) {
+	now := time.Now()
+	w := pathWatch{
+		fails: []time.Time{now},
+		checking: true,
+		warpOK: now,
+		changed: now,
+	}
+	w.resetForNetworkChange()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.fails) != 0 || !w.warpOK.IsZero() || !w.changed.IsZero() {
+		t.Fatalf("network change must clear prior route health: fails=%v warpOK=%v changed=%v", w.fails, w.warpOK, w.changed)
+	}
+	if !w.checking {
+		t.Fatal("network change must leave the in-flight probe guard set until that probe exits")
+	}
+}
 
 func TestCloudflareTraceConfirmsWarp(t *testing.T) {
 	for _, body := range []string{
@@ -65,53 +144,20 @@ func TestDirectRecoveryHintDoesNotCrossOperators(t *testing.T) {
 	}
 }
 
-func TestWarpOnlyWatchDetectsLostTunnelAndUsesConsecutiveFailures(t *testing.T) {
-	if warpOnlyPathCheckEvery >= warpPathCheckEvery {
-		t.Fatalf("WARP-only check interval %s should be shorter than shared interval %s", warpOnlyPathCheckEvery, warpPathCheckEvery)
-	}
-	if warpOnlyPathCheckLimit >= warpPathCheckLimit {
-		t.Fatalf("WARP-only timeout %s should be bounded below shared timeout %s", warpOnlyPathCheckLimit, warpPathCheckLimit)
+func TestDirectPathFailureRequiresFreshHTTP2ProbeFailure(t *testing.T) {
+	original := directMozillaReaches
+	defer func() { directMozillaReaches = original }()
+
+	directMozillaReaches = func(string) bool { return true }
+	if directPathFailureConfirmed("mozilla.example:443") {
+		t.Fatal("a successful fresh HTTP/2 probe must not be classified as a Direct-path failure")
 	}
 
-	// Aether may remain alive while its MASQUE tunnel is not ready. That
-	// state must count as a failed health check even without an HTTP probe.
-	failures, restart := nextWarpOnlyHealthFailure(false, nil, 0)
-	if failures != 1 || restart {
-		t.Fatalf("first lost-tunnel check = (%d, %v), want (1, false)", failures, restart)
+	directMozillaReaches = func(string) bool { return false }
+	if !directPathFailureConfirmed("mozilla.example:443") {
+		t.Fatal("a failed fresh HTTP/2 probe must confirm the Direct path is unavailable")
 	}
-	failures, restart = nextWarpOnlyHealthFailure(false, nil, failures)
-	if failures != 2 || !restart {
-		t.Fatalf("second lost-tunnel check = (%d, %v), want (2, true)", failures, restart)
-	}
-
-	// A successful probe clears the consecutive-failure streak.
-	failures, restart = nextWarpOnlyHealthFailure(true, nil, 1)
-	if failures != 0 || restart {
-		t.Fatalf("healthy tunnel result = (%d, %v), want (0, false)", failures, restart)
-	}
-	failures, restart = nextWarpOnlyHealthFailure(true, errors.New("probe failed"), 0)
-	if failures != 1 || restart {
-		t.Fatalf("first failed probe = (%d, %v), want (1, false)", failures, restart)
-	}
-}
-
-
-func TestAutomaticWarpWatchCountsLostTunnelAsUnhealthy(t *testing.T) {
-	failures, restart := nextWarpPathHealthFailure(false, nil, 0, warpPathFailuresBeforeRestart)
-	if failures != 1 || restart {
-		t.Fatalf("first lost-tunnel check = (%d, %v), want (1, false)", failures, restart)
-	}
-	failures, restart = nextWarpPathHealthFailure(false, nil, failures, warpPathFailuresBeforeRestart)
-	if failures != 2 || restart {
-		t.Fatalf("second lost-tunnel check = (%d, %v), want (2, false)", failures, restart)
-	}
-	failures, restart = nextWarpPathHealthFailure(false, nil, failures, warpPathFailuresBeforeRestart)
-	if failures != 3 || !restart {
-		t.Fatalf("third lost-tunnel check = (%d, %v), want (3, true)", failures, restart)
-	}
-
-	failures, restart = nextWarpPathHealthFailure(true, nil, failures, warpPathFailuresBeforeRestart)
-	if failures != 0 || restart {
-		t.Fatalf("healthy tunnel result = (%d, %v), want (0, false)", failures, restart)
+	if directPathFailureConfirmed("") {
+		t.Fatal("an empty server address is inconclusive")
 	}
 }

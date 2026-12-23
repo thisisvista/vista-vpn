@@ -10,6 +10,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/accounts"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
@@ -151,7 +152,7 @@ func (d *Daemon) useController(e *proxyEngine, why wakeReason) (c *proxy.Control
 	d.mu.Unlock()
 	if err, wait := e.wakeWait(waitReason, time.Now()); err != nil {
 		at, _, _ := e.wakeFailure()
-		return nil, nil, fmt.Errorf("connecting to Mozilla failed %s ago; trying again in %s: %w", time.Since(at).Round(time.Second), wait.Round(time.Second), err)
+		return nil, nil, proxy.NotConnected(fmt.Errorf("connecting to Mozilla failed %s ago; trying again in %s: %w", time.Since(at).Round(time.Second), wait.Round(time.Second), err))
 	}
 	wake := func(e *proxyEngine) error { return d.wake(e, why) }
 	if d.wakeHook != nil {
@@ -203,6 +204,10 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		ctx = attempt.ctx
 	}
 	started := time.Now()
+	// A network transition can arrive while connectEngine/reconnectEngine is
+	// still building a controller. networkChange then sees no controller and
+	// cannot schedule recovery, so remember the generation for publication.
+	networkGeneration := d.networkChanges.Load()
 	first := !e.connected
 	server, _ := e.selection()
 	var controller *proxy.Controller
@@ -220,6 +225,24 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	}
 	if err != nil {
 		code := failureCode(err)
+		e.warpMu.Lock()
+		startErr, manager, startDone := e.warpStartErr, e.warpManager, e.warpStartDone
+		e.warpMu.Unlock()
+		startupComplete := false
+		if startDone != nil {
+			select {
+			case <-startDone:
+				startupComplete = true
+			default:
+			}
+		}
+		// Running() takes the manager mutex, which Start holds for its full
+		// readiness wait. Never call it on this error path: a slow Aether
+		// prewarm must not block Direct failure handling or the Connect deadline.
+		tunnelReady := manager != nil && manager.TunnelReady()
+		if warpStartupFailure(e.warpAttempted.Load(), code, startErr, manager != nil, startupComplete, tunnelReady) {
+			code = failureWarp
+		}
 		now := time.Now()
 		e.idle.mu.Lock()
 		e.idle.wakeFailures++
@@ -242,12 +265,16 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 			// The restarted engine reports the wait for an account.
 			d.RequestRestart()
 		}
-		return fmt.Errorf("connecting to Mozilla: %w", err)
+		return proxy.NotConnected(fmt.Errorf("connecting to Mozilla: %w", err))
 	}
 	if !d.runController(e, controller) {
 		return errProxyNotRunning
 	}
+	e.warpAttempted.Store(false)
 	d.markConnected(e, attempt)
+	if latest := d.networkChanges.Load(); latest != networkGeneration && netstate.Connected() {
+		d.scheduleNetworkReconnect(e, controller, latest)
+	}
 	if !first {
 		logx.Info("proxy woke up for a connection account=%s took=%s", logx.Email(d.pool.ActiveName()), time.Since(started).Round(time.Millisecond))
 		return nil
@@ -356,6 +383,9 @@ func (u *engineUpstream) OpenTunnel(authority string) (net.Conn, error) {
 
 func (u *engineUpstream) OpenTunnelForClient(authority, clientKey string) (net.Conn, error) {
 	c, release, err := u.d.useController(u.engine, wakeForClient)
+	if errors.Is(err, errProxyNotRunning) {
+		return nil, proxy.NotConnected(err)
+	}
 	if err != nil {
 		return nil, err
 	}

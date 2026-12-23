@@ -884,4 +884,55 @@ void main() {
       );
     },
   );
+
+  test('download mirrors are validated and retained in the install source', () {
+    expect(downloadMirrors(null), isNull);
+    expect(downloadMirrors([]), isEmpty);
+    expect(
+      downloadMirrors([
+        'https://mirror.example/',
+        'http://mirror.example/',
+        'https://mirror.example',
+        'https://mirror.example/?url=',
+        'https://user:pass@mirror.example/',
+        'https://mirror.example/#fragment',
+        42,
+      ]),
+      ['https://mirror.example/'],
+    );
+    final release = releaseFromJson({
+      ...record('https://downloads.example'),
+      'mirrors': ['https://mirror.example/'],
+    })!;
+    expect(release.toJson()['mirrors'], ['https://mirror.example/']);
+    expect(
+      release.installSource(os: 'windows')!['mirrors'],
+      ['https://mirror.example/'],
+    );
+    final cached = releaseFromJson(jsonDecode(jsonEncode(release.toJson())))!;
+    expect(cached.installSource(os: 'windows'), release.installSource(os: 'windows'));
+  });
+
+  test('top-level manifest mirrors reach the desktop updater', () async {
+    final assets = await fixture({'HEAD /download/archive-x64': (200, '')});
+    final server = await fixture({
+      'GET /updates.json': (
+        200,
+        jsonEncode({
+          'platforms': {'windows': record(assets)},
+          'download_mirrors': ['https://mirror.example/'],
+        }),
+      ),
+    });
+    final release = (await checkForUpdate(
+      server: server,
+      os: 'windows',
+      current: '1.0.0',
+    ))!;
+    expect(
+      release.installSource(os: 'windows')!['mirrors'],
+      ['https://mirror.example/'],
+    );
+  });
+
 }

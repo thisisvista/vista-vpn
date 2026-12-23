@@ -51,6 +51,10 @@ type TunStatus struct {
 	// RefusedUDPPath is its executable.
 	RefusedUDP     string `json:"refused_udp,omitempty"`
 	RefusedUDPPath string `json:"refused_udp_path,omitempty"`
+	// UpstreamProgram is the local upstream proxy process excluded from TUN.
+	UpstreamProgram string `json:"upstream_program,omitempty"`
+	// UpstreamLoop warns when the local upstream proxy could not be excluded.
+	UpstreamLoop string `json:"upstream_loop,omitempty"`
 }
 
 // tunProgramsSupported: TunStatus.ProgramsSupported.
@@ -232,6 +236,29 @@ func (d *Daemon) TunPrograms() []config.TunProgram {
 	return slices.Clone(d.config().Tun.Programs)
 }
 
+// TunUpstream returns the configured upstream proxy address while the TUN is wanted.
+func (d *Daemon) TunUpstream() string {
+	return d.config().Network.UpstreamProxyInUse()
+}
+
+// TunWarpBinary returns the active engine's Aether executable, if available.
+func (d *Daemon) TunWarpBinary() string {
+	engine := d.currentEngine()
+	if engine == nil { return "" }
+	engine.warpMu.Lock()
+	manager := engine.warpManager
+	engine.warpMu.Unlock()
+	if manager == nil { return "" }
+	return manager.Binary()
+}
+
+// NoteTunUpstream records whether the local upstream proxy was excluded.
+func (d *Daemon) NoteTunUpstream(program, loop string) {
+	d.tun.mu.Lock()
+	d.tun.upstreamProgram, d.tun.upstreamLoop = program, loop
+	d.tun.mu.Unlock()
+}
+
 // NoteRefusedUDP records the program (its file name, and its executable)
 // whose UDP (a call or a game) the TUN refused; the TUN service tells once
 // per program while it runs.
@@ -258,6 +285,7 @@ func (d *Daemon) tunStatus(cfg config.Config) *TunStatus {
 		s = *d.tun.status
 	}
 	refused, refusedPath := d.tun.refusedUDP, d.tun.refusedUDPPath
+	upstreamProgram, upstreamLoop := d.tun.upstreamProgram, d.tun.upstreamLoop
 	d.tun.mu.Unlock()
 	s.Installed = d.TunInstalled != nil && d.TunInstalled()
 	s.ProgramsSupported = tunProgramsSupported
@@ -268,6 +296,7 @@ func (d *Daemon) tunStatus(cfg config.Config) *TunStatus {
 	}) {
 		s.RefusedUDP, s.RefusedUDPPath = refused, refusedPath
 	}
+	if s.State == TunOn { s.UpstreamProgram, s.UpstreamLoop = upstreamProgram, upstreamLoop }
 	return &s
 }
 

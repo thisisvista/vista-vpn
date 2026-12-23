@@ -45,3 +45,25 @@ func TestRequestsIgnoreTheEnvironmentsProxy(t *testing.T) {
 	}
 	resp.Body.Close()
 }
+
+type renewalTunnelRoute struct{ http.RoundTripper }
+
+func (renewalTunnelRoute) AllowsRenewalTunnel() bool { return true }
+
+func TestRenewalTunnelAllowsOnlyApprovedCustomTransport(t *testing.T) {
+	previous := Transport()
+	t.Cleanup(func() { SetTransport(previous) })
+
+	SetTransport(&http.Transport{})
+	if allowsRenewalTunnel() {
+		t.Fatal("an unapproved custom transport was allowed")
+	}
+	SetTransport(renewalTunnelRoute{http.DefaultTransport})
+	if !allowsRenewalTunnel() {
+		t.Fatal("the configured API relay was not allowed")
+	}
+	SetTransport(nil)
+	if !allowsRenewalTunnel() {
+		t.Fatal("the default control-plane transport was not allowed")
+	}
+}

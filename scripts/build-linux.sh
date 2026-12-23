@@ -57,9 +57,33 @@ fi
 (cd "$root/core" && CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -tags with_gvisor -trimpath \
   -ldflags "$goflags" -o "$app/core/vista-vpn-tun" ./cmd/vista-vpn-tun)
 [ -z "$public" ] || (cd "$root/core" && go run ./tools/sign "$app/core/vista-vpn-tun")
+# The pinned WARP engine is a sidecar beside the core, not linked into it.
+engine="$root/third_party/aether/linux-$arch/aether"
+if [ -f "$engine" ]; then
+  install -m 0755 "$engine" "$app/core/aether"
+else
+  echo "No WARP engine at $engine; this build has no WARP" >&2
+fi
 install -m 0644 "$root/LICENSE" "$app/LICENSE"
 
 mkdir -p "$root/dist"
 out="$root/dist/Vista-VPN-$version-Linux-$arch.tar.gz"
 tar -czf "$out" -C "$stage" --owner=0 --group=0 vista-vpn
+zipout="${out%.tar.gz}.zip"
+python3 - "$stage" "$zipout" <<'PY'
+import os
+import sys
+import zipfile
+
+root, output = sys.argv[1:]
+with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+    for directory, subdirectories, files in os.walk(os.path.join(root, "vista-vpn")):
+        subdirectories.sort()
+        relative_directory = os.path.relpath(directory, root)
+        archive.writestr(relative_directory.rstrip("/") + "/", "")
+        for filename in sorted(files):
+            path = os.path.join(directory, filename)
+            archive.write(path, os.path.relpath(path, root))
+PY
 echo "Built $out ($(du -h "$out" | cut -f1))"
+echo "Built $zipout ($(du -h "$zipout" | cut -f1))"

@@ -243,6 +243,27 @@ func (m *Manager) Resume(id string) (resumed bool, err error) {
 	return true, m.activateLocked(id, acc)
 }
 
+// SettleActive makes the first ready account in priority order active
+// when there is none, or the current active account is no longer ready.
+// It does not contact Mozilla or change an account's usage state.
+func (m *Manager) SettleActive() (Account, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if acc, ok := m.accounts[m.active]; ok && acc.Status == StatusReady {
+		return Account{}, false, nil
+	}
+	for _, id := range m.order {
+		acc := m.accounts[id]
+		if acc.Status == StatusReady && acc.Reason == "" {
+			if err := m.activateLocked(id, acc); err != nil {
+				return Account{}, false, err
+			}
+			return *acc, true, nil
+		}
+	}
+	return Account{}, false, nil
+}
+
 func (m *Manager) activateLocked(id string, acc *Account) error {
 	if acc.Status != StatusReady || acc.Reason != "" || !acc.RetryAt.IsZero() {
 		acc.Status, acc.Reason, acc.RetryAt = StatusReady, "", time.Time{}

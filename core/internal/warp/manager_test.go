@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -59,6 +60,19 @@ func testManager(t *testing.T, probe func(context.Context, string) error) (*Mana
 	}
 	manager.probe = probe
 	return manager, child, func() []string { return args }, func() []string { return env }
+}
+
+func TestValidateOptionsRejectsInvalidSNIHost(t *testing.T) {
+	for _, sni := range []string{"chatgpt.com", "Chat.OpenAI.com", "a-b.example"} {
+		if err := validateOptions(Options{SNI: sni}); err != nil {
+			t.Errorf("valid SNI %q rejected: %v", sni, err)
+		}
+	}
+	for _, sni := range []string{"chatgpt", "-a.com", "a-.com", "a..com", "a.com."} {
+		if err := validateOptions(Options{SNI: sni}); err == nil {
+			t.Errorf("invalid SNI %q accepted", sni)
+		}
+	}
 }
 
 func TestStartUsesArmanTurboScanByDefault(t *testing.T) {
@@ -187,6 +201,55 @@ func TestSupervisorRestartsUnexpectedAetherExit(t *testing.T) {
 	}
 }
 
+func TestSupervisorRotatesAfterNoUsableGateway(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "aether")
+	if err := os.WriteFile(binary, []byte("test executable placeholder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager := New(binary, filepath.Join(dir, "private"))
+	// If the supervisor does not rotate immediately, this long delay keeps
+	// the test from passing by an ordinary crash restart.
+	manager.restartDelay = func(int) time.Duration { return time.Hour }
+	first := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	second := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	first.onStart = func() { manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345") }
+	secondStarted := make(chan struct{})
+	var secondEnv []string
+	var mu sync.Mutex
+	calls := 0
+	manager.startProcess = func(_ string, _ []string, env []string) process {
+		mu.Lock()
+		defer mu.Unlock()
+		calls++
+		if calls == 1 {
+			return first
+		}
+		secondEnv = append([]string(nil), env...)
+		return second
+	}
+	second.onStart = func() {
+		manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
+		close(secondStarted)
+	}
+	manager.probe = func(context.Context, string) error { return nil }
+	if _, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second}); err != nil {
+		t.Fatalf("initial Start: %v", err)
+	}
+	manager.noteAetherLine("no usable MASQUE gateway found")
+	select {
+	case <-secondStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("supervisor did not rotate to the next automatic method after no gateway answered")
+	}
+	if strings.Contains(strings.Join(secondEnv, "\n"), "AETHER_MASQUE_SNI=") {
+		t.Fatalf("second automatic method should be plain, but SNI override remains: %v", secondEnv)
+	}
+	if err := manager.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
 func TestRestartBackoffIsBounded(t *testing.T) {
 	want := []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, time.Minute, time.Minute}
 	for i, expected := range want {
@@ -218,6 +281,9 @@ func TestStartUsesHTTP2ForDirectAndConfiguredUpstream(t *testing.T) {
 			}
 			if found != (upstream != "") {
 				t.Fatalf("AETHER_UPSTREAM present=%v, want %v", found, upstream != "")
+			}
+			if !strings.Contains(strings.Join(env(), "\n"), "AETHER_MASQUE_MTU=1280") {
+				t.Fatal("default WARP MTU must match Arman's 1280-byte engine tuning")
 			}
 		})
 	}
@@ -354,7 +420,8 @@ func TestDialContextUsesOnlyRunningLoopbackSOCKS5(t *testing.T) {
 	defer listener.Close()
 
 	manager := New("/unused", "/unused")
-	manager.endpoint = listener.Addr().String()
+	manager.setEndpoint(listener.Addr().String())
+	manager.tunnelReady.Store(true)
 	serverErr := make(chan error, 1)
 	go func() {
 		conn, err := listener.Accept()
@@ -432,20 +499,73 @@ func TestDialContextFailsClosedWhenStoppedOrUDPRequested(t *testing.T) {
 	if _, err := manager.DialContext(context.Background(), "tcp", "mozilla.example:443"); !errors.Is(err, ErrNotRunning) {
 		t.Fatalf("stopped manager error = %v, want ErrNotRunning", err)
 	}
-	manager.endpoint = "127.0.0.1:1"
+	manager.setEndpoint("127.0.0.1:1")
 	if _, err := manager.DialContext(context.Background(), "udp", "mozilla.example:443"); err == nil {
 		t.Fatal("expected UDP to be rejected by the TCP-only WARP dialer")
 	}
 }
 
-func TestTunnelReadyRequiresCloudflareEdgeSignal(t *testing.T) {
+func TestDialContextRejectsKnownUnreadyTunnel(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	manager := New("/unused", "/unused")
+	manager.setEndpoint(listener.Addr().String())
+	if _, err := manager.DialContext(context.Background(), "tcp", "mozilla.example:443"); !errors.Is(err, ErrTunnelNotReady) {
+		t.Fatalf("DialContext error = %v, want ErrTunnelNotReady", err)
+	}
+	_ = listener.Close()
+}
+
+func TestWaitTunnelReadyBridgesBriefReconnect(t *testing.T) {
+	manager := New("/unused", "/unused")
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		manager.tunnelReady.Store(true)
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := manager.waitTunnelReady(ctx, 300*time.Millisecond); err != nil {
+		t.Fatalf("waitTunnelReady should bridge a brief reconnect: %v", err)
+	}
+}
+
+func TestWaitTunnelReadyFailsClosedAfterGracePeriod(t *testing.T) {
+	manager := New("/unused", "/unused")
+	started := time.Now()
+	err := manager.waitTunnelReady(context.Background(), 30*time.Millisecond)
+	if !errors.Is(err, ErrTunnelNotReady) {
+		t.Fatalf("waitTunnelReady error = %v, want ErrTunnelNotReady", err)
+	}
+	if elapsed := time.Since(started); elapsed > 250*time.Millisecond {
+		t.Fatalf("bounded readiness wait took too long: %s", elapsed)
+	}
+}
+
+func TestWaitTunnelReadyHonorsCallerCancellation(t *testing.T) {
+	manager := New("/unused", "/unused")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := manager.waitTunnelReady(ctx, time.Second); !errors.Is(err, context.Canceled) {
+		t.Fatalf("waitTunnelReady error = %v, want context.Canceled", err)
+	}
+}
+
+func TestTunnelReadyRequiresSOCKSListenerSignal(t *testing.T) {
 	manager := New("/unused", "/unused")
 	if manager.TunnelReady() {
 		t.Fatal("new manager must not report a ready tunnel")
 	}
+	manager.noteAetherLine("[+] using cloudflare edge 162.159.198.33:443")
+	if manager.TunnelReady() {
+		t.Fatal("selecting a Cloudflare gateway must not mark the MASQUE data path ready")
+	}
 	manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
 	if !manager.TunnelReady() {
-		t.Fatal("Aether tunnel-ready event should mark the tunnel ready")
+		t.Fatal("SOCKS listener after MASQUE setup should mark the tunnel ready")
 	}
 	manager.noteAetherLine("reconnecting")
 	if manager.TunnelReady() {
@@ -564,17 +684,22 @@ func TestWritePreferredGatewaysCreatesAetherLastConnectionFile(t *testing.T) {
 }
 
 
-func TestWriteEmptyPreferredGatewaysClearsPreviousNetwork(t *testing.T) {
+func TestWriteEmptyPreferredGatewaysPreservesAethersLastConnection(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "aether-masque-lastconn.toml")
-	if err := os.WriteFile(path, []byte("peer = \"162.159.192.2:2408\"\n"), 0600); err != nil {
+	original := "peer = \"162.159.192.2:2408\"\nprofile = \"profile-7\"\ncarrier = \"carrier-3\"\n"
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
 		t.Fatal(err)
 	}
 	if err := writePreferredGateways(dir, nil, "", ""); err != nil {
 		t.Fatalf("writePreferredGateways with empty history: %v", err)
 	}
-	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("previous network gateway file remains, stat err=%v", err)
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("Aether's last connection was removed: %v", err)
+	}
+	if string(got) != original {
+		t.Fatalf("Aether's last connection changed: got %q, want %q", got, original)
 	}
 }
 
@@ -669,8 +794,8 @@ func TestRestartForNetworkChangeRestartsSupervisedTunnel(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("supervisor applied crash backoff instead of restarting immediately after the network changed")
 	}
-	if manager.shortTunnelCuts != 2 {
-		t.Fatalf("network rebind counted as a short tunnel failure: cuts=%d, want 2", manager.shortTunnelCuts)
+	if manager.shortTunnelCuts != 0 {
+		t.Fatalf("network rebind must reset the old path's short-tunnel streak: cuts=%d, want 0", manager.shortTunnelCuts)
 	}
 	if !manager.Running() || !manager.TunnelReady() {
 		t.Fatal("replacement Aether process should be running and tunnel-ready")
@@ -684,5 +809,182 @@ func TestRestartForNetworkChangeRequiresActiveSupervisor(t *testing.T) {
 	manager := New("/unused", "/unused")
 	if manager.RestartForNetworkChange() {
 		t.Fatal("must not claim a restart when no supervisor owns a child")
+	}
+}
+
+
+// Three short-lived MASQUE tunnels trigger the same Auto-method rotation
+// signal as Arman's engine; a stable tunnel resets the consecutive count.
+func TestRepeatedShortTunnelEndsRequestMethodRotation(t *testing.T) {
+	manager := &Manager{shortTunnel: make(chan struct{}, 1)}
+	now := time.Now()
+	for i := 0; i < 3; i++ {
+		manager.eventMu.Lock()
+		manager.tunnelUpAt = now.Add(-30 * time.Second)
+		manager.eventMu.Unlock()
+		got := manager.noteTunnelEnded(now)
+		if got != (i == 2) {
+			t.Fatalf("short tunnel %d rotation=%t, want %t", i+1, got, i == 2)
+		}
+		now = now.Add(2 * time.Minute)
+	}
+	select {
+	case <-manager.shortTunnel:
+	default:
+		t.Fatal("third short tunnel did not notify the supervisor")
+	}
+}
+
+// A tunnel that lasted at least one minute clears the consecutive short-cut
+// streak, so occasional network changes do not rotate the method.
+func TestLongTunnelResetsShortTunnelStreak(t *testing.T) {
+	manager := &Manager{shortTunnel: make(chan struct{}, 1), shortTunnelEnds: 2}
+	now := time.Now()
+	manager.eventMu.Lock()
+	manager.tunnelUpAt = now.Add(-time.Minute)
+	manager.eventMu.Unlock()
+	if manager.noteTunnelEnded(now) {
+		t.Fatal("a long-lived tunnel must not trigger method rotation")
+	}
+	manager.eventMu.Lock()
+	got := manager.shortTunnelEnds
+	manager.eventMu.Unlock()
+	if got != 0 {
+		t.Fatalf("short tunnel streak=%d, want 0 after a stable tunnel", got)
+	}
+}
+
+
+// Stop must cancel a supervisor-driven Start while that Start holds m.mu
+// waiting for a replacement tunnel. Otherwise disconnect can block for the
+// full Aether startup deadline after an unexpected child exit.
+func TestStopCancelsSupervisorRestartDuringStartup(t *testing.T) {
+	dir := t.TempDir()
+	binary := filepath.Join(dir, "aether")
+	if err := os.WriteFile(binary, []byte("test executable placeholder"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	manager := New(binary, filepath.Join(dir, "private"))
+	manager.restartDelay = func(int) time.Duration { return time.Millisecond }
+
+	first := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	second := &fakeProcess{waiting: make(chan struct{}), exited: make(chan struct{})}
+	first.onStart = func() {
+		manager.noteAetherLine("[+] socks5 server listening on 127.0.0.1:12345")
+	}
+	var calls atomic.Int32
+	manager.startProcess = func(_ string, _, _ []string) process {
+		if calls.Add(1) == 1 {
+			return first
+		}
+		return second
+	}
+	var probes atomic.Int32
+	manager.probe = func(ctx context.Context, _ string) error {
+		if probes.Add(1) == 1 {
+			return nil
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	if _, err := manager.Start(context.Background(), Options{Way: "plain", StartupTimeout: 10 * time.Second}); err != nil {
+		t.Fatalf("initial Start: %v", err)
+	}
+	first.once.Do(func() { close(first.exited) })
+
+	select {
+	case <-second.waiting:
+	case <-time.After(2 * time.Second):
+		t.Fatal("supervisor did not begin its replacement Start")
+	}
+
+	done := make(chan error, 1)
+	go func() { done <- manager.Stop() }()
+	select {
+	case err := <-done:
+		if err != nil && !errors.Is(err, ErrNotRunning) {
+			t.Fatalf("Stop: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Stop waited for the replacement tunnel startup deadline instead of cancelling it")
+	}
+	if manager.Running() {
+		t.Fatal("manager should be stopped after cancelling replacement startup")
+	}
+}
+
+
+// A pending dial must not follow readiness from a replacement Aether process
+// back to the old loopback port captured before the reconnect.
+func TestEndpointIsCurrentRejectsReplacedLoopback(t *testing.T) {
+	manager := New("/unused", "/unused")
+	manager.setEndpoint("127.0.0.1:41001")
+	if !manager.endpointIsCurrent("127.0.0.1:41001") {
+		t.Fatal("active endpoint should match")
+	}
+
+	// Start holds mu while it waits for Aether readiness. Endpoint readers
+	// must not wait for that potentially 130-second operation.
+	manager.mu.Lock()
+	read := make(chan string, 1)
+	go func() { read <- manager.Endpoint() }()
+	select {
+	case got := <-read:
+		if got != "127.0.0.1:41001" {
+			manager.mu.Unlock()
+			t.Fatalf("endpoint while startup mutex is held = %q", got)
+		}
+	case <-time.After(250 * time.Millisecond):
+		manager.mu.Unlock()
+		t.Fatal("Endpoint blocked behind the startup mutex")
+	}
+
+	// DialContext must also honor its own deadline while Start owns mu.
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	dialDone := make(chan error, 1)
+	go func() {
+		_, err := manager.DialContext(ctx, "tcp", "mozilla.example:443")
+		dialDone <- err
+	}()
+	select {
+	case err := <-dialDone:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			manager.mu.Unlock()
+			t.Fatalf("DialContext error = %v, want caller deadline", err)
+		}
+	case <-time.After(250 * time.Millisecond):
+		manager.mu.Unlock()
+		t.Fatal("DialContext blocked behind the startup mutex instead of honoring its deadline")
+	}
+	manager.mu.Unlock()
+
+	manager.setEndpoint("127.0.0.1:41002")
+	if manager.endpointIsCurrent("127.0.0.1:41001") {
+		t.Fatal("a dial holding the previous endpoint must be rejected after replacement")
+	}
+	if !manager.endpointIsCurrent("127.0.0.1:41002") {
+		t.Fatal("the current endpoint should remain usable")
+	}
+}
+
+
+// Running is used by UI status and health checks while Start holds mu for
+// the complete readiness window. It must remain a non-blocking observation.
+func TestRunningDoesNotBlockBehindStartupMutex(t *testing.T) {
+	manager := New("/unused", "/unused")
+	manager.running.Store(true)
+	manager.mu.Lock()
+	result := make(chan bool, 1)
+	go func() { result <- manager.Running() }()
+	select {
+	case got := <-result:
+		manager.mu.Unlock()
+		if !got {
+			t.Fatal("Running should report the atomic child state")
+		}
+	case <-time.After(250 * time.Millisecond):
+		manager.mu.Unlock()
+		t.Fatal("Running blocked behind the startup mutex")
 	}
 }

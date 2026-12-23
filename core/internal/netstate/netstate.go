@@ -4,7 +4,14 @@
 // behind a captive portal, counts as connected.
 package netstate
 
-import "sync/atomic"
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"net"
+	"slices"
+	"strings"
+	"sync/atomic"
+)
 
 // reported is the state the host reported (Report): 0 none, 1 connected,
 // 2 not connected.
@@ -14,6 +21,7 @@ var reported atomic.Int32
 // Android apps may not read the route table, so the app reports what
 // Android's connectivity service says.
 func Report(connected bool) {
+	SetLabel("")
 	if connected {
 		reported.Store(1)
 	} else {
@@ -45,3 +53,65 @@ func Connected() bool {
 // noticed by comparing two readings; ok is false where it cannot be read
 // (macOS, Android). It sends nothing.
 func Current() (name string, ok bool) { return current() }
+
+
+// label is the opaque network operator key, when the service has identified it.
+var label atomic.Pointer[string]
+
+// SetLabel sets the current network's stable operator label. An empty value
+// clears it when the physical network changes.
+func SetLabel(value string) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		label.Store(nil)
+		return
+	}
+	label.Store(&value)
+}
+
+// Label returns the current network's operator label, if known.
+func Label() string {
+	if value := label.Load(); value != nil {
+		return *value
+	}
+	return ""
+}
+
+// RouteIdentity is a one-way identity for the current host route. It is empty
+// when the platform cannot read its network interfaces and default route.
+func RouteIdentity() string {
+	if ReportedDown() {
+		return ""
+	}
+	name, ok := Current()
+	if ok && strings.TrimSpace(name) != "" {
+		sum := sha256.Sum256([]byte(name))
+		return hex.EncodeToString(sum[:])
+	}
+	// Android and macOS may not expose a default route through Current().
+	// Fall back to the active interfaces' non-link-local addresses, while
+	// excluding VPN and loopback interfaces.
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return ""
+	}
+	var parts []string
+	for _, iface := range interfaces {
+		if iface.Flags&net.FlagUp == 0 || iface.Flags&(net.FlagLoopback|net.FlagPointToPoint) != 0 {
+			continue
+		}
+		addresses, _ := iface.Addrs()
+		for _, address := range addresses {
+			ip, _, parseErr := net.ParseCIDR(address.String())
+			if parseErr == nil && ip != nil && ip.IsGlobalUnicast() {
+				parts = append(parts, iface.Name+"="+ip.String())
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	slices.Sort(parts)
+	sum := sha256.Sum256([]byte(strings.Join(parts, ";")))
+	return hex.EncodeToString(sum[:])
+}

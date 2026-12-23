@@ -45,8 +45,21 @@ class AppSettings extends ChangeNotifier {
   /// for a day after.
   DateTime? lowQuotaDismissedAt;
 
-  /// The newer version whose notice the user closed; a later one shows.
+  /// The newer version whose notice the user closed, and when. Optional
+  /// notices are shown again after the snooze period; required notices always show.
   String dismissedUpdate = '';
+  DateTime? dismissedUpdateAt;
+
+  /// How long a dismissed optional update notice stays hidden.
+  static const updateNoticeSnooze = Duration(days: 3);
+
+  bool updateNoticeHidden(String version, bool mandatory, {DateTime? now}) {
+    final at = dismissedUpdateAt;
+    return !mandatory &&
+        version == dismissedUpdate &&
+        at != null &&
+        (now ?? DateTime.now()).difference(at) < updateNoticeSnooze;
+  }
 
   /// The last successful look for a newer version, and the newer version it
   /// found ("" for none) with its page, so the notice outlasts a restart.
@@ -66,6 +79,9 @@ class AppSettings extends ChangeNotifier {
   /// Starts the app in the tray when the user signs in to Windows; on
   /// unless the user turned it off.
   bool autostart = true;
+
+  /// Whether starting with the computer opens the window instead of the tray.
+  bool autostartShowsWindow = false;
 
   /// Connects by itself when started with the computer ([autostart]); off
   /// until the user turns it on. The core decides how (Daemon.AutoConnect).
@@ -202,6 +218,9 @@ class AppSettings extends ChangeNotifier {
             SignInMethod.values.asNameMap()[j['signin_method']] ??
             s.signInMethod;
         if (j['dismissed_update'] case final String v) s.dismissedUpdate = v;
+        if (j['dismissed_update_at'] case final String v) {
+          s.dismissedUpdateAt = DateTime.tryParse(v);
+        }
         if (j['update_version'] case final String v) s.updateVersion = v;
         if (j['update_url'] case final String v) s.updateUrl = v;
         if (j['update_details'] case final Map<String, Object?> v) {
@@ -222,12 +241,15 @@ class AppSettings extends ChangeNotifier {
           final String t => DateTime.tryParse(t),
           _ => null,
         };
-        s.updateCheckedBy = j['update_checked_by'] as String? ?? '';
+        if (j['update_checked_by'] case final String v) {
+          s.updateCheckedBy = v;
+        }
         s.lowQuotaDismissedAt = switch (j['low_quota_dismissed_at']) {
           final String t => DateTime.tryParse(t),
           _ => null,
         };
         s.autostart = j['autostart'] != false;
+        s.autostartShowsWindow = j['autostart_shows_window'] == true;
         s.autoConnect = j['auto_connect'] == true;
         s.udpNotice = j['udp_notice'] != false;
         if (j['hidden_connection_columns'] case final List<Object?> v) {
@@ -253,6 +275,7 @@ class AppSettings extends ChangeNotifier {
     bool? showAppRouting,
     DateTime? lowQuotaDismissedAt,
     String? dismissedUpdate,
+    DateTime? dismissedUpdateAt,
     DateTime? updateCheckedAt,
     String? updateCheckedBy,
     String? updateVersion,
@@ -262,6 +285,7 @@ class AppSettings extends ChangeNotifier {
     Map<String, int>? announcementSeen,
     Map<String, int>? announcementAcknowledged,
     bool? autostart,
+    bool? autostartShowsWindow,
     bool? autoConnect,
     bool? udpNotice,
     Set<String>? hiddenConnectionColumns,
@@ -270,11 +294,14 @@ class AppSettings extends ChangeNotifier {
         hiddenConnectionColumns ?? this.hiddenConnectionColumns;
     this.udpNotice = udpNotice ?? this.udpNotice;
     this.autostart = autostart ?? this.autostart;
+    this.autostartShowsWindow =
+        autostartShowsWindow ?? this.autostartShowsWindow;
     this.autoConnect = autoConnect ?? this.autoConnect;
     this.showPublicIp = showPublicIp ?? this.showPublicIp;
     this.showAppRouting = showAppRouting ?? this.showAppRouting;
     this.lowQuotaDismissedAt = lowQuotaDismissedAt ?? this.lowQuotaDismissedAt;
     this.dismissedUpdate = dismissedUpdate ?? this.dismissedUpdate;
+    this.dismissedUpdateAt = dismissedUpdateAt ?? this.dismissedUpdateAt;
     this.updateCheckedAt = updateCheckedAt ?? this.updateCheckedAt;
     this.updateCheckedBy = updateCheckedBy ?? this.updateCheckedBy;
     this.updateVersion = updateVersion ?? this.updateVersion;
@@ -309,6 +336,7 @@ class AppSettings extends ChangeNotifier {
           'show_app_routing': showAppRouting,
           'low_quota_dismissed_at': lowQuotaDismissedAt?.toIso8601String(),
           'dismissed_update': dismissedUpdate,
+          'dismissed_update_at': dismissedUpdateAt?.toIso8601String(),
           'update_checked_at': updateCheckedAt?.toIso8601String(),
           'update_checked_by': updateCheckedBy,
           'update_version': updateVersion,
@@ -318,6 +346,7 @@ class AppSettings extends ChangeNotifier {
           'announcement_seen': announcementSeen,
           'announcement_acknowledged': announcementAcknowledged,
           'autostart': autostart,
+          'autostart_shows_window': autostartShowsWindow,
           'auto_connect': autoConnect,
           'udp_notice': udpNotice,
           'hidden_connection_columns': hiddenConnectionColumns.toList(),

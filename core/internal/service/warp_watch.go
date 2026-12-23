@@ -15,6 +15,7 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/egress"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
+	"golang.org/x/net/http2"
 )
 
 const (
@@ -23,14 +24,8 @@ const (
 	pathActSpacing = 2 * time.Minute
 	warpCheckWait = 10 * time.Second
 	warpCheckFresh = time.Minute
-
-	warpPathCheckEvery = 30 * time.Second
 	warpPathCheckLimit = 8 * time.Second
-	warpPathFailuresBeforeRestart = 3
-	// WARP Only has no alternate route, so detect a lost Aether data plane sooner.
-	warpOnlyPathCheckEvery = 10 * time.Second
-	warpOnlyPathCheckLimit = 6 * time.Second
-	warpOnlyPathFailuresBeforeRestart = 2
+
 	directPathCheckEvery = 30 * time.Minute
 	directPathCheckLimit = 8 * time.Second
 )
@@ -44,6 +39,17 @@ type pathWatch struct {
 }
 
 // noteDirectFailure records one direct-path strike and reports when the threshold is reached.
+// resetForNetworkChange discards health evidence tied to the previous
+// physical route. Keep checking intact so an in-flight probe cannot overlap
+// a second one; its generation check will discard the stale result.
+func (w *pathWatch) resetForNetworkChange() {
+	w.mu.Lock()
+	w.fails = nil
+	w.warpOK = time.Time{}
+	w.changed = time.Time{}
+	w.mu.Unlock()
+}
+
 func (w *pathWatch) noteDirectFailure(now time.Time) bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -54,6 +60,26 @@ func (w *pathWatch) noteDirectFailure(now time.Time) bool {
 	w.fails, w.changed = nil, now
 	return true
 }
+// warpTunnelNeedsRecovery identifies a scoped WARP route that cannot carry
+// requests. A missing or stopped manager, or a live child without a ready
+// MASQUE tunnel, must trigger route recovery rather than merely suppressing
+// Mozilla server blame.
+func warpTunnelNeedsRecovery(managerPresent, managerRunning, tunnelReady bool) bool {
+	return !managerPresent || !managerRunning || !tunnelReady
+}
+
+func warpPathCheckRequired(managerPresent, managerRunning, tunnelReady, lastCheckFresh bool) bool {
+	return warpTunnelNeedsRecovery(managerPresent, managerRunning, tunnelReady) || !lastCheckFresh
+}
+
+// A running Aether process must be successfully stopped before its controller
+// is discarded. If the stop request fails, keep the current controller and
+// let a later request retry recovery instead of rebuilding onto the same
+// unhealthy process.
+func warpRestartAllowsRebuild(managerPresent, managerRunning, restartSucceeded bool) bool {
+	return !managerPresent || !managerRunning || restartSucceeded
+}
+
 // blameServer prevents server failover from penalizing Mozilla when the active network path failed.
 func (d *Daemon) blameServer(err error) bool {
 	engine := d.currentEngine()
@@ -63,14 +89,24 @@ func (d *Daemon) blameServer(err error) bool {
 	viaWarp := controller != nil && controller.UsesScopedUpstream()
 	if !viaWarp && mode == config.WarpModeAlways {
 		engine.warpMu.Lock(); manager := engine.warpManager; engine.warpMu.Unlock()
-		viaWarp = manager != nil && manager.Running() && manager.TunnelReady()
+		viaWarp = manager != nil && manager.TunnelReady()
 	}
 	if !viaWarp && (mode != config.WarpModeFallback || d.aetherBinaryPath == "") { return true }
 	now := time.Now()
 	w := &d.pathWatch
 	w.mu.Lock()
 	if viaWarp {
-		if now.Sub(w.warpOK) < warpCheckFresh { w.mu.Unlock(); return true }
+		engine.warpMu.Lock()
+		manager := engine.warpManager
+		engine.warpMu.Unlock()
+		managerPresent := manager != nil
+		managerRunning := managerPresent && manager.Running()
+		tunnelReady := managerPresent && manager.TunnelReady()
+		lastCheckFresh := now.Sub(w.warpOK) < warpCheckFresh
+		if !warpPathCheckRequired(managerPresent, managerRunning, tunnelReady, lastCheckFresh) {
+			w.mu.Unlock()
+			return true
+		}
 		if !w.checking && now.Sub(w.changed) >= pathActSpacing {
 			w.checking = true
 			go d.checkWarpPathForFailover(engine)
@@ -80,7 +116,15 @@ func (d *Daemon) blameServer(err error) bool {
 	}
 	w.mu.Unlock()
 	if !w.noteDirectFailure(now) { return true }
-	logx.Warn("Mozilla direct path failed %d times within %s; rebuilding before blaming its server", pathStrikes, pathWindow)
+	server, _ := engine.selection()
+	if !directPathFailureConfirmed(server.Addr) {
+		// Three failed tunnels can come from one dead HTTP/2 session while
+		// the physical Direct route is still usable. Confirm the route with
+		// a fresh HTTP/2 connection before dropping every active client tunnel.
+		logx.Warn("Mozilla upstream session failed repeatedly, but a fresh Direct HTTP/2 probe still succeeds; keeping Direct and treating this as a session/server failure")
+		return true
+	}
+	logx.Warn("Mozilla direct path failed %d times within %s and a fresh HTTP/2 probe failed; rebuilding through the fallback route", pathStrikes, pathWindow)
 	go d.rebuildAfterDirectPathStrikes(engine)
 	return false
 }
@@ -129,24 +173,95 @@ func (d *Daemon) rebuildAfterDirectPathStrikes(engine *proxyEngine) {
 func (d *Daemon) checkWarpPathForFailover(engine *proxyEngine) {
 	defer func() { d.pathWatch.mu.Lock(); d.pathWatch.checking = false; d.pathWatch.mu.Unlock() }()
 	if engine == nil || d.currentEngine() != engine { return }
-	engine.warpMu.Lock(); manager := engine.warpManager; engine.warpMu.Unlock()
-	if manager == nil || !manager.Running() || !manager.TunnelReady() { return }
+	networkChange := d.networkChanges.Load()
+	engine.warpMu.Lock()
+	manager := engine.warpManager
+	engine.warpMu.Unlock()
+	controller := engine.currentController()
+	if d.networkChanges.Load() != networkChange || controller == nil || !controller.UsesScopedUpstream() {
+		return
+	}
+	if d.networkChanges.Load() != networkChange {
+		return
+	}
+	if warpTunnelNeedsRecovery(manager != nil, manager != nil && manager.Running(), manager != nil && manager.TunnelReady()) {
+		d.pathWatch.mu.Lock()
+		d.pathWatch.changed = time.Now()
+		d.pathWatch.mu.Unlock()
+		logx.Warn("WARP tunnel is missing or not ready after a Mozilla request failure; rebuilding the scoped upstream route")
+		managerPresent := manager != nil
+		managerRunning := managerPresent && manager.Running()
+		restartSucceeded := false
+		if managerRunning {
+			restartSucceeded = manager.RestartAfterHealthFailure()
+		}
+		if !warpRestartAllowsRebuild(managerPresent, managerRunning, restartSucceeded) {
+			logx.Warn("WARP process could not be stopped for recovery; keeping the current controller and retrying on a later request")
+			return
+		}
+		go d.rebuildAfterWarpPathFailure(engine, controller)
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), warpCheckWait)
 	err := checkCloudflareWarpPath(ctx, manager)
 	cancel()
+	if d.networkChanges.Load() != networkChange || d.currentEngine() != engine || engine.currentController() != controller {
+		return
+	}
 	if err == nil {
-		d.pathWatch.mu.Lock(); d.pathWatch.warpOK = time.Now(); d.pathWatch.mu.Unlock()
+		d.pathWatch.mu.Lock()
+		if d.networkChanges.Load() != networkChange {
+			d.pathWatch.mu.Unlock()
+			return
+		}
+		d.pathWatch.warpOK = time.Now()
+		d.pathWatch.mu.Unlock()
 		logx.Info("WARP path check succeeded; Mozilla server failure can be evaluated normally")
 		return
 	}
-	d.pathWatch.mu.Lock(); d.pathWatch.changed = time.Now(); d.pathWatch.mu.Unlock()
-	logx.Warn("WARP path check failed; restarting WARP before rotating Mozilla servers: %s", logx.Err(err))
-	manager.RestartAfterHealthFailure()
+	d.pathWatch.mu.Lock()
+	if d.networkChanges.Load() != networkChange {
+		d.pathWatch.mu.Unlock()
+		return
+	}
+	d.pathWatch.changed = time.Now()
+	d.pathWatch.mu.Unlock()
+	logx.Warn("WARP path check failed; restarting WARP and rebuilding the upstream route: %s", logx.Err(err))
+	if manager.RestartAfterHealthFailure() {
+		go d.rebuildAfterWarpPathFailure(engine, controller)
+	}
 }
 
-// startWarpPathWatch starts one watcher for a fallback-mode engine. It checks
-// the actual Cloudflare data path through WARP and periodically checks whether
-// Mozilla is reachable directly again. It never changes ordinary latency tests.
+// rebuildAfterWarpPathFailure drops a controller that is still pinned to a
+// failed WARP SOCKS route. The next wake makes a fresh Direct/WARP decision,
+// rather than continuing to send every Mozilla request into a dead tunnel.
+func (d *Daemon) rebuildAfterWarpPathFailure(engine *proxyEngine, expected *proxy.Controller) {
+	if engine == nil || expected == nil || d.currentEngine() != engine ||
+		engine.currentController() != expected || !expected.UsesScopedUpstream() {
+		return
+	}
+	engine.idle.wakeMu.Lock()
+	dropped := engine.dropController(expected)
+	if dropped {
+		engine.connected = false
+		engine.wakeAgainNow()
+	}
+	engine.idle.wakeMu.Unlock()
+	if !dropped || d.currentEngine() != engine {
+		return
+	}
+	_, release, err := d.useController(engine, wakeForTest)
+	if err != nil {
+		logx.Warn("rebuilding after WARP path failure failed: %s", logx.Err(err))
+		return
+	}
+	release()
+	d.autoTest(engine, "WARP path failed; upstream route rebuilt")
+}
+
+// startWarpPathWatch starts the fallback-mode Direct recovery watcher.
+// WARP health is checked on real Mozilla request failures in blameServer;
+// this watcher only tests whether Direct has become usable again.
 func (d *Daemon) startWarpPathWatch(e *proxyEngine) {
 	if e == nil || e.cfg.Warp.Mode != "fallback" || !e.warpWatchStarted.CompareAndSwap(false, true) {
 		return
@@ -155,162 +270,59 @@ func (d *Daemon) startWarpPathWatch(e *proxyEngine) {
 }
 
 func (d *Daemon) watchWarpFallback(e *proxyEngine) {
-	warpTicker := time.NewTicker(warpPathCheckEvery)
+	// Arman v1.0.24 does not continuously probe a healthy WARP route.
+	// It checks WARP only after a Mozilla request fails (blameServer), so a
+	// transient Cloudflare trace timeout cannot independently restart Aether.
+	// Keep only the 30-minute Direct recovery probe while WARP carries traffic.
 	directTicker := time.NewTicker(directPathCheckEvery)
-	defer warpTicker.Stop()
 	defer directTicker.Stop()
 
-	warpFailures := 0
 	for {
 		select {
 		case <-d.stop:
 			return
-		case <-warpTicker.C:
 		case <-directTicker.C:
-			if d.currentEngine() != e {
-				return
-			}
-			controller := e.currentController()
-			if controller == nil || !controller.UsesScopedUpstream() {
-				continue
-			}
-			// A direct probe started on one physical network must never
-			// clear the WARP requirement learned on a different network.
-			// The callback may arrive while the TLS probe is in flight.
-			networkChange := d.networkChanges.Load()
-			server, _ := e.selection()
-			if server.Addr == "" || !directMozillaReaches(server.Addr) {
-				continue
-			}
-			if d.networkChanges.Load() != networkChange {
-				return
-			}
-			if d.currentEngine() != e || e.currentController() != controller {
-				return
-			}
-			e.warpMu.Lock()
-			manager := e.warpManager
-			e.warpMu.Unlock()
-			if manager == nil || !manager.Running() {
-				continue
-			}
-			// Match Arman's recovery policy: keep the current WARP session
-			// intact, clear the remembered WARP requirement, and mark the next
-			// connection as Direct-first with an immediate WARP prewarm.
-			d.forgetEngineNeedsWarp(e)
-			d.noteDirectWarpRecovery(e)
-			warpFailures = 0
-			logx.Info("Mozilla is reachable directly again; keeping WARP for this session and preparing immediate WARP prewarm on the next Direct-first connection")
-			continue
 		}
-
 		if d.currentEngine() != e {
 			return
 		}
 		controller := e.currentController()
 		if controller == nil || !controller.UsesScopedUpstream() {
-			warpFailures = 0
 			continue
 		}
-		e.warpMu.Lock()
-		manager := e.warpManager
-		e.warpMu.Unlock()
-		if manager == nil {
-			warpFailures = 0
+		// A direct probe started on one physical network must never
+		// clear the WARP requirement learned on a different network.
+		networkChange := d.networkChanges.Load()
+		server, _ := e.selection()
+		if server.Addr == "" || !directMozillaReaches(server.Addr) {
 			continue
 		}
-		ready := manager.Running() && manager.TunnelReady()
-		var healthErr error
-		if !ready {
-			healthErr = errors.New("Aether MASQUE tunnel is not ready")
-		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), warpPathCheckLimit)
-			healthErr = checkCloudflareWarpPath(ctx, manager)
-			cancel()
-		}
-		warpFailures, restart := nextWarpPathHealthFailure(ready, healthErr, warpFailures, warpPathFailuresBeforeRestart)
-		if healthErr == nil && ready {
+		if d.networkChanges.Load() != networkChange {
+			// The probe belonged to the previous physical network. Keep
+			// this engine's watcher alive for the next WARP session.
 			continue
-		}
-		logx.Warn("WARP data-path health check failed failures=%d/%d err=%s", warpFailures, warpPathFailuresBeforeRestart, logx.Err(healthErr))
-		if restart {
-			if manager.RestartAfterHealthFailure() {
-				logx.Warn("WARP data path stayed unhealthy; requested supervised Aether restart")
-			}
-			warpFailures = 0
-		}
-	}
-}
-
-// startWarpOnlyPathWatch checks WARP's real data path without attempting
-// a Direct recovery: WARP-only mode intentionally does not use Mozilla.
-func (d *Daemon) startWarpOnlyPathWatch(e *proxyEngine) {
-	if e == nil || !e.warpOnly || !e.warpWatchStarted.CompareAndSwap(false, true) {
-		return
-	}
-	go d.watchWarpOnlyPath(e)
-}
-
-func (d *Daemon) watchWarpOnlyPath(e *proxyEngine) {
-	ticker := time.NewTicker(warpOnlyPathCheckEvery)
-	defer ticker.Stop()
-	failures := 0
-	for {
-		select {
-		case <-d.stop:
-			return
-		case <-ticker.C:
 		}
 		if d.currentEngine() != e {
 			return
+		}
+		if e.currentController() != controller {
+			// Route recovery replaced the controller while the Direct probe
+			// was in flight. The next tick must inspect the new controller.
+			continue
 		}
 		e.warpMu.Lock()
 		manager := e.warpManager
 		e.warpMu.Unlock()
 		if manager == nil || !manager.Running() {
-			failures = 0
 			continue
 		}
-
-		// Aether clears TunnelReady as soon as its MASQUE tunnel drops. Do not
-		// skip this state: the child can remain alive while its data plane is
-		// stuck in an internal reconnect loop.
-		ready := manager.TunnelReady()
-		var healthErr error
-		if !ready {
-			healthErr = errors.New("Aether tunnel is not ready")
-		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), warpOnlyPathCheckLimit)
-			healthErr = checkCloudflareWarpPath(ctx, manager)
-			cancel()
-		}
-		failures, restart := nextWarpOnlyHealthFailure(ready, healthErr, failures)
-		if healthErr == nil && ready {
-			continue
-		}
-		logx.Warn("WARP-only data-path health check failed failures=%d/%d err=%s", failures, warpOnlyPathFailuresBeforeRestart, logx.Err(healthErr))
-		if restart {
-			if manager.RestartAfterHealthFailure() {
-				logx.Warn("WARP-only data path stayed unhealthy; requested supervised Aether restart")
-			}
-			failures = 0
-		}
+		// Match Arman's recovery policy: keep the current WARP session
+		// intact, clear the remembered WARP requirement, and mark the next
+		// connection as Direct-first with an immediate WARP prewarm.
+		d.forgetEngineNeedsWarp(e)
+		d.noteDirectWarpRecovery(e)
+		logx.Info("Mozilla is reachable directly again; keeping WARP for this session and preparing immediate WARP prewarm on the next Direct-first connection")
 	}
-}
-
-// nextWarpPathHealthFailure applies a consecutive-failure policy to the
-// WARP data path. A live child without a ready MASQUE tunnel is unhealthy.
-func nextWarpPathHealthFailure(ready bool, healthErr error, failures, threshold int) (int, bool) {
-	if ready && healthErr == nil {
-		return 0, false
-	}
-	failures++
-	return failures, failures >= threshold
-}
-
-// nextWarpOnlyHealthFailure uses the shorter WARP-only watchdog threshold.
-func nextWarpOnlyHealthFailure(ready bool, healthErr error, failures int) (int, bool) {
-	return nextWarpPathHealthFailure(ready, healthErr, failures, warpOnlyPathFailuresBeforeRestart)
 }
 
 // checkCloudflareWarpPath verifies that HTTPS traffic actually exits through
@@ -357,8 +369,16 @@ func cloudflareTraceConfirmsWarp(body string) bool {
 	return false
 }
 
-// directMozillaReaches performs a TLS handshake directly, outside both the
-// VPN and WARP. It is intentionally separate from location-latency testing.
+// directPathFailureConfirmed distinguishes a failed persistent upstream session
+// from a Direct route that cannot establish a fresh HTTP/2 connection. An empty
+// server address is inconclusive and must not trigger a disruptive WARP switch.
+func directPathFailureConfirmed(addr string) bool {
+	return strings.TrimSpace(addr) != "" && !directMozillaReaches(addr)
+}
+
+// directMozillaReaches checks a fresh HTTP/2 session directly, outside both
+// the VPN and WARP. A TLS handshake alone is insufficient: the failure being
+// investigated is an unanswered HTTP/2 PING on the long-lived Mozilla session.
 var directMozillaReaches = func(addr string) bool {
 	target, err := proxy.NormalizeURL(addr)
 	if err != nil {
@@ -372,5 +392,16 @@ var directMozillaReaches = func(addr string) bool {
 	}
 	defer raw.Close()
 	conn := tls.Client(raw, &tls.Config{ServerName: target.Hostname(), NextProtos: []string{"h2"}})
-	return conn.HandshakeContext(ctx) == nil
+	if err := conn.HandshakeContext(ctx); err != nil || conn.ConnectionState().NegotiatedProtocol != "h2" {
+		return false
+	}
+	transport := &http2.Transport{}
+	clientConn, err := transport.NewClientConn(conn)
+	if err != nil {
+		return false
+	}
+	defer clientConn.Close()
+	pingCtx, pingCancel := context.WithTimeout(ctx, directPathCheckLimit/2)
+	defer pingCancel()
+	return clientConn.Ping(pingCtx) == nil
 }

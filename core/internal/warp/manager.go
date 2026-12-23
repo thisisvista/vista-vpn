@@ -29,6 +29,7 @@ import (
 var (
 	ErrAlreadyRunning = errors.New("WARP engine is already running")
 	ErrNotRunning     = errors.New("WARP engine is not running")
+	ErrTunnelNotReady = errors.New("WARP MASQUE data path is not ready")
 )
 
 const (
@@ -156,7 +157,20 @@ type Info struct {
 
 // Manager owns at most one Aether child process.
 type Manager struct {
+	// startMu serializes Start calls. startCancelMu is deliberately separate
+	// from mu: Stop must cancel a supervisor-driven Start while that Start
+	// holds mu waiting for Aether's tunnel readiness.
+	startMu        sync.Mutex
+	startCancelMu  sync.Mutex
+	stopMu         sync.Mutex
+	startCancel    context.CancelFunc
+	stopRequested  bool
+
 	mu           sync.Mutex
+	// endpointMu keeps loopback endpoint reads independent of mu: Start holds
+	// mu while waiting for Aether readiness, but in-flight DialContext calls
+	// must still be able to observe the old/new endpoint and honor their context.
+	endpointMu   sync.RWMutex
 	infoMu       sync.Mutex
 	info         Info
 	binary       string
@@ -164,11 +178,15 @@ type Manager struct {
 	child        process
 	done         chan error
 	endpoint     string
+	running      atomic.Bool // avoids blocking status/health checks behind Start's readiness wait
 	tunnelReady  atomic.Bool
 	startProcess func(binary string, args, env []string) process
 	probe        func(context.Context, string) error
 	eventMu      sync.Mutex
 	noGateway    chan struct{}
+	shortTunnel  chan struct{}
+	tunnelUpAt   time.Time // guarded by eventMu
+	shortTunnelEnds int    // guarded by eventMu
 	supervisorCancel context.CancelFunc
 	supervisorDone chan struct{}
 	supervisorActive bool
@@ -197,6 +215,7 @@ func New(binary, dataDir string) *Manager {
 		cmd := exec.Command(binary, args...)
 		cmd.Dir = m.dataDir
 		cmd.Env = env
+		hideWindow(cmd)
 		output := &aetherOutputWriter{onLine: m.noteAetherLine}
 		cmd.Stdout = output
 		cmd.Stderr = output
@@ -209,6 +228,25 @@ func New(binary, dataDir string) *Manager {
 // Aether reports an established MASQUE tunnel and the local SOCKS5 endpoint
 // responds. The startup deadline covers the complete fallback sequence.
 func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
+	m.startMu.Lock()
+	defer m.startMu.Unlock()
+
+	startCtx, cancelStart := context.WithCancel(ctx)
+	m.startCancelMu.Lock()
+	if m.stopRequested {
+		m.startCancelMu.Unlock()
+		cancelStart()
+		return "", context.Canceled
+	}
+	m.startCancel = cancelStart
+	m.startCancelMu.Unlock()
+	defer func() {
+		cancelStart()
+		m.startCancelMu.Lock()
+		m.startCancel = nil
+		m.startCancelMu.Unlock()
+	}()
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -295,6 +333,10 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	}
 	if options.MTU != 0 {
 		env = append(env, fmt.Sprintf("AETHER_MASQUE_MTU=%d", options.MTU))
+	} else {
+		// Match Arman's engineTuning: 1280 is the safe default for mobile
+		// and PPPoE paths where a 1500-byte inner packet may be fragmented.
+		env = append(env, "AETHER_MASQUE_MTU=1280")
 	}
 	if transport == "h3" && options.Noize != "" {
 		env = append(env, "AETHER_NOIZE="+options.Noize)
@@ -304,7 +346,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 	if timeout <= 0 {
 		timeout = defaultStartupTimeout
 	}
-	startupCtx, startupCancel := context.WithTimeout(ctx, timeout)
+	startupCtx, startupCancel := context.WithTimeout(startCtx, timeout)
 	defer startupCancel()
 	ways := startupWays(options)
 	var lastErr error
@@ -356,8 +398,12 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 			logx.Warn("Aether: could not prepare remembered gateways: %s", logx.Err(err))
 		}
 		noGateway := make(chan struct{}, 1)
+		shortTunnel := make(chan struct{}, 1)
 		m.eventMu.Lock()
 		m.noGateway = noGateway
+		m.shortTunnel = shortTunnel
+		m.tunnelUpAt = time.Time{}
+		m.shortTunnelEnds = 0
 		m.eventMu.Unlock()
 		m.tunnelReady.Store(false)
 		// Disconnect may arrive during SNI or remembered-gateway preflight.
@@ -372,21 +418,26 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 			continue
 		}
 		done := make(chan error, 1)
-		m.child, m.done, m.endpoint = child, done, endpoint
+		m.child, m.done = child, done
+		m.setEndpoint(endpoint)
+		m.running.Store(true)
 		go func() {
 			waitErr := child.Wait()
 			// Publish process exit before taking m.mu: Start holds that mutex
 			// while waiting for startup failures to be reaped.
+			m.running.Store(false)
+			m.tunnelReady.Store(false)
 			done <- waitErr
 			close(done)
 			m.mu.Lock()
 			if m.child == child {
-				m.child, m.done, m.endpoint = nil, nil, ""
+				m.child, m.done = nil, nil
+				m.setEndpoint("")
 				m.tunnelReady.Store(false)
 			}
 			m.mu.Unlock()
 		}()
-		err = m.waitTunnelReady(startupCtx, endpoint, done, noGateway)
+		err = m.waitInitialTunnelReady(startupCtx, endpoint, done, noGateway)
 		if err == nil {
 			m.processStartedAt = time.Now()
 			m.activeWay = way
@@ -405,7 +456,8 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 		_ = child.Kill()
 		<-done
 		if m.child == child {
-			m.child, m.done, m.endpoint = nil, nil, ""
+			m.child, m.done = nil, nil
+			m.setEndpoint("")
 		}
 		m.tunnelReady.Store(false)
 		if startupCtx.Err() != nil {
@@ -427,6 +479,37 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 // Stop terminates the child and waits for it to exit. It is safe to call more
 // than once; a stopped engine returns ErrNotRunning.
 func (m *Manager) Stop() error {
+	m.stopMu.Lock()
+	defer m.stopMu.Unlock()
+
+	// Cancel startup before waiting for mu. Start holds mu while waiting for
+	// readiness, including when called by the lifetime supervisor; taking mu
+	// first would make Disconnect wait for the full startup deadline.
+	m.startCancelMu.Lock()
+	m.stopRequested = true
+	cancelStart := m.startCancel
+	m.startCancelMu.Unlock()
+	if cancelStart != nil {
+		cancelStart()
+	}
+	defer func() {
+		m.startCancelMu.Lock()
+		m.stopRequested = false
+		m.startCancelMu.Unlock()
+	}()
+
+	// Drain any Start already in flight or queued before stopping the child.
+	// New Start calls see stopRequested and return without spawning Aether.
+	m.startMu.Lock()
+	startLocked := true
+	unlockStart := func() {
+		if startLocked {
+			m.startMu.Unlock()
+			startLocked = false
+		}
+	}
+	defer unlockStart()
+
 	m.mu.Lock()
 	if m.supervisorCancel != nil {
 		m.supervisorCancel()
@@ -434,14 +517,16 @@ func (m *Manager) Stop() error {
 	supervisorDone := m.supervisorDone
 	child, done := m.child, m.done
 	if child == nil {
+		m.running.Store(false)
 		m.mu.Unlock()
+		unlockStart()
 		if supervisorDone != nil {
 			<-supervisorDone
 			return nil
 		}
 		return ErrNotRunning
 	}
-	m.endpoint = ""
+	m.setEndpoint("")
 	m.tunnelReady.Store(false)
 	m.mu.Unlock()
 
@@ -451,6 +536,7 @@ func (m *Manager) Stop() error {
 			// The child may have exited between the caller's state check
 			// and Kill. A completed Wait means there is nothing left to stop.
 		case <-time.After(2 * time.Second):
+			unlockStart()
 			return fmt.Errorf("stop WARP engine: %w", err)
 		}
 	} else {
@@ -458,10 +544,12 @@ func (m *Manager) Stop() error {
 	}
 	m.mu.Lock()
 	if m.child == child {
-		m.child, m.done, m.endpoint = nil, nil, ""
+		m.child, m.done = nil, nil
+		m.setEndpoint("")
 		m.tunnelReady.Store(false)
 	}
 	m.mu.Unlock()
+	unlockStart()
 	if supervisorDone != nil {
 		<-supervisorDone
 	}
@@ -501,13 +589,18 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		close(finished)
 	}()
 	attempt := 0
+	methodRotations := 0
 	for {
 		m.mu.Lock()
-		child, processDone, startedAt := m.child, m.done, m.processStartedAt
+		child, processDone, startedAt, activeWay := m.child, m.done, m.processStartedAt, m.activeWay
 		m.eventMu.Lock()
 		noGateway := m.noGateway
+		shortTunnel := m.shortTunnel
 		m.eventMu.Unlock()
 		m.mu.Unlock()
+		cutShort := false
+		noGatewayTriggered := false
+		networkWasAvailable := true
 
 		if child == nil || processDone == nil {
 			select {
@@ -521,6 +614,16 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 				return
 			case <-processDone:
 			case <-noGateway:
+				noGatewayTriggered = true
+				m.networkMu.Lock()
+				networkWasAvailable = m.networkAvailable
+				m.networkMu.Unlock()
+				_ = child.Kill()
+				<-processDone
+			case <-shortTunnel:
+				// Match Arman's cut-short policy: three tunnel losses soon
+				// after readiness end this Aether process so Auto can rotate.
+				cutShort = true
 				_ = child.Kill()
 				<-processDone
 			}
@@ -536,7 +639,10 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 		// Android deliberately replaces Aether when the underlying Network
 		// handle changes. That is not a tunnel failure: preserve the selected
 		// method and restart immediately instead of applying failure backoff.
-		networkRestart := m.networkRestarted.Swap(false)
+		// A no-gateway result during a known outage is not evidence that
+		// this method is wrong for the network. Match Arman's networkLost
+		// handling: retry the same method once connectivity returns.
+		networkRestart := m.networkRestarted.Swap(false) || (noGatewayTriggered && !networkWasAvailable)
 		if networkRestart {
 			select {
 			case <-m.networkChanged:
@@ -547,23 +653,65 @@ func (m *Manager) supervise(ctx context.Context, options Options, finished chan 
 			}
 		}
 		lifetime := time.Since(startedAt)
+		methodChanged := false
 		if networkRestart {
 			// The child was intentionally rebound to a new physical network.
+			// Short-tunnel, method-rotation, and crash-backoff history belongs
+			// to the old path; keep the chosen method but start a fresh cycle.
+			attempt = 0
+			methodRotations = 0
+			m.shortTunnelCuts = 0
 		} else if !startedAt.IsZero() && lifetime >= 5*time.Minute {
 			attempt = 0
+			methodRotations = 0
 			m.shortTunnelCuts = 0
+		} else if noGatewayTriggered && options.Way == "" {
+			// Arman advances to the next automatic method immediately when
+			// Aether reports that no gateway answered this method. Do not
+			// spend three process exits retrying the same unusable method.
+			if next := nextAutomaticWay(activeWay, options); next != "" {
+				options.PreferredWay = next
+				m.shortTunnelCuts = 0
+				methodRotations++
+				if methodRotations < len(startupWays(options)) {
+					methodChanged = true
+				} else {
+					methodRotations = 0
+					logx.Warn("Aether: all automatic methods had no usable gateway; restarting the method cycle with backoff")
+				}
+				logx.Warn("Aether: rotating automatic tunnel method after no usable gateway; next=%s", next)
+			}
+		} else if cutShort && options.Way == "" {
+			if next := nextAutomaticWay(activeWay, options); next != "" {
+				options.PreferredWay = next
+				m.shortTunnelCuts = 0
+				methodRotations++
+				// Give every automatic method one turn before applying backoff.
+				if methodRotations < len(startupWays(options)) {
+					methodChanged = true
+				} else {
+					methodRotations = 0
+					logx.Warn("Aether: all automatic methods had repeated short-lived tunnels; restarting the method cycle with backoff")
+				}
+				logx.Warn("Aether: rotating automatic tunnel method after repeated short-lived tunnels; next=%s", next)
+			}
 		} else if !startedAt.IsZero() && lifetime < time.Minute && options.Way == "" {
+			// Keep the process-exit fallback for unexpected early child exits.
 			m.shortTunnelCuts++
 			if m.shortTunnelCuts >= 3 {
-				if next := nextAutomaticWay(m.activeWay, options); next != "" {
+				if next := nextAutomaticWay(activeWay, options); next != "" {
 					options.PreferredWay = next
-					logx.Warn("Aether: rotating automatic tunnel method after three short-lived connections; next=%s", next)
+					logx.Warn("Aether: rotating automatic tunnel method after three short-lived process exits; next=%s", next)
 				}
 				m.shortTunnelCuts = 0
 			}
 		}
 		if networkRestart {
 			// Skip the ordinary crash backoff for a physical-network change.
+		} else if methodChanged {
+			// Match Arman's immediate method rotation and reset its restart
+			// backoff so the next method gets a fresh first attempt.
+			attempt = -1
 		} else {
 			delay := m.restartDelay
 			if delay == nil {
@@ -633,18 +781,20 @@ func (m *Manager) waitForNetwork(ctx context.Context) bool {
 	}
 }
 
+// Binary returns the executable owned by this manager. The desktop TUN excludes
+// this process so its own gateway connections cannot loop back into the VPN.
+func (m *Manager) Binary() string { return m.binary }
+
 // Endpoint returns the active loopback SOCKS5 address, or empty when stopped.
 func (m *Manager) Endpoint() string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.endpoint
+	return m.currentEndpoint()
 }
 
 // Running reports whether the child process is still owned by the manager.
 func (m *Manager) Running() bool {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.child != nil
+	// Start holds m.mu while waiting for the MASQUE/SOCKS readiness sequence.
+	// Status and health checks must remain non-blocking during that window.
+	return m.running.Load()
 }
 
 // Info returns the latest gateway and WARP exit details reported by Aether.
@@ -722,12 +872,17 @@ func (m *Manager) noteAetherLine(line string) {
 	}
 	m.infoMu.Unlock()
 	switch {
-	case strings.Contains(lower, "socks5 server listening"),
-		strings.Contains(lower, "using cloudflare edge"):
-		// Upstream Aether emits its SOCKS listener-ready event only after
-		// its MASQUE tunnel has been established. A successful local SOCKS5
-		// greeting alone is not enough to set this state.
+	case strings.Contains(lower, "socks5 server listening"):
+		// Match Arman's lifetime measurement: the one-minute clock starts
+		// when Aether has exposed its local SOCKS endpoint after tunnel setup.
 		m.tunnelReady.Store(true)
+		m.eventMu.Lock()
+		m.tunnelUpAt = time.Now()
+		m.eventMu.Unlock()
+	case strings.Contains(lower, "using cloudflare edge"):
+		// This only identifies the selected gateway. Aether emits it before
+		// TLS, Connect-IP, and end-to-end data-plane validation; it is not a
+		// readiness signal. Wait for the SOCKS listener event below.
 	case strings.Contains(lower, "no usable masque gateway"):
 		m.tunnelReady.Store(false)
 		m.eventMu.Lock()
@@ -739,9 +894,62 @@ func (m *Manager) noteAetherLine(line string) {
 			default:
 			}
 		}
-	case strings.Contains(lower, "tunnel ended"),
-		strings.Contains(lower, "reconnecting"):
+	case strings.Contains(lower, "tunnel ended"):
 		m.tunnelReady.Store(false)
+		m.noteTunnelEnded(time.Now())
+	case strings.Contains(lower, "reconnecting"):
+		m.tunnelReady.Store(false)
+	}
+}
+
+// noteTunnelEnded mirrors Arman's cut-short rule: a tunnel ending within one
+// minute of readiness (or before readiness) counts; three consecutive short
+// endings ask the lifetime supervisor to rotate the automatic method.
+func (m *Manager) noteTunnelEnded(now time.Time) bool {
+	m.eventMu.Lock()
+	defer m.eventMu.Unlock()
+	if m.tunnelUpAt.IsZero() || now.Sub(m.tunnelUpAt) < time.Minute {
+		m.shortTunnelEnds++
+	} else {
+		m.shortTunnelEnds = 0
+	}
+	m.tunnelUpAt = time.Time{}
+	if m.shortTunnelEnds < 3 {
+		return false
+	}
+	m.shortTunnelEnds = 0
+	if m.shortTunnel != nil {
+		select {
+		case m.shortTunnel <- struct{}{}:
+		default:
+		}
+	}
+	return true
+}
+
+// waitTunnelReady gives an already-running Aether process a short chance
+// to restore its MASQUE data path after a keepalive-triggered reconnect.
+// The wait is cancellable and bounded; callers still fail closed if readiness
+// does not return within the grace period.
+func (m *Manager) waitTunnelReady(ctx context.Context, hold time.Duration) error {
+	if m.TunnelReady() {
+		return nil
+	}
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	timer := time.NewTimer(hold)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return ErrTunnelNotReady
+		case <-ticker.C:
+			if m.TunnelReady() {
+				return nil
+			}
+		}
 	}
 }
 
@@ -752,10 +960,22 @@ func (m *Manager) DialContext(ctx context.Context, network, address string) (net
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
 		return nil, fmt.Errorf("WARP SOCKS5 route supports TCP only, not %s", network)
 	}
-	m.mu.Lock()
-	endpoint := m.endpoint
-	m.mu.Unlock()
+	endpoint := m.currentEndpoint()
 	if endpoint == "" {
+		return nil, ErrNotRunning
+	}
+	// Arman's WARP dialer gives a reconnecting tunnel a bounded grace
+	// period before opening the SOCKS request. This bridges brief MASQUE
+	// keepalive/reconnect gaps instead of failing every in-flight request
+	// immediately. Unlike Arman's final best-effort dial, keep Vista fail
+	// closed if the data path is still not ready after the grace period.
+	if err := m.waitTunnelReady(ctx, 10*time.Second); err != nil {
+		return nil, err
+	}
+	// Stop/restart can replace the loopback endpoint while this caller waits
+	// for a reconnect. Do not dial a stale port just because the new tunnel
+	// became ready in the meantime.
+	if !m.endpointIsCurrent(endpoint) {
 		return nil, ErrNotRunning
 	}
 	dialer, err := xproxy.SOCKS5("tcp", endpoint, nil, xproxy.Direct)
@@ -766,7 +986,40 @@ func (m *Manager) DialContext(ctx context.Context, network, address string) (net
 	if !ok {
 		return nil, errors.New("WARP SOCKS5 dialer does not support context cancellation")
 	}
-	return contextDialer.DialContext(ctx, "tcp", address)
+	conn, err := contextDialer.DialContext(ctx, "tcp", address)
+	if err != nil {
+		return nil, err
+	}
+	// The tunnel can drop while the local SOCKS5 handshake is in flight.
+	// Never hand a newly opened upstream connection to callers after Aether
+	// has already announced that its MASQUE path is reconnecting.
+	if !m.endpointIsCurrent(endpoint) {
+		_ = conn.Close()
+		return nil, ErrNotRunning
+	}
+	if !m.TunnelReady() {
+		_ = conn.Close()
+		return nil, ErrTunnelNotReady
+	}
+	return conn, nil
+}
+
+// endpointIsCurrent prevents a DialContext call that waited through a
+// reconnect from using the previous process's loopback SOCKS address.
+func (m *Manager) setEndpoint(endpoint string) {
+	m.endpointMu.Lock()
+	m.endpoint = endpoint
+	m.endpointMu.Unlock()
+}
+
+func (m *Manager) currentEndpoint() string {
+	m.endpointMu.RLock()
+	defer m.endpointMu.RUnlock()
+	return m.endpoint
+}
+
+func (m *Manager) endpointIsCurrent(endpoint string) bool {
+	return endpoint != "" && m.currentEndpoint() == endpoint
 }
 
 func (m *Manager) validate() error {
@@ -837,7 +1090,7 @@ func probeSOCKS5(ctx context.Context, endpoint string) error {
 	return nil
 }
 
-func (m *Manager) waitTunnelReady(ctx context.Context, endpoint string, done <-chan error, noGateway <-chan struct{}) error {
+func (m *Manager) waitInitialTunnelReady(ctx context.Context, endpoint string, done <-chan error, noGateway <-chan struct{}) error {
 	ticker := time.NewTicker(readinessInterval)
 	defer ticker.Stop()
 	for {
@@ -979,9 +1232,27 @@ func fingerprintEnvironment(name string) []string {
 
 // validateOptions rejects unsupported manual Aether settings before the child
 // process is started. Config validation applies the same bounds to saved data.
+func validSNIHost(s string) bool {
+	if len(s) > 253 || !strings.Contains(s, ".") {
+		return false
+	}
+	for _, label := range strings.Split(s, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
+				r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func validateOptions(o Options) error {
-	if o.SNI != "" && (len(o.SNI) > 253 || strings.ContainsAny(o.SNI, " /\\:\t\r\n\x00")) {
-		return errors.New("WARP SNI must be a DNS name without a scheme or port")
+	if o.SNI != "" && !validSNIHost(o.SNI) {
+		return errors.New("WARP SNI must be a DNS host name such as chatgpt.com")
 	}
 	switch o.IP {
 	case "", "v4", "v6", "both":
@@ -1076,11 +1347,10 @@ func writePreferredGateways(dir string, gateways []string, profile, carrier stri
 		}
 	}
 	if len(valid) == 0 {
-		err := os.Remove(filepath.Join(dir, "aether-masque-lastconn.toml"))
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
+		// Match Arman's NetworkStart: when this operator has no remembered
+		// gateways, leave Aether's own last successful gateway/profile intact.
+		// Aether will try it first and scan afresh if it no longer works.
+		return nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "peer = %q\n", valid[0])

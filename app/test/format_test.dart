@@ -4,6 +4,12 @@ import 'package:vista_vpn/l10n/app_localizations.dart';
 import 'package:vista_vpn/ui/format.dart';
 
 void main() {
+  test('folds Persian and Arabic search text consistently', () {
+    expect(foldForSearch('كتاب'), foldForSearch('کتاب'));
+    expect(foldForSearch('اتصال‌خودکار'), 'اتصال خودکار');
+    expect(foldForSearch('  WARP  '), 'warp');
+  });
+
   test('converts Gregorian dates to Jalali', () {
     expect(toJalali(DateTime(2026, 10, 14)), (year: 1405, month: 7, day: 22));
     expect(toJalali(DateTime(2026, 3, 21)), (year: 1405, month: 1, day: 1));

@@ -8,6 +8,7 @@
 # app\android\app\build.gradle.kts, a JDK (JAVA_HOME, else Android
 # Studio's), and gomobile and gobind at the x/mobile commit given in
 # core\doc\DEVELOPMENT.md.
+param([switch]$Diagnostic)
 $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -15,6 +16,7 @@ $match = Select-String -Path "$root\app\pubspec.yaml" -Pattern '^version:\s*(\d+
 if (-not $match) { throw 'No version in app\pubspec.yaml' }
 $version = $match.Matches[0].Groups[1].Value
 $out = "$root\dist\Vista-VPN-$version-android"
+if ($Diagnostic) { $out += "-diagnostic" }
 
 if (-not $env:ANDROID_HOME) { $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk" }
 $ndk = (Select-String -Path "$root\app\android\app\build.gradle.kts" -Pattern 'ndkVersion\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
@@ -33,6 +35,7 @@ if (-not $env:GOTOOLCHAIN) {
 }
 
 $ldflags = "-s -w -X github.com/thisisvista/vista-vpn/core/internal/version.Current=$version"
+if ($Diagnostic) { $ldflags += " -X github.com/thisisvista/vista-vpn/core/mobile.diagnostic=1" }
 
 Push-Location "$root\core"
 try {

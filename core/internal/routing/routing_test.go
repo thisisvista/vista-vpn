@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -159,10 +160,20 @@ func TestRouterResolvesNamesWhenAsked(t *testing.T) {
 
 func TestRouterRejectsBadRulesAndTags(t *testing.T) {
 	dir := writeLists(t)
-	for _, rules := range [][]string{{"geosite:missing"}, {"geoip:zz"}, {"regexp:("}, {"what is this"}} {
+	for _, rules := range [][]string{{"regexp:("}, {"what is this"}} {
 		if _, err := New(Config{Dir: dir, Direct: rules}); err == nil {
 			t.Errorf("%v: expected an error", rules)
 		}
+	}
+	r, err := New(Config{Dir: dir, Direct: []string{"geosite:missing", "geoip:zz", "domain:works.example"}})
+	if err != nil {
+		t.Fatalf("missing optional tags must not disable routing: %v", err)
+	}
+	if !slices.Equal(r.MissingTags, []string{"geosite:missing", "geoip:zz"}) {
+		t.Fatalf("missing tags %v", r.MissingTags)
+	}
+	if got := r.Decide(context.Background(), "sub.works.example", nil); got != Direct {
+		t.Fatalf("remaining rules stopped working: %s", got)
 	}
 	if _, err := New(Config{Dir: t.TempDir(), Direct: []string{"geosite:all"}}); err == nil {
 		t.Error("a missing file is an error")
@@ -226,6 +237,22 @@ func TestDownloadKeepsOldListOnFailure(t *testing.T) {
 
 // Each region has its usual list set: Loyalsoldier's for China,
 // Chocolate4U's for the others (Iran's rules need its geosite:ir).
+func TestSourceMissingRegions(t *testing.T) {
+	var loyalsoldier, chocolate *Source
+	for i := range Sources {
+		switch Sources[i].ID {
+		case "loyalsoldier": loyalsoldier = &Sources[i]
+		case "chocolate4u": chocolate = &Sources[i]
+		}
+	}
+	if loyalsoldier == nil || !slices.Contains(loyalsoldier.MissingRegions, RegionIran) {
+		t.Fatal("Loyalsoldier must identify Iran as an incomplete region")
+	}
+	if chocolate == nil || slices.Contains(chocolate.MissingRegions, RegionIran) {
+		t.Fatal("Chocolate4U should include Iran")
+	}
+}
+
 func TestRegionSources(t *testing.T) {
 	for region, want := range map[string]string{RegionIran: "chocolate4u", RegionChina: "loyalsoldier", RegionRussia: "chocolate4u", RegionTurkey: "chocolate4u", NoRegion: "chocolate4u"} {
 		if got := RegionSource(region).ID; got != want {
@@ -361,8 +388,8 @@ func TestExtRulesReadAnotherGeoSiteFile(t *testing.T) {
 	if len(r.Missing) != 0 || r.Decide(context.Background(), "app.bank.test", nil) != Direct {
 		t.Fatalf("ext rule not applied: missing %v", r.Missing)
 	}
-	if _, err := New(Config{Dir: dir, Direct: []string{"ext:iran.dat:nope"}}); err == nil {
-		t.Fatal("a tag the file lacks is an error")
+	if r, err := New(Config{Dir: dir, Direct: []string{"ext:iran.dat:nope"}}); err != nil || !slices.Equal(r.MissingTags, []string{"ext:iran.dat:nope"}) {
+		t.Fatalf("a tag the file lacks is reported and left out: %v %v", err, r)
 	}
 	for _, bad := range []string{"ext:iran.dat", "ext:../x.dat:ir", "ext:list.txt:ir"} {
 		if err := Validate([]string{bad}); err == nil {

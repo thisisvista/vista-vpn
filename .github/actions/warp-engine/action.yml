@@ -1,0 +1,70 @@
+# Puts the pinned WARP engine beside each desktop core. Archives are
+# checked against their SHA-256 before extraction so a changed upstream
+# release cannot silently enter a Vista build.
+name: Pinned WARP engine
+description: Downloads and verifies Aether binaries for desktop platforms.
+
+inputs:
+  platforms:
+    description: Space-separated archive=directory pairs under third_party/aether.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PLATFORMS: ${{ inputs.platforms }}
+        RELEASE: https://github.com/arman-org/Aether/releases/download/arman-v2.4.0-1
+      run: |
+        set -euo pipefail
+        pinned() {
+          case "$1" in
+            aether-linux-arm64.tar.gz) echo c1694ebb41d4aca473a3a3679ca8706447372f198cec3604c0aaf620954d7de8 ;;
+            aether-linux-x86_64.tar.gz) echo 51df66f794f33f46b5e48b4938957e5cafd2b773f1c446c7147f2d0a7dcfa12b ;;
+            aether-macos-arm64.tar.gz) echo 8a0468cc52abd15d39a5b5b2b23e813e9b751eeba61874412f74860ce1807740 ;;
+            aether-macos-x86_64.tar.gz) echo 959e471960416628d1502446cb728aa00b471b933d924d41bcd6624ce4a6d54d ;;
+            aether-windows-x86_64.zip) echo d42beba0c14684b469ddb55dd7d79ec4b4dd93de6ad07f8120b5fc2565c881db ;;
+            *) echo "no pinned checksum for $1" >&2; return 1 ;;
+          esac
+        }
+        py=python3
+        "$py" -c '' 2>/dev/null || py=python
+        for pair in $PLATFORMS; do
+          archive="aether-${pair%%=*}"
+          dir="third_party/aether/${pair#*=}"
+          file="$RUNNER_TEMP/$archive"
+          curl -fsSL --retry 3 -o "$file" "$RELEASE/$archive"
+          want="$(pinned "$archive")"
+          got="$("$py" -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$file")"
+          if [ "$got" != "$want" ]; then
+            echo "$archive: SHA-256 $got, pinned $want" >&2
+            exit 1
+          fi
+          mkdir -p "$dir"
+          "$py" - "$file" "$dir" <<'PY'
+        import os, shutil, sys, tarfile, zipfile
+        src, dst = sys.argv[1:]
+        names = {"aether", "aether.exe"}
+        found = False
+        if src.endswith(".zip"):
+            with zipfile.ZipFile(src) as z:
+                for n in z.namelist():
+                    if n in names:
+                        with z.open(n) as f, open(os.path.join(dst, n), "wb") as out:
+                            shutil.copyfileobj(f, out)
+                        found = True
+        else:
+            with tarfile.open(src) as t:
+                for m in t.getmembers():
+                    name = m.name.removeprefix("./")
+                    if m.isfile() and name in names:
+                        with t.extractfile(m) as f, open(os.path.join(dst, name), "wb") as out:
+                            shutil.copyfileobj(f, out)
+                        found = True
+        if not found:
+            sys.exit(src + ": no aether binary at its root")
+        PY
+          chmod 0755 "$dir"/aether*
+          ls -l "$dir"
+        done

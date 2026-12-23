@@ -177,7 +177,9 @@ func (d *Daemon) rememberedCurrentNetworkWarpWay() string {
 	}
 	memory := d.readNetworkWarpMemory()
 	entry, ok := memory.Methods[identity]
-	if !ok || !validRememberedWarpWay(entry.Way) {
+	if !ok || !validRememberedWarpWay(entry.Way) || entry.Way == "plain" {
+		// Arman deliberately forgets a remembered plain method: next time,
+		// Auto starts from SNI again because plain may no longer fit the path.
 		return ""
 	}
 	return entry.Way
@@ -478,7 +480,7 @@ func (d *Daemon) forgetCurrentNetworkNeedsWarp() {
 func (d *Daemon) rememberedOperatorWarpWay(operatorKey string) string {
 	if !validNetworkIdentity(operatorKey) { return "" }
 	entry, ok := d.readNetworkWarpMemory().OperatorMethods[operatorKey]
-	if !ok || !validRememberedWarpWay(entry.Way) || entry.UpdatedAt.IsZero() { return "" }
+	if !ok || !validRememberedWarpWay(entry.Way) || entry.Way == "plain" || entry.UpdatedAt.IsZero() { return "" }
 	age := time.Since(entry.UpdatedAt)
 	if age < 0 || age > rememberedOperatorSNIAge { return "" }
 	return entry.Way

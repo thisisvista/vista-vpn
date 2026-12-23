@@ -100,8 +100,11 @@ func TestRememberedWarpMethodPreservesLegacyMemoryAndRejectsInvalid(t *testing.T
 		t.Fatalf("invalid method was persisted as %q", got)
 	}
 	d.rememberCurrentNetworkWarpWay("plain")
-	if got := d.rememberedCurrentNetworkWarpWay(); got != "plain" {
-		t.Fatalf("remembered method = %q, want plain", got)
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "" {
+		t.Fatalf("remembered plain method = %q, want automatic order", got)
+	}
+	if got := d.readNetworkWarpMemory().Methods[identity].Way; got != "plain" {
+		t.Fatalf("plain method history was lost: %q", got)
 	}
 	if !d.networkNeedsWarp() {
 		t.Fatal("saving method removed the existing WARP network preference")
@@ -192,8 +195,11 @@ func TestDirectRecoveryClearsOnlyWARPNeedPreference(t *testing.T) {
 	if d.networkNeedsWarp() {
 		t.Fatal("Direct recovery did not clear the WARP need preference")
 	}
-	if got := d.rememberedCurrentNetworkWarpWay(); got != "plain" {
-		t.Fatalf("Direct recovery erased the useful method history: %q", got)
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "" {
+		t.Fatalf("Direct recovery should retain plain history but use automatic order: %q", got)
+	}
+	if got := d.readNetworkWarpMemory().Methods[d.currentNetworkIdentity()].Way; got != "plain" {
+		t.Fatalf("Direct recovery erased the method history: %q", got)
 	}
 	if got := len(d.rememberedCurrentNetworkWarpGateways()); got != 1 {
 		t.Fatalf("Direct recovery erased gateway history: %d", got)
@@ -586,5 +592,22 @@ func TestRememberedWarpRoutePrecedence(t *testing.T) {
 				t.Fatalf("rememberedWarpPreferred() = %v, want %v", got, tt.want)
 			}
 		})
+	}
+}
+
+
+func TestRememberedPlainMethodFallsBackToAutomaticOrder(t *testing.T) {
+	dir := t.TempDir()
+	networkID := strings.Repeat("a", 64)
+	operatorID := strings.Repeat("b", 64)
+	d := &Daemon{paths: DataPaths{Dir: dir}, networkIdentity: networkID}
+
+	d.rememberCurrentNetworkWarpWay("plain")
+	if got := d.rememberedCurrentNetworkWarpWay(); got != "" {
+		t.Fatalf("remembered plain network method = %q, want automatic order", got)
+	}
+	d.rememberOperatorWarpSession(operatorID, "plain", warp.Info{}, true)
+	if got := d.rememberedOperatorWarpWay(operatorID); got != "" {
+		t.Fatalf("remembered plain operator method = %q, want automatic order", got)
 	}
 }

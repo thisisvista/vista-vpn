@@ -414,6 +414,7 @@ class _SignInDialogState extends State<_SignInDialog> {
         SignInError.tooManyCodes => l.signInTooManyCodes,
         SignInError.timedOut => l.signInTimedOut,
         SignInError.network => l.signInNetwork,
+        SignInError.dns => l.signInDns,
         SignInError.tokenBlocked => l.browserSignInBlocked,
         SignInError.blocked when widget.onBrowserRetry != null =>
           l.browserSignInBlocked,

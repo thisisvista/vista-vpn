@@ -94,6 +94,83 @@ enum SettingsSection {
 /// A section's icon and name.
 typedef SettingsEntry = (SettingsSection, IconData, String);
 
+/// Searchable setting labels and the section that contains each one.
+List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
+  (SettingsSection.general, l.sectionGeneral),
+  (SettingsSection.general, l.language),
+  (SettingsSection.general, l.theme),
+  (SettingsSection.general, l.closeBehavior),
+  (SettingsSection.general, l.showPublicIp),
+  (SettingsSection.general, l.speedInNotification),
+  (SettingsSection.general, l.startOnBoot),
+  (SettingsSection.general, l.autostartShowsWindow),
+  (SettingsSection.general, l.connectOnStartup),
+  (SettingsSection.connection, l.sectionConnection),
+  (SettingsSection.connection, l.transport),
+  (SettingsSection.connection, l.ipVersion),
+  (SettingsSection.connection, l.tunMtu),
+  (SettingsSection.connection, l.localProxy),
+  (SettingsSection.connection, l.connectionMode),
+  (SettingsSection.connection, l.proxyPort),
+  (SettingsSection.connection, l.listenAddress),
+  (SettingsSection.connection, l.proxyLogin),
+  (SettingsSection.network, 'Kill Switch'),
+  (SettingsSection.warp, 'WARP'),
+  (SettingsSection.relay, l.sharedRelay),
+  (SettingsSection.relay, l.personalRelay),
+  (SettingsSection.relay, l.apiRelayUse),
+  (SettingsSection.relay, l.apiRelay),
+  (SettingsSection.fragment, l.tlsFragment),
+  (SettingsSection.routing, l.sectionRouting),
+  (SettingsSection.routing, l.region),
+  (SettingsSection.routing, l.bypassApps),
+  (SettingsSection.routing, l.routingDirect),
+  (SettingsSection.routing, l.blockAds),
+  (SettingsSection.routing, l.rulesTitle),
+  (SettingsSection.routing, l.directRules),
+  (SettingsSection.routing, l.blockRules),
+  (SettingsSection.routing, l.resolveDomains),
+  (SettingsSection.routing, l.routingLists),
+  (SettingsSection.routing, l.testDestination),
+  (SettingsSection.tun, l.sectionTun),
+  (SettingsSection.tun, l.udpNoticeSetting),
+  (SettingsSection.tun, l.tunPrograms),
+  (SettingsSection.dns, l.sectionDns),
+  (SettingsSection.dns, l.dnsPreset),
+  (SettingsSection.dns, l.dnsCustom),
+  (SettingsSection.dns, l.dnsFallback),
+  (SettingsSection.advanced, l.appPort),
+  (SettingsSection.advanced, l.webDashboard),
+  (SettingsSection.upstreamProxy, l.upstreamProxy),
+  (SettingsSection.advanced, l.updateLists),
+  (SettingsSection.advanced, l.listSource),
+  (SettingsSection.advanced, l.removeTunService),
+  (SettingsSection.advanced, l.addProgram),
+  (SettingsSection.edge, l.localeName.startsWith('fa') ? 'Edge سفارشی' : 'Custom Edge'),
+  (SettingsSection.usage, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage'),
+];
+
+String settingsSectionName(AppLocalizations l, SettingsSection section) {
+  for (final (_, entries) in settingsGroups(l, tun: true)) {
+    for (final (which, _, name) in entries) {
+      if (which == section) return name;
+    }
+  }
+  return l.settingsTitle;
+}
+
+bool settingOnThisPlatform(AppLocalizations l, String name) {
+  final computer = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+  final computerOnly = {
+    l.closeBehavior, l.startOnBoot, l.autostartShowsWindow, l.connectOnStartup,
+  };
+  final androidOnly = {l.speedInNotification};
+  if (!computer && computerOnly.contains(name)) return false;
+  if (!Platform.isAndroid && androidOnly.contains(name)) return false;
+  return true;
+}
+
+
 /// The sections in the order a computer's list shows them, by group with its
 /// title; TUN settings where the computer has the TUN mode ([tun]). Servers,
 /// accounts, logs, and About are in the side menu there; the phone's list has
@@ -117,11 +194,10 @@ List<(String, List<SettingsEntry>)> settingsGroups(
       l.localeName.startsWith('fa') ? 'شبکه' : 'Network',
       [(SettingsSection.network, Icons.shield_outlined, 'Kill Switch')],
     ),
-  if (Platform.isAndroid)
-    (
-      'WARP',
-      [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
-    ),
+  (
+    'WARP',
+    [(SettingsSection.warp, Icons.public_rounded, 'WARP')],
+  ),
   (
     l.sectionBypass,
     [
@@ -187,6 +263,8 @@ class SettingsGroup extends StatelessWidget {
 class _SettingsPageState extends State<SettingsPage> {
   /// The section shown; null for the list of sections.
   late SettingsSection? _open = widget.section ?? widget.opening;
+  String _query = '';
+  final _search = TextEditingController();
 
   /// The core's config.json as raw JSON; null until read.
   Map<String, Object?>? _config;
@@ -199,6 +277,12 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -382,19 +466,89 @@ class _SettingsPageState extends State<SettingsPage> {
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: onTap,
               );
+          bool matches(String name) =>
+              _query.isEmpty || foldForSearch(name).contains(_query);
+          final shown = [
+            for (final (title, entries) in groups)
+              (
+                title,
+                [for (final entry in entries) if (matches(entry.$3)) entry],
+              ),
+          ].where((g) => g.$2.isNotEmpty).toList();
+          final hits = _query.isEmpty
+              ? const <(SettingsSection, String)>[]
+              : [
+                  for (final entry in settingsIndex(l))
+                    if (foldForSearch(entry.$2).contains(_query) &&
+                        sections.any((e) => e.$1 == entry.$1) &&
+                        settingOnThisPlatform(l, entry.$2) &&
+                        !shown.any((g) => g.$2.any(
+                              (e) => e.$1 == entry.$1 && e.$3 == entry.$2,
+                            )))
+                      entry,
+                ];
           return ListView(
             padding: pagePadding(context),
             children: [
               PageTitle(l.settingsTitle),
-              for (final (title, entries) in groups)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: TextField(
+                  controller: _search,
+                  onChanged: (v) => setState(() => _query = foldForSearch(v)),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: l.search,
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: _search.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: MaterialLocalizations.of(context).deleteButtonTooltip,
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: () => setState(() {
+                              _search.clear();
+                              _query = '';
+                            }),
+                          ),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              if (shown.isEmpty && hits.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 32),
+                  child: Text(
+                    l.settingsNoMatch,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              for (final (title, entries) in shown)
                 SettingsGroup(
                   title: title,
                   tiles: [
                     for (final (section, icon, name) in entries)
                       row(icon, name, () => setState(() => _open = section)),
                     if (onOpenLogs != null &&
-                        entries.last.$1 == SettingsSection.advanced)
+                        entries.any((e) => e.$1 == SettingsSection.advanced) &&
+                        matches(l.navLogs))
                       row(Icons.receipt_long_outlined, l.navLogs, onOpenLogs),
+                  ],
+                ),
+              if (hits.isNotEmpty)
+                SettingsGroup(
+                  title: l.settingsTitle,
+                  tiles: [
+                    for (final (section, name) in hits)
+                      ListTile(
+                        leading: const Icon(Icons.chevron_right_rounded),
+                        title: Text(name),
+                        subtitle: Text(settingsSectionName(l, section)),
+                        onTap: () => setState(() => _open = section),
+                      ),
                   ],
                 ),
             ],
@@ -939,6 +1093,20 @@ class _SettingsPageState extends State<SettingsPage> {
           Opacity(
             opacity: s.autostart ? 1 : 0.5,
             child: _Row(
+              icon: Icons.desktop_windows_rounded,
+              label: l.autostartShowsWindow,
+              child: Switch(
+                value: s.autostartShowsWindow,
+                onChanged: s.autostart
+                    ? (v) => s.update(autostartShowsWindow: v)
+                    : null,
+              ),
+            ),
+          ),
+        if (Platform.isWindows || Platform.isLinux || Platform.isMacOS)
+          Opacity(
+            opacity: s.autostart ? 1 : 0.5,
+            child: _Row(
               icon: Icons.link_rounded,
               label: l.connectOnStartup,
               child: Switch(
@@ -1200,7 +1368,7 @@ class _SettingsPageState extends State<SettingsPage> {
     ],
   );
 
-  /// The way to Mozilla through the user's own SOCKS5 proxy, for a network
+  /// The way to Mozilla through the user's own SOCKS5 or HTTP CONNECT proxy, for a network
   /// that blocks or slows it (network.upstream_proxy).
   Widget _upstreamProxy(AppLocalizations l) => _UpstreamProxy(
     enabled: _bool(['network', 'upstream_proxy_enabled']),
@@ -1313,6 +1481,13 @@ class _SettingsPageState extends State<SettingsPage> {
             for (final (value, label, hint) in [
               ('off', l.tlsFragmentOff, l.tlsFragmentOffHint),
               (
+                'auto',
+                l.localeName.startsWith('fa') ? 'خودکار' : 'Automatic',
+                l.localeName.startsWith('fa')
+                    ? 'اگر مسیر مستقیم توکن Guardian جواب ندهد، چند روش جایگزین TLS امتحان می‌شود.'
+                    : 'If the direct Guardian token route fails, alternate TLS methods are tried automatically.',
+              ),
+              (
                 'first-byte',
                 l.tlsFragmentFirstByte,
                 l.tlsFragmentFirstByteHint,
@@ -1366,7 +1541,12 @@ class _SettingsPageState extends State<SettingsPage> {
                   child: const Icon(Icons.chevron_right_rounded),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => const BypassAppsPage(),
+                      builder: (_) => BypassAppsPage(
+                        region: _bool(['routing', 'enabled']) &&
+                                _str(['routing', 'region']).isNotEmpty
+                            ? regionName(l, _str(['routing', 'region']))
+                            : null,
+                      ),
                     ),
                   ),
                 ),
@@ -3218,6 +3398,24 @@ class _RoutingListsState extends State<_RoutingLists> {
     }
   }
 
+  /// Ask before choosing a list source that has no tag for Iran's sites.
+  Future<bool> _confirmNoIran(String source, String better) async {
+    final l = AppLocalizations.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        icon: Icon(Icons.warning_amber_rounded, color: Theme.of(context).colorScheme.error),
+        title: Text(l.listSourceNoIranTitle),
+        content: Text(l.listSourceNoIran(ltr(source), ltr(better))),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: Text(l.cancel)),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(l.listSourceNoIranConfirm)),
+        ],
+      ),
+    );
+    return ok == true && mounted;
+  }
+
   Future<void> _update() async {
     final l = AppLocalizations.of(context);
     setState(() => _updating = true);
@@ -3249,6 +3447,8 @@ class _RoutingListsState extends State<_RoutingLists> {
     ]..sort();
     final lines = [
       if (info != null && info.error.isNotEmpty) info.error,
+      if (info != null && info.missingTags.isNotEmpty)
+        l.routingMissingTags(ltr(info.missingTags.join(', '))),
       if (dates.isNotEmpty) l.listsUpdatedAgo(formatSince(l, dates.first)),
       if (files.isNotEmpty)
         [
@@ -3279,9 +3479,19 @@ class _RoutingListsState extends State<_RoutingLists> {
           icon: Icons.cloud_outlined,
           title: l.listSource,
           value: info.source,
-          onChanged: (id) {
+          onChanged: (id) async {
             final s = sources.firstWhere((s) => s.id == id);
-            widget.onSource(s.geositeUrl, s.geoipUrl);
+            final better = sources
+                .where((o) => !o.missingRegions.contains(info.region))
+                .map((o) => o.name)
+                .firstOrNull;
+            if (info.region == 'ir' &&
+                s.missingRegions.contains(info.region) &&
+                better != null &&
+                !await _confirmNoIran(s.name, better)) {
+              return;
+            }
+            await widget.onSource(s.geositeUrl, s.geoipUrl);
           },
           options: [
             for (final s in sources) (s.id, s.name, null),
@@ -3800,26 +4010,11 @@ class _WarpTestState extends State<_WarpTest> {
                 borderRadius: BorderRadius.circular(12),
               ),
               child: result != null
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          fa ? 'اتصال WARP تأیید شد' : 'WARP connection verified',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text([
-                          if (result.networkOperator.isNotEmpty)
-                            "${fa ? 'شبکه' : 'Network'}: ${result.networkOperator}${result.networkCountry.isNotEmpty ? ' · ${result.networkCountry}' : ''}",
-                          if (result.ms > 0) '${result.ms} ms',
-                          if (result.country.isNotEmpty) result.country,
-                          if (result.colo.isNotEmpty) 'Cloudflare ${result.colo}',
-                          if (result.ip.isNotEmpty) result.ip,
-                        ].join(' · ')),
-                      ],
+                  ? _WarpPath(
+                      test: result,
+                      exit: widget.core.status?.exit,
+                      warp: widget.core.status?.warp,
+                      fa: fa,
                     )
                   : Text(
                       _error.isEmpty
@@ -3831,6 +4026,144 @@ class _WarpTestState extends State<_WarpTest> {
           ],
         ],
       ),
+    );
+  }
+}
+
+
+/// Arman's four-hop route view: local operator, Cloudflare colo, WARP exit,
+/// and (when Mozilla is active) the public exit websites see.
+class _WarpPath extends StatelessWidget {
+  const _WarpPath({
+    required this.test,
+    required this.exit,
+    required this.warp,
+    required this.fa,
+  });
+
+  final WarpTest test;
+  final ExitInfo? exit;
+  final WarpState? warp;
+  final bool fa;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final rows = <(IconData, String, String, String)>[
+      (
+        Icons.cell_tower_rounded,
+        fa ? 'شبکهٔ مبدأ' : 'Network',
+        [
+          if (test.networkOperator.isNotEmpty) test.networkOperator,
+          if (test.networkCountry.isNotEmpty) test.networkCountry,
+        ].join(' · '),
+        '',
+      ),
+      (
+        Icons.cloud_rounded,
+        'WARP',
+        [
+          if ((warp?.colo ?? '').isNotEmpty) warp!.colo,
+          if ((test.colo).isNotEmpty && test.colo != warp?.colo) test.colo,
+        ].join(' · '),
+        '',
+      ),
+      (
+        Icons.logout_rounded,
+        fa ? 'خروجی WARP' : 'WARP exit',
+        [
+          if (test.country.isNotEmpty) test.country,
+          if (test.ip.isNotEmpty) test.ip,
+          if (test.ms > 0) '${test.ms} ms',
+        ].join(' · '),
+        '',
+      ),
+      if (exit != null && warp?.mode != 'only')
+        (
+          Icons.public_rounded,
+          fa ? 'خروجی قابل مشاهده برای سایت‌ها' : 'Sites see',
+          [
+            if (exit!.countryName.isNotEmpty) exit!.countryName,
+            if (exit!.city.isNotEmpty) exit!.city,
+            if (exit!.ipv4.isNotEmpty) exit!.ipv4,
+          ].join(' · '),
+          '',
+        ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          fa ? 'مسیر اتصال' : 'Connection path',
+          style: theme.textTheme.titleSmall?.copyWith(
+            color: scheme.primary,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < rows.length; i++) ...[
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      rows[i].$1,
+                      size: 20,
+                      color: i == 1 || i == 2 ? scheme.tertiary : scheme.primary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            rows[i].$2,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            rows[i].$3.isEmpty ? '—' : rows[i].$3,
+                            textDirection: TextDirection.ltr,
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (i != rows.length - 1)
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(
+                      start: 9,
+                      top: 5,
+                      bottom: 5,
+                    ),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: Container(
+                        width: 2,
+                        height: 12,
+                        color: scheme.outlineVariant,
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

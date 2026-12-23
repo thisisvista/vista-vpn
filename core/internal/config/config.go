@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -210,6 +211,28 @@ var WarpServiceRules = map[string][]string{
 // DefaultWarpServices are the built-in services offered for WARP-only routing.
 var DefaultWarpServices = []string{"telegram", "instagram", "whatsapp", "youtube"}
 
+// earlierWarpRules were stored in routing.warp before built-in services
+// became selectable. Remove these presets on load so they are not duplicated
+// as user-defined rules alongside routing.warp_services.
+var earlierWarpRules = []string{
+	"domain:telegram.org", "domain:t.me", "domain:telegram.me", "domain:telegram.dog",
+	"domain:telesco.pe", "domain:tdesktop.com", "domain:tg.dev", "domain:telegra.ph",
+	"domain:graph.org", "domain:cdn-telegram.org", "domain:telegram-cdn.org",
+	"domain:fragment.com", "domain:comments.app",
+	"91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22",
+	"91.108.20.0/22", "91.108.56.0/22", "91.105.192.0/23", "95.161.64.0/20",
+	"149.154.160.0/20", "185.76.151.0/24",
+	"2001:67c:4e8::/48", "2001:b28:f23c::/48", "2001:b28:f23d::/48", "2001:b28:f23f::/48",
+	"2a0a:f280::/32",
+	"domain:instagram.com", "domain:cdninstagram.com", "domain:ig.me", "domain:instagr.am",
+	"domain:fbcdn.net", "domain:fbsbx.com",
+	"domain:whatsapp.net", "domain:whatsapp.com", "domain:wa.me", "domain:whatsapp.biz",
+	"domain:youtube.com", "domain:youtu.be", "domain:yt.be", "domain:googlevideo.com",
+	"domain:ytimg.com", "domain:yt3.ggpht.com", "domain:yt4.ggpht.com",
+	"domain:youtubei.googleapis.com", "domain:youtube.googleapis.com",
+	"domain:youtube-nocookie.com", "domain:youtubekids.com",
+}
+
 // WarpRules combines the selected service presets and user-defined WARP rules.
 func (r Routing) WarpRules() []string {
 	var rules []string
@@ -314,11 +337,12 @@ type Network struct {
 	HelloSplit string `json:"hello_split"`
 	// Edge replaces the recommended Mozilla server address with an IP or CIDR; TLS still verifies the original hostname.
 	Edge string `json:"edge,omitempty"`
-	// UpstreamProxy, when set, is the host:port of the user's own SOCKS5 proxy,
-	// such as a v2ray client on this device: every connection to Mozilla and to
-	// the control plane goes through it, with the names resolved there, for a
-	// network that blocks or slows Mozilla's servers. HTTP/3 is not used then:
-	// a SOCKS5 connection is TCP. UpstreamProxyUsername and
+	// UpstreamProxy, when set, is the host:port of the user's own SOCKS5 or
+	// HTTP CONNECT proxy, such as a local proxy client: every connection to
+	// Mozilla and the control plane goes through it, with names resolved there,
+	// for a network that blocks or slows Mozilla's servers. The protocol is
+	// detected on first use and after a failed tunnel. HTTP/3 is not used then:
+	// both supported proxy protocols carry TCP. UpstreamProxyUsername and
 	// UpstreamProxyPassword are its login, both or neither.
 	// UpstreamProxyEnabled uses it (UpstreamProxyInUse): while off, these stay
 	// set and the connections go directly.
@@ -357,11 +381,15 @@ const (
 // applied to Vista's WARP sidecar. Empty values leave the engine defaults.
 func ValidateWarpOptions(w Warp) error {
 	if w.SNI != "" {
-		if len(w.SNI) > 253 || strings.ContainsAny(w.SNI, " /\\:\t\r\n\x00") {
-			return errors.New("sni must be a DNS name without a scheme or port")
+		// Match Arman's HostName contract: at least two DNS labels, no
+		// trailing dot, and no label beginning or ending with a hyphen.
+		if len(w.SNI) > 253 || !strings.Contains(w.SNI, ".") ||
+			strings.ContainsAny(w.SNI, " /\\:\t\r\n\x00") {
+			return errors.New("sni must be a DNS host name such as chatgpt.com")
 		}
-		for _, label := range strings.Split(strings.TrimSuffix(strings.ToLower(w.SNI), "."), ".") {
-			if label == "" || len(label) > 63 || strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+		for _, label := range strings.Split(w.SNI, ".") {
+			if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' ||
+				strings.Trim(label, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") != "" {
 				return fmt.Errorf("sni %q is not a valid DNS name", w.SNI)
 			}
 		}
@@ -466,7 +494,7 @@ func Default() Config {
 			SharedRelayEnabled: false,
 			APIRelayECH:        RelayECHOn,
 			GuardianEndpoint:   guardian.DefaultEndpoint,
-			HelloSplit:         hellosplit.Off,
+			HelloSplit:         hellosplit.Auto,
 		},
 		DNS: DNS{
 			Servers:          append([]string(nil), DefaultDNSServers...),
@@ -641,6 +669,22 @@ func Load(path string) (cfg Config, created bool, err error) {
 	}
 	if cfg.Routing.Block == nil {
 		cfg.Routing.Block = []string{}
+	}
+	// Older releases stored the built-in Telegram, Instagram, WhatsApp and
+	// YouTube presets directly in routing.warp. They now come from the
+	// selectable routing.warp_services list; keep only genuinely custom rules.
+	keptWarp := make([]string, 0, len(cfg.Routing.Warp))
+	removedOldPreset := false
+	for _, rule := range cfg.Routing.Warp {
+		if slices.Contains(earlierWarpRules, rule) {
+			removedOldPreset = true
+			continue
+		}
+		keptWarp = append(keptWarp, rule)
+	}
+	if cfg.Routing.Warp == nil || removedOldPreset {
+		cfg.Routing.Warp = keptWarp
+		rewrite = true
 	}
 	cfg.Tun.Programs = CleanTunPrograms(cfg.Tun.Programs)
 	// Version 1 added the region's preset rules by itself; they are in

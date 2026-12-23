@@ -11,6 +11,10 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/resolver"
 )
 
+// failureWarp is a service-level failure class: the WARP route itself failed.
+// It is deliberately separate from Mozilla's proxy failure codes.
+const failureWarp = "warp"
+
 // failureCode is proxy.FailureCode for err, made sure for failures that may
 // be this device's own: no route or name (no_network), no answer
 // (unreachable), or anything unknown (other). The internet is then checked
@@ -79,4 +83,21 @@ func insideVPN() bool {
 	s.network, s.at, s.inside = network, time.Now(), inside
 	s.Unlock()
 	return inside
+}
+
+
+// warpStartupFailure distinguishes an Aether startup/data-plane failure from
+// an unrelated Mozilla/account failure that happened while WARP was selected.
+// Merely attempting WARP must not hide quota, sign-in, or server failures.
+func warpStartupFailure(attempted bool, code string, startErr error, managerPresent, startupComplete, tunnelReady bool) bool {
+	// Match Arman's failure classification boundary: only network/path
+	// failures may be attributed to WARP. Account, entitlement, and explicit
+	// Mozilla/server errors must retain their original reason even if WARP
+	// startup also failed during the same wake.
+	switch code {
+	case proxy.FailureNoNetwork, proxy.FailureUnreachable, proxy.FailureOther:
+	default:
+		return false
+	}
+	return attempted && (startErr != nil || (managerPresent && startupComplete && !tunnelReady))
 }

@@ -278,9 +278,6 @@ func New(cfg Config) (*Router, error) {
 			case ruleGeoSite:
 				set := sites[rl.value]
 				if set == nil {
-					if i < 2 {
-						return nil, fmt.Errorf("%s: tag %q is not in %s", name, rl.value, GeoSiteFile)
-					}
 					absent(name)
 					continue
 				}
@@ -294,9 +291,6 @@ func New(cfg Config) (*Router, error) {
 				}
 				set := sets[tag]
 				if set == nil {
-					if i < 2 {
-						return nil, fmt.Errorf("%s: tag %q is not in %s", name, tag, file)
-					}
 					absent(name)
 					continue
 				}
@@ -305,9 +299,6 @@ func New(cfg Config) (*Router, error) {
 			case ruleGeoIP:
 				set := geoips[rl.value]
 				if set == nil {
-					if i < 2 {
-						return nil, fmt.Errorf("%s: tag %q is not in %s", name, rl.value, GeoIPFile)
-					}
 					absent(name)
 					continue
 				}

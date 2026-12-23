@@ -7,7 +7,71 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/config"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
+	"github.com/thisisvista/vista-vpn/core/internal/warp"
 )
+
+func TestWarpOnlyNeedsReset(t *testing.T) {
+	for _, tt := range []struct {
+		name        string
+		running     bool
+		tunnelReady bool
+		want        bool
+	}{
+		{name: "stopped engine", running: false, tunnelReady: false, want: false},
+		{name: "ready engine", running: true, tunnelReady: true, want: false},
+		{name: "running without tunnel", running: true, tunnelReady: false, want: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := warpOnlyNeedsReset(tt.running, tt.tunnelReady); got != tt.want {
+				t.Fatalf("warpOnlyNeedsReset(%t, %t) = %t, want %t", tt.running, tt.tunnelReady, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestShouldRetestWarpAfterReady(t *testing.T) {
+	for _, tt := range []struct {
+		name                string
+		warpOnly            bool
+		usingScopedUpstream bool
+		hasLastTest         bool
+		lastTestOK          bool
+		want                bool
+	}{
+		{name: "WARP Only always retests", warpOnly: true, want: true},
+		{name: "active WARP route retests a failed test", usingScopedUpstream: true, hasLastTest: true, want: true},
+		{name: "active WARP route does not retest a passed test", usingScopedUpstream: true, hasLastTest: true, lastTestOK: true, want: false},
+		{name: "background prewarm does not retest", hasLastTest: true, want: false},
+		{name: "no previous test does not retest fallback", usingScopedUpstream: true, want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldRetestWarpAfterReady(tt.warpOnly, tt.usingScopedUpstream, tt.hasLastTest, tt.lastTestOK); got != tt.want {
+				t.Fatalf("shouldRetestWarpAfterReady() = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestWaitForWarpManagerReadyHonorsCancellation(t *testing.T) {
+	manager := warp.New("/unused", t.TempDir())
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := waitForWarpManagerReady(ctx, manager); !errors.Is(err, context.Canceled) {
+		t.Fatalf("wait error = %v, want context.Canceled", err)
+	}
+}
+
+func TestNormalizeWarpPrewarmStartError(t *testing.T) {
+	// Running may already be false while Manager.Wait is still clearing the
+	// previous child and the lifetime supervisor is about to restart it.
+	if err := normalizeWarpPrewarmStartError(warp.ErrAlreadyRunning); err != nil {
+		t.Fatalf("in-flight supervisor transition should be readiness-checked: %v", err)
+	}
+	want := errors.New("startup failed")
+	if err := normalizeWarpPrewarmStartError(want); !errors.Is(err, want) {
+		t.Fatalf("ordinary startup failure must be preserved, got %v", err)
+	}
+}
 
 func TestDisconnectCancelsWarpStartupImmediately(t *testing.T) {
 	startupCtx, cancel := context.WithCancel(context.Background())

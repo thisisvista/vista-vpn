@@ -27,6 +27,15 @@ import (
 	"github.com/thisisvista/vista-vpn/core/internal/egress"
 )
 
+// ErrServersOnly matches a lookup where every configured DNS server failed
+// while system DNS fallback is disabled. The wrapped error retains its detail.
+var ErrServersOnly = errors.New("the DNS servers did not answer and the system's DNS is not used")
+
+type serversOnlyError struct{ error }
+
+func (e serversOnlyError) Unwrap() error { return e.error }
+func (e serversOnlyError) Is(target error) bool { return target == ErrServersOnly }
+
 const (
 	queryTimeout = 5 * time.Second
 	minCacheTTL  = 30 * time.Second
@@ -225,6 +234,7 @@ func (r *Resolver) Lookup(ctx context.Context, host string) (Result, error) {
 	}
 	result, ttl, err := r.race(ctx, host)
 	if err != nil {
+		if !errors.Is(ctx.Err(), context.Canceled) { err = serversOnlyError{err} }
 		return Result{}, err
 	}
 	r.remember(host, result, clampTTL(ttl))
@@ -262,6 +272,7 @@ func (r *Resolver) LookupIPv6(ctx context.Context, host string) (Result, error) 
 	result, ttl, err := r.raceWith(ctx, host, server.lookup6)
 	if err != nil {
 		if !r.fallback {
+			if !errors.Is(ctx.Err(), context.Canceled) { err = serversOnlyError{err} }
 			return Result{}, err
 		}
 		system, sysErr := r.system(ctx, host)
@@ -694,10 +705,11 @@ func (proxyForward) DialContext(ctx context.Context, network, address string) (n
 }
 
 // SetUpstreamProxy sends the connections of Dial and DialWithin through the
-// SOCKS5 proxy at address from now on, with the login if username is set; the
-// proxy resolves the names they ask for. An empty address connects directly.
-// NewProxyDialer creates a TCP proxy dialer. An empty kind detects SOCKS5
-// or HTTP CONNECT on first use and retries detection after a failed tunnel.
+// SOCKS5 or HTTP CONNECT proxy at address from now on, with the login if
+// username is set; the proxy resolves the names they ask for. An empty
+// address connects directly. NewProxyDialer creates a TCP proxy dialer. An
+// empty kind detects SOCKS5 or HTTP CONNECT on first use and retries detection
+// after a failed tunnel.
 func NewProxyDialer(kind, address, username, password string) (proxy.ContextDialer, error) {
 	switch kind {
 	case "":

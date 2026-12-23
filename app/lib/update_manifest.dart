@@ -37,6 +37,7 @@ class Release {
     this.checksumsUrl = '',
     this.signatureUrl = '',
     this.downloads = const {},
+    this.mirrors,
   });
 
   final String version;
@@ -45,6 +46,17 @@ class Release {
   final String checksumsUrl;
   final String signatureUrl;
   final Map<String, ReleaseDownload> downloads;
+  final List<String>? mirrors;
+
+  Release withMirrors(List<String>? mirrors) => Release(
+    version,
+    url,
+    mandatory: mandatory,
+    checksumsUrl: checksumsUrl,
+    signatureUrl: signatureUrl,
+    downloads: downloads,
+    mirrors: mirrors,
+  );
 
   Map<String, Object?> toJson() => {
     'version': version,
@@ -55,6 +67,7 @@ class Release {
       'signature_url': signatureUrl,
       'downloads': {for (final e in downloads.entries) e.key: e.value.toJson()},
     },
+    'mirrors': ?mirrors,
   };
 
   /// The desktop updater always unpacks an archive, including installed
@@ -73,6 +86,7 @@ class Release {
       ...asset.toJson(),
       'checksums_url': checksumsUrl,
       'signature_url': signatureUrl,
+      'mirrors': ?mirrors,
     };
   }
 }
@@ -87,6 +101,21 @@ String archiveKey(String os, String platformVersion) => switch (os) {
 
 bool validUpdateVersion(Object? value) =>
     value is String && RegExp(r'^\d+\.\d+\.\d+$').hasMatch(value);
+
+/// Parse the manifest's GitHub download mirror prefixes. Invalid entries
+/// are ignored; null lets the core use its built-in default mirrors.
+List<String>? downloadMirrors(Object? value) {
+  if (value is! List) return null;
+  return List.unmodifiable([
+    for (final mirror in value)
+      if (mirror is String &&
+          validUpdateUrl(mirror) &&
+          mirror.startsWith('https://') &&
+          mirror.endsWith('/') &&
+          !mirror.contains('?'))
+        mirror,
+  ]);
+}
 
 bool validUpdateUrl(Object? value) {
   if (value is! String) return false;
@@ -212,6 +241,7 @@ Release? releaseFromJson(Object? value) {
     checksumsUrl: downloads.isEmpty ? '' : value['checksums_url']! as String,
     signatureUrl: downloads.isEmpty ? '' : value['signature_url']! as String,
     downloads: Map.unmodifiable(downloads),
+    mirrors: downloadMirrors(value['mirrors']),
   );
 }
 

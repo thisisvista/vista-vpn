@@ -23,7 +23,12 @@ class AppRouting {
     this.tunnelSelectedApps = false,
     required this.bypass,
     required this.only,
-  });
+    Set<String>? suggested,
+    Set<String>? declined,
+    Set<String>? missing,
+  }) : suggested = suggested ?? <String>{},
+       declined = declined ?? <String>{},
+       missing = missing ?? <String>{};
 
   /// Route every app through the VPN, without changing either saved list.
   bool allApps;
@@ -37,12 +42,51 @@ class AppRouting {
   /// Apps that use the VPN when Tunnel Selected Apps is active.
   final Set<String> only;
 
+  /// Apps in the current routing region's direct-connect suggestion list.
+  final Set<String> suggested;
+
+  /// Suggested apps the user explicitly unchecked; never re-added automatically.
+  final Set<String> declined;
+
+  /// Chosen packages that are not currently installed; kept for reinstall.
+  final Set<String> missing;
+
   /// The active routing mode understood by Android.
   String get mode => allApps
       ? 'all'
       : tunnelSelectedApps
           ? 'include'
           : 'exclude';
+
+  Set<String> get _chosen => tunnelSelectedApps ? only : bypass;
+
+  /// Number of selected apps that are still installed.
+  int get chosenCount => _chosen.where((p) => !missing.contains(p)).length;
+
+  /// Packages selected in the active mode, in stable order.
+  List<String> get chosenPackages => _chosen.toList()..sort();
+
+  /// Imports installed packages into the active selection list.
+  void importPackages(Set<String> packages, {required bool merge}) {
+    // All-apps mode preserves both saved lists. Import into the bypass list,
+    // which is the default per-app selection when the user leaves this mode.
+    if (allApps) {
+      if (!merge) {
+        bypass.retainAll(packages);
+      }
+      bypass.addAll(packages);
+      return;
+    }
+    final selected = _chosen;
+    if (!merge) {
+      for (final package in selected.difference(packages).toList()) {
+        toggle(package, false);
+      }
+    }
+    for (final package in packages) {
+      toggle(package, true);
+    }
+  }
 
   /// Whether [package] is selected in the active per-app mode.
   bool checked(String package) => allApps
@@ -51,7 +95,7 @@ class AppRouting {
           ? only.contains(package)
           : bypass.contains(package);
 
-  /// Changes only the active list; the other mode's selections are preserved.
+  /// Changes the active list and remembers a declined regional suggestion.
   void toggle(String package, bool value) {
     if (allApps) return;
     final selected = tunnelSelectedApps ? only : bypass;
@@ -60,6 +104,20 @@ class AppRouting {
     } else {
       selected.remove(package);
     }
+    if (!allApps && !tunnelSelectedApps && suggested.contains(package)) {
+      value ? declined.remove(package) : declined.add(package);
+    }
+  }
+
+  /// Checks the installed regional suggestions, including those declined
+  /// earlier. Returns the number that were not already selected.
+  int checkSuggested(Iterable<String> installed) {
+    if (allApps || tunnelSelectedApps) return 0;
+    final mine = installed.where(suggested.contains).toSet();
+    declined.removeAll(mine);
+    final add = mine..removeAll(bypass);
+    bypass.addAll(add);
+    return add.length;
   }
 
   /// A key that changes with the mode and either saved selection list.
@@ -129,7 +187,8 @@ class AndroidCore {
   /// run; it throws [CoreUnavailable] until the core answers.
   Future<CoreApi> connect() async {
     if (await _channel.invokeMethod<bool>('isRunning') != true) {
-      await _channel.invokeMethod<void>('startCore');
+      final error = await _channel.invokeMethod<String>('startCore');
+      if (error != null) throw CoreUnavailable(CoreProblem.exited, error);
       throw const CoreUnavailable(CoreProblem.starting);
     }
     try {
@@ -272,6 +331,9 @@ class AndroidCore {
       tunnelSelectedApps: storedMode == 'include',
       bypass: set('bypass'),
       only: set('only'),
+      suggested: set('region'),
+      declined: set('declined'),
+      missing: set('missing'),
     );
   }
 
@@ -282,6 +344,7 @@ class AndroidCore {
       'mode': mode,
       'bypass': r.bypass.toList(),
       'only': r.only.toList(),
+      'declined': r.declined.toList(),
       'apply': apply,
     });
     appRoutingMode.value = mode;

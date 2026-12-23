@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/thisisvista/vista-vpn/core/internal/appimage"
 )
 
 // pkexec's exit statuses for the prompt (pkexec(1)).
@@ -17,11 +19,15 @@ const (
 
 // runElevated runs this executable with args as root through pkexec,
 // whose polkit prompt asks for the permission, and waits for it. polkit's
-// prompt names the program, so prompt (macOS') is not used.
+// prompt names the program, so prompt (macOS') is not used. From an
+// AppImage it runs a copy outside its mount, which root cannot read.
 func runElevated(_ string, args ...string) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
+	}
+	if self, err = appimage.Staged(self); err != nil {
+		return fmt.Errorf("copying the service out of the AppImage: %w", err)
 	}
 	pkexec, err := exec.LookPath("pkexec")
 	if err != nil {

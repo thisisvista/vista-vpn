@@ -64,6 +64,12 @@ func (d *Daemon) waitWhileOffWithWarpSnapshot(manager warpIdleManager, snapshotR
 	for {
 		select {
 		case <-d.restart:
+			// Arman's notification Restart discards an idle WARP instance
+			// instead of carrying it into the newly created engine.
+			if d.restartDropIdleWarp.Swap(false) {
+				stop("the user requested a fresh connection restart")
+				return true, false
+			}
 			if valid() {
 				logx.Info("WARP idle hold reused after proxy was turned on")
 				return true, true

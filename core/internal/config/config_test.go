@@ -25,6 +25,9 @@ func TestLoadCreatesDefaultConfig(t *testing.T) {
 	if cfg.Network.SharedRelayEnabled {
 		t.Fatal("new installations must default to personal relays, not the shared relay pool")
 	}
+	if cfg.Network.HelloSplit != "auto" {
+		t.Fatalf("new installations must use Arman's automatic Guardian hello-route policy, got %q", cfg.Network.HelloSplit)
+	}
 
 	again, created, err := Load(path)
 	if err != nil || created {
@@ -176,6 +179,19 @@ func TestWarpModes(t *testing.T) {
 		cfg.Warp.Mode = mode
 		if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "warp.mode") {
 			t.Errorf("unsupported mode %q was accepted: %v", mode, err)
+		}
+	}
+}
+
+func TestValidateWarpSNIHostMatchesArman(t *testing.T) {
+	for _, sni := range []string{"chatgpt.com", "Chat.OpenAI.com", "a-b.example"} {
+		if err := ValidateWarpOptions(Warp{SNI: sni}); err != nil {
+			t.Errorf("valid SNI %q rejected: %v", sni, err)
+		}
+	}
+	for _, sni := range []string{"chatgpt", "-a.com", "a-.com", "a..com", "a.com."} {
+		if err := ValidateWarpOptions(Warp{SNI: sni}); err == nil {
+			t.Errorf("invalid SNI %q accepted", sni)
 		}
 	}
 }
@@ -715,5 +731,33 @@ func TestWarpServiceRoutingPresets(t *testing.T) {
 	cfg.Routing.WarpServices = []string{"unknown"}
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("unknown WARP service should be rejected")
+	}
+}
+
+func TestLoadRemovesLegacyBuiltInWarpRules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	legacy := `{"version":3,"routing":{"warp_services":["telegram","instagram"],"warp":["domain:telegram.org","domain:custom.example","domain:googlevideo.com"]}}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.Routing.WarpServices, []string{"telegram", "instagram"}) {
+		t.Fatalf("built-in services changed: %v", cfg.Routing.WarpServices)
+	}
+	if !slices.Equal(cfg.Routing.Warp, []string{"domain:custom.example"}) {
+		t.Fatalf("legacy presets were not removed while custom rules were preserved: %v", cfg.Routing.Warp)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "domain:telegram.org") || strings.Contains(string(data), "domain:googlevideo.com") {
+		t.Fatalf("legacy presets remain in the rewritten config: %s", data)
+	}
+	if _, _, err := Load(path); err != nil {
+		t.Fatalf("rewritten config is not stable on a second load: %v", err)
 	}
 }

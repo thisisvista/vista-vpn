@@ -225,6 +225,9 @@ func LastingWakeFailure(err error, now time.Time) bool {
 }
 
 func (c *Controller) RunRenewalLoop() {
+	if c.warpOnly {
+		return // WARP Only has no Mozilla pass to renew.
+	}
 	for {
 		if c.isClosed() {
 			return
@@ -621,6 +624,8 @@ func (c *Controller) renewLocked(ctx context.Context) error {
 // a Guardian rejection is recovered from by refreshing the OAuth token
 // (HTTP 401) or activating the account (HTTP 403).
 func (c *Controller) acquireUsablePass(ctx context.Context) (*runtimeAuth, *guardian.ProxyPassInfo, error) {
+	ctx, closeTunnel := c.withRenewalTunnel(ctx)
+	defer closeTunnel()
 	if c.accounts != nil {
 		auth, pass, err := c.accounts.AcquirePass(ctx, c.guardian)
 		if err != nil {
@@ -689,6 +694,9 @@ func (c *Controller) adoptPass(pass *guardian.ProxyPassInfo) error {
 // account near its switch point (noteTraffic), so the next account takes
 // over without waiting for the pass renewal, which reads it otherwise.
 func (c *Controller) RunQuotaMonitorLoop() {
+	if c.warpOnly {
+		return // WARP Only has no Mozilla quota.
+	}
 	for {
 		select {
 		case <-c.done:
@@ -712,6 +720,8 @@ func (c *Controller) checkQuota() {
 	c.trafficSinceCheck.Store(0)
 	ctx, cancel := context.WithTimeout(context.Background(), PassRenewTimeout)
 	defer cancel()
+	ctx, closeTunnel := c.withRenewalTunnel(ctx)
+	defer closeTunnel()
 
 	auth, err := c.ensureOAuthToken(ctx)
 	if err != nil {

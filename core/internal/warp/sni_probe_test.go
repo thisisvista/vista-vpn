@@ -106,7 +106,11 @@ func TestValidAutomaticSNIAllowsBuiltInHostnames(t *testing.T) {
 			t.Errorf("validAutomaticSNI(%q) = false", name)
 		}
 	}
-	for _, name := range []string{"", "not a host", "https://example.com", "example.com:443"} {
+	for _, name := range []string{
+		"", "not a host", "https://example.com", "example.com:443",
+		"example", ".example.com", "example.com.", "a..example.com",
+		"-bad.example.com", "bad-.example.com", "bad_name.example.com",
+	} {
 		if validAutomaticSNI(name) {
 			t.Errorf("validAutomaticSNI(%q) = true, want false", name)
 		}

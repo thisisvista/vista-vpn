@@ -39,6 +39,7 @@ var (
 	// itself (Run returned without Stop).
 	stopErr   error
 	stoppedAt time.Time
+	runDir    string
 )
 
 // restartPause is how soon after stopping by itself the core may start
@@ -66,6 +67,16 @@ const (
 // the VPN's rule takes a place until tunUDPIdleTimeout, and an app sending to
 // many peers would otherwise fill them.
 const tunMaxSessions = 3000
+
+// SetTimeZone sets the core's local time to Android's device time zone.
+// Go on Android may otherwise use UTC, shifting daily usage and log dates.
+func SetTimeZone(name string, offsetSeconds int32) {
+	if loc, err := time.LoadLocation(name); err == nil {
+		time.Local = loc
+		return
+	}
+	time.Local = time.FixedZone(name, int(offsetSeconds))
+}
 
 // SetAetherBinaryPath supplies Android's extracted Aether executable path.
 // The path is optional so builds without the sidecar keep the existing behavior.
@@ -113,10 +124,16 @@ func Start(dataDir string, on bool) error {
 	if err := useAndroidDashboardPort(paths.Config); err != nil {
 		return err
 	}
+	crashes := catchCrashes(paths.Dir)
+	previous := startDiagnostics(paths.Dir, paths.LogDir)
 	d, err := service.NewDaemonWithAetherBinaryPath(paths, false, aetherBinaryPath)
 	if err != nil {
+		stopDiagnostics(paths.Dir)
 		return err
 	}
+	logCrashes(crashes)
+	logDiagnostics(previous)
+	runDir = paths.Dir
 	// Every app on the phone can reach its loopback: the API answers only
 	// this app (the local token) and a browser it signs in.
 	d.RequireLocalToken()
@@ -146,11 +163,16 @@ func Start(dataDir string, on bool) error {
 	return nil
 }
 
+// Note adds a short Android lifecycle or device event to the core log.
+func Note(message string) {
+	logx.Info("android: %s", message)
+}
+
 // Stop shuts the daemon down and waits for it (bounded by the daemon).
 func Stop() {
 	StopTun()
 	mu.Lock()
-	d, finished := running, done
+	d, finished, dir := running, done, runDir
 	running, done = nil, nil
 	mu.Unlock()
 	if d == nil {
@@ -158,6 +180,7 @@ func Stop() {
 	}
 	d.Shutdown()
 	<-finished
+	stopDiagnostics(dir)
 }
 
 // SetOn turns the proxy on or off; the daemon and its API keep running.
@@ -177,6 +200,17 @@ func Connect() {
 	mu.Unlock()
 	if d != nil {
 		d.Connect()
+	}
+}
+
+// Restart drops the current engine and starts a fresh connection attempt.
+// It is used by the Android notification when the connection appears stuck.
+func Restart() {
+	mu.Lock()
+	d := running
+	mu.Unlock()
+	if d != nil {
+		d.Restart()
 	}
 }
 

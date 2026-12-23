@@ -11,10 +11,12 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.PowerManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -79,11 +81,10 @@ class CoreService : VpnService() {
                 turnOff(this@CoreService)
                 return
             }
-            // If the packet processor exits unexpectedly, JNI keeps the
-            // VPN device open and drains/discards its packets. Retry the
-            // processor on that same device when a physical network is back;
-            // never tear down the VPN route just because the tunnel engine
-            // needs to restart.
+            // If the packet processor exits unexpectedly, keep the Android
+            // VPN device established and retry the processor on that same
+            // device when a physical network is back. Until it restarts, no
+            // worker forwards packets; the VPN route remains fail-closed.
             if (Tun2Socks.ended() && !offline) {
                 if (!killSwitchEnabled(this@CoreService)) {
                     Log.e(TAG, "the VPN packet processor ended and Kill Switch is off; turning the VPN off")
@@ -95,7 +96,7 @@ class CoreService : VpnService() {
                 if (Tun2Socks.restart(config)) {
                     Log.w(TAG, "Kill Switch is holding the VPN route while the packet processor restarts")
                 } else {
-                    Log.e(TAG, "the packet processor restart could not be requested; Kill Switch continues dropping packets")
+                    Log.e(TAG, "the packet processor restart could not be requested; VPN traffic remains blocked")
                 }
             }
             val code = when {
@@ -163,7 +164,20 @@ class CoreService : VpnService() {
         if (networkCallback != null) return
         val callback = object : ConnectivityManager.NetworkCallback() {
             private var current: Network? = null
+            private var currentIdentity = ""
             private var lost = false
+
+            private fun refreshIdentity(network: Network) {
+                if (network != current) return
+                val identity = networkIdentity(network)
+                if (identity.isBlank() || identity == currentIdentity) return
+                currentIdentity = identity
+                // A route, gateway, DNS or transport change can happen while
+                // Android keeps the same Network handle. Treat its new
+                // fingerprint as a network change so scoped DNS/WARP routes
+                // are rebuilt instead of waiting for onAvailable/onLost.
+                mobile.Mobile.networkChangedWithIdentity(true, identity)
+            }
 
             override fun onAvailable(network: Network) {
                 // This VPN's own network is no underlying one.
@@ -173,6 +187,7 @@ class CoreService : VpnService() {
                 // taken back too, or the core would wait for a network.
                 val changed = (current != null && current != network) || (current == null && lost) || reportedDown
                 current = network
+                currentIdentity = networkIdentity(network)
                 lost = false
                 setUnderlyingNetworks(arrayOf(network))
                 if (changed) reportedDown = false
@@ -188,12 +203,21 @@ class CoreService : VpnService() {
             override fun onLost(network: Network) {
                 if (network != current) return // another one took over already
                 current = null
+                currentIdentity = ""
                 lost = true
                 setUnderlyingNetworks(null)
                 mobile.Mobile.networkChangedWithIdentity(false, "")
                 reportedDown = true
                 offline = true
                 refreshNotification()
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                refreshIdentity(network)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                refreshIdentity(network)
             }
         }
         try {
@@ -252,6 +276,37 @@ class CoreService : VpnService() {
             turnOff(this)
             return START_NOT_STICKY
         }
+        if (intent?.action == ACTION_RESTART) {
+            // Match Arman's notification action: rebuild the core engine from
+            // scratch off the main thread, then recreate Android's TUN bridge.
+            if (on && !disconnecting) {
+                // Restart and disconnect share one lifecycle queue. A restart
+                // already in flight must finish before disconnect turns the
+                // core off; a queued restart must re-check the off state.
+                disconnectExecutor.execute {
+                    if (!on || disconnecting) return@execute
+                    try {
+                        mobile.Mobile.restart()
+                    } catch (e: Throwable) {
+                        Log.e(TAG, "restarting the VPN core failed", e)
+                    }
+                    // Tun2Socks.stop() joins its native worker. Do it here,
+                    // not in startTunnel() on Android's main thread: startTunnel
+                    // calls Tun2Socks.start(), which first stops any old worker.
+                    try {
+                        stopTunnel()
+                    } catch (e: Throwable) {
+                        Log.e(TAG, "stopping the old VPN tunnel for restart failed", e)
+                    }
+                    main.post {
+                        if (on && !disconnecting && usesVpn(this) && !startTunnel()) {
+                            turnOff(this)
+                        }
+                    }
+                }
+            }
+            return START_STICKY
+        }
         if (intent?.action == ACTION_RECONNECT) {
             // New settings: the apps left out of the VPN, or the mode.
             if (on) {
@@ -293,10 +348,22 @@ class CoreService : VpnService() {
 
     /** Another VPN took over, or the user ended this one in the settings. */
     override fun onRevoke() {
+        CrashReport.note("Android revoked the VPN (another VPN or the system settings)")
         turnOff(this)
     }
 
+    override fun onTrimMemory(level: Int) {
+        CrashReport.noteTrim("the VPN service", level)
+        super.onTrimMemory(level)
+    }
+
+    override fun onLowMemory() {
+        CrashReport.note("Android reports low memory in the VPN service")
+        super.onLowMemory()
+    }
+
     override fun onDestroy() {
+        CrashReport.note("the VPN service is being destroyed")
         destroyed = true
         main.removeCallbacks(watchCountry)
         // A notification posted at the last moment goes too.
@@ -305,8 +372,14 @@ class CoreService : VpnService() {
         // turnOff() owns tunnel shutdown on the disconnect executor. Calling
         // stopTunnel() again here would make Android's main thread wait on
         // Tun2Socks' synchronized native join, defeating the non-blocking
-        // disconnect path. Other service-destruction paths still clean up.
-        if (!disconnecting) stopTunnel()
+        // disconnect path. Keep reconnect blocked until both that worker and
+        // this service's destruction have completed.
+        if (!disconnecting) {
+            stopTunnel()
+        } else {
+            disconnectServiceDestroyed = true
+            finishDisconnectIfReady()
+        }
         on = false
         connected = false
         QuickTile.refresh(this)
@@ -447,6 +520,10 @@ class CoreService : VpnService() {
             this, 1, Intent(this, CoreService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
+        val restart = PendingIntent.getService(
+            this, 2, Intent(this, CoreService::class.java).setAction(ACTION_RESTART),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(this, CHANNEL)
         } else {
@@ -462,12 +539,14 @@ class CoreService : VpnService() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(null, getString(R.string.notification_stop), stop).build())
+            .addAction(Notification.Action.Builder(null, getString(R.string.notification_restart), restart).build())
             .build()
     }
 
     companion object {
         const val ACTION_STOP = "com.vista.vpn.STOP"
         private const val ACTION_RECONNECT = "com.vista.vpn.RECONNECT"
+        private const val ACTION_RESTART = "com.vista.vpn.RESTART"
         private const val PREFS = "vpn"
         private const val MODE = "app_mode"
         const val MODE_EXCLUDE = "exclude"
@@ -492,6 +571,21 @@ class CoreService : VpnService() {
         // run that join on Android's main thread.
         @Volatile
         private var disconnecting = false
+        // Reconnect is allowed only after the native tunnel worker has exited
+        // and Android has finished destroying the old VPN service instance.
+        @Volatile
+        private var disconnectWorkerDone = false
+        @Volatile
+        private var disconnectServiceDestroyed = false
+
+        private fun finishDisconnectIfReady() {
+            if (disconnectWorkerDone && disconnectServiceDestroyed) {
+                disconnecting = false
+                disconnectWorkerDone = false
+                disconnectServiceDestroyed = false
+            }
+        }
+
         private val disconnectExecutor = Executors.newSingleThreadExecutor { task ->
             Thread(task, "vista-vpn-disconnect").apply { isDaemon = true }
         }
@@ -546,6 +640,12 @@ class CoreService : VpnService() {
         /** The routing region's apps the user unchecked: never added again by themselves. */
         const val DECLINED = "declined_apps"
 
+        /** When the regional app list was last reconciled with installed apps. */
+        private const val SUGGESTED_AT = "suggested_at"
+
+        /** Look for newly installed regional apps at most every three days. */
+        private const val SUGGEST_EVERY_MS = 3L * 24 * 60 * 60 * 1000
+
         private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
         fun appMode(context: Context): String {
@@ -558,6 +658,67 @@ class CoreService : VpnService() {
         }
 
         fun appSet(context: Context, key: String): Set<String> = prefs(context).getStringSet(key, emptySet()) ?: emptySet()
+
+        /**
+         * Records only Android routing counts and connection mode in the core
+         * log. Package names and the user's app choices are never written.
+         */
+        fun noteSettings(context: Context) {
+            try {
+                val apps = when (appMode(context)) {
+                    MODE_ALL -> "all"
+                    MODE_INCLUDE -> "only(${appSet(context, ONLY).size})"
+                    else -> "bypass(${appSet(context, BYPASS).size})"
+                }
+                val power = context.getSystemService(PowerManager::class.java)
+                val battery = if (
+                    power?.isIgnoringBatteryOptimizations(context.packageName) == true
+                ) "unrestricted" else "optimized"
+                CrashReport.note(
+                    "settings mode=${connectionMode(context)} apps=$apps battery=$battery"
+                )
+            } catch (_: Throwable) {
+            }
+        }
+
+        /** Whether the user has made an app-routing choice before. */
+        fun hasAppChoice(context: Context) = prefs(context).contains(BYPASS)
+
+        /**
+         * Reconciles the region's suggested direct apps with those installed.
+         * A user-unchecked suggestion stays declined until manually restored
+         * or the "Suggested apps" button is pressed.
+         */
+        fun suggest(context: Context, force: Boolean = false): Boolean {
+            val p = prefs(context)
+            val now = System.currentTimeMillis()
+            if (!force && now - p.getLong(SUGGESTED_AT, 0) < SUGGEST_EVERY_MS) return false
+            val region = regionAppList().toSet()
+            if (region.isEmpty()) return false
+            val installed = installedPackages(context)
+            val before = appSet(context, BYPASS)
+            var declined = appSet(context, DECLINED)
+            if (!p.contains(SUGGESTED_AT) && p.contains(BYPASS)) {
+                declined = declined + (region intersect installed) - before
+            }
+            val after = before - (region - installed) + ((region intersect installed) - declined)
+            p.edit()
+                .putStringSet(BYPASS, after)
+                .putStringSet(DECLINED, declined)
+                .putLong(SUGGESTED_AT, now)
+                .apply()
+            return after != before
+        }
+
+        /** Packages installed on the phone, including apps without launchers. */
+        private fun installedPackages(context: Context): Set<String> {
+            @Suppress("DEPRECATION")
+            return context.packageManager.getInstalledApplications(0).map { it.packageName }.toSet()
+        }
+
+        /** Region-specific apps the core currently recommends to connect directly. */
+        fun regionAppList(): List<String> =
+            if (mobile.Mobile.running()) mobile.Mobile.directApps().lines().filter { it.isNotBlank() } else emptyList()
 
         /** Keeps the app choice: the mode and the sets. */
         fun setAppRouting(context: Context, mode: String, sets: Map<String, Set<String>>) {
@@ -649,8 +810,13 @@ class CoreService : VpnService() {
         /** Ends the VPN's tunnel and its device, and the core's side of it. */
         @Synchronized
         private fun stopTunnel() {
-            Tun2Socks.stop()
-            mobile.Mobile.stopTun()
+            try {
+                Tun2Socks.stop()
+            } finally {
+                // Release the Go core's TUN device even if native worker
+                // shutdown reports an error.
+                mobile.Mobile.stopTun()
+            }
         }
 
         /** Turns the VPN and the proxy off; the core keeps its API. */
@@ -664,8 +830,9 @@ class CoreService : VpnService() {
             // native tun2socks worker to finish joining its sessions.
             on = false
             connected = false
-            if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
             disconnecting = true
+            disconnectWorkerDone = false
+            disconnectServiceDestroyed = false
             val app = context.applicationContext
 
             // TProxyStopService joins a native worker. Running it on the
@@ -673,13 +840,26 @@ class CoreService : VpnService() {
             // the button stuck on "Disconnecting" for the whole join.
             disconnectExecutor.execute {
                 try {
+                    // Keep core shutdown ordered after any in-flight Restart.
+                    if (mobile.Mobile.running()) mobile.Mobile.setOn(false)
+                } catch (e: Throwable) {
+                    Log.e(TAG, "turning the VPN core off failed", e)
+                }
+                try {
+                    // Native TUN cleanup must still run if SetOn failed.
                     stopTunnel()
                 } catch (e: Throwable) {
                     Log.e(TAG, "stopping the VPN tunnel failed", e)
                 } finally {
                     disconnectMain.post {
-                        if (!on) app.stopService(Intent(app, CoreService::class.java))
-                        disconnecting = false
+                        disconnectWorkerDone = true
+                        if (!on) {
+                            val stopped = app.stopService(Intent(app, CoreService::class.java))
+                            if (!stopped) disconnectServiceDestroyed = true
+                        } else {
+                            disconnectServiceDestroyed = true
+                        }
+                        finishDisconnectIfReady()
                         QuickTile.refresh(app)
                         ConnectWidget.updateAll(app)
                     }
@@ -695,8 +875,11 @@ class CoreService : VpnService() {
 
         /** Starts the core, with the proxy [on] or off, if it does not run. */
         @Synchronized
-        fun startCore(context: Context, on: Boolean) {
-            if (mobile.Mobile.running()) return
+        fun startCore(context: Context, on: Boolean): String? {
+            CrashReport.install(context)
+            if (mobile.Mobile.running()) return null
+            CrashReport.collectExits(context)
+            CrashReport.collectLog(context)
             if ((context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
                 importFromComputer(context)
             } else {
@@ -707,11 +890,19 @@ class CoreService : VpnService() {
             try {
                 // Android extracts libaether.so into this app-private native library directory.
                 // The Go core receives the exact path; it does not search shared storage.
+                // Go may default to UTC on Android; keep daily usage and log dates in the phone's zone.
+                java.util.TimeZone.getDefault().let {
+                    mobile.Mobile.setTimeZone(it.id, it.getOffset(System.currentTimeMillis()) / 1000)
+                }
                 val aetherBinary = File(context.applicationInfo.nativeLibraryDir, "libaether.so")
                 mobile.Mobile.setAetherBinaryPath(if (aetherBinary.isFile) aetherBinary.absolutePath else "")
                 mobile.Mobile.start(dataDir(context).absolutePath, on)
+                CrashReport.noteDevice(context)
+                noteSettings(context)
+                return null
             } catch (e: Exception) {
                 Log.e(TAG, "the core did not start", e)
+                return e.message ?: e.javaClass.simpleName
             }
         }
 
@@ -743,6 +934,17 @@ class CoreService : VpnService() {
 
         @Synchronized
         fun stopCore() {
+            if (disconnecting) {
+                // MainActivity can finish immediately after turnOff() has
+                // queued native tunnel cleanup. Do not stop the Go daemon
+                // concurrently with that worker: queue the final core stop
+                // behind it on the same single-thread executor.
+                disconnectExecutor.execute {
+                    Tun2Socks.stop()
+                    if (mobile.Mobile.running()) mobile.Mobile.stop()
+                }
+                return
+            }
             Tun2Socks.stop()
             if (mobile.Mobile.running()) mobile.Mobile.stop()
         }
