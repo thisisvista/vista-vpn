@@ -241,7 +241,9 @@ class AppSettings extends ChangeNotifier {
           final String t => DateTime.tryParse(t),
           _ => null,
         };
-        s.updateCheckedBy = j['update_checked_by'] as String? ?? '';
+        if (j['update_checked_by'] case final String v) {
+          s.updateCheckedBy = v;
+        }
         s.lowQuotaDismissedAt = switch (j['low_quota_dismissed_at']) {
           final String t => DateTime.tryParse(t),
           _ => null,
