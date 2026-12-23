@@ -62,6 +62,19 @@ func testManager(t *testing.T, probe func(context.Context, string) error) (*Mana
 	return manager, child, func() []string { return args }, func() []string { return env }
 }
 
+func TestValidateOptionsRejectsInvalidSNIHost(t *testing.T) {
+	for _, sni := range []string{"chatgpt.com", "Chat.OpenAI.com", "a-b.example"} {
+		if err := validateOptions(Options{SNI: sni}); err != nil {
+			t.Errorf("valid SNI %q rejected: %v", sni, err)
+		}
+	}
+	for _, sni := range []string{"chatgpt", "-a.com", "a-.com", "a..com", "a.com."} {
+		if err := validateOptions(Options{SNI: sni}); err == nil {
+			t.Errorf("invalid SNI %q accepted", sni)
+		}
+	}
+}
+
 func TestStartUsesArmanTurboScanByDefault(t *testing.T) {
 	manager, _, args, _ := testManager(t, func(context.Context, string) error { return nil })
 	if _, err := manager.Start(context.Background(), Options{StartupTimeout: time.Second}); err != nil {
