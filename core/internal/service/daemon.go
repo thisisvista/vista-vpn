@@ -809,6 +809,25 @@ func (d *Daemon) networkChange(up bool) {
 		// ready; warpReady performs the connection test after Aether is ready.
 		return
 	}
+	d.scheduleNetworkReconnect(engine, controller, change)
+}
+
+// scheduleNetworkReconnect starts at most one recovery task for each network
+// generation. wake also calls it after publishing a controller, covering a
+// network change that arrived while the engine was still connecting.
+func (d *Daemon) scheduleNetworkReconnect(engine *proxyEngine, controller *proxy.Controller, change uint64) {
+	if engine == nil || controller == nil || engine.warpOnly || change == 0 {
+		return
+	}
+	for {
+		last := engine.networkReconnectChange.Load()
+		if last >= change {
+			return
+		}
+		if engine.networkReconnectChange.CompareAndSwap(last, change) {
+			break
+		}
+	}
 	go d.reconnectOnNewNetwork(engine, controller, change)
 }
 
