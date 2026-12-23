@@ -10,6 +10,7 @@ import (
 
 	"github.com/thisisvista/vista-vpn/core/internal/accounts"
 	"github.com/thisisvista/vista-vpn/core/internal/logx"
+	"github.com/thisisvista/vista-vpn/core/internal/netstate"
 	"github.com/thisisvista/vista-vpn/core/internal/proxy"
 )
 
@@ -271,7 +272,7 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	}
 	e.warpAttempted.Store(false)
 	d.markConnected(e, attempt)
-	if latest := d.networkChanges.Load(); latest != networkGeneration {
+	if latest := d.networkChanges.Load(); latest != networkGeneration && netstate.Connected() {
 		d.scheduleNetworkReconnect(e, controller, latest)
 	}
 	if !first {
