@@ -11,11 +11,32 @@ import 'ports.dart';
 /// stdin closes, so it never outlives the app, even after a crash. When a
 /// core already serves the data folder (started by hand, or another copy of
 /// the app), the app uses it and leaves it running on quit.
+/// Starts a program as [Process.start] does; tests put in a fake.
+typedef ProcessStarter =
+    Future<Process> Function(
+      String executable,
+      List<String> arguments, {
+      ProcessStartMode mode,
+    });
+
 class CoreProcess {
-  CoreProcess({required this.executable, required this.dataDir});
+  CoreProcess({
+    required this.executable,
+    required this.dataDir,
+    this.startLimit = const Duration(seconds: 30),
+    ProcessStarter? starter,
+  }) : _starter = starter ?? Process.start;
 
   final String executable;
   final String dataDir;
+
+  /// How long a core this app started may run without answering before
+  /// it is ended and started again, at most [maxRestarts] times.
+  final Duration startLimit;
+  static const maxRestarts = 2;
+  int _restarts = 0;
+
+  final ProcessStarter _starter;
 
   Process? _process;
   bool _running = false;
@@ -24,7 +45,15 @@ class CoreProcess {
   /// The core stopped soon after starting; it is not started again until
   /// [retryNow], so a lasting problem (a taken port) does not loop.
   bool _failedFast = false;
-  final _stderr = <String>[];
+  /// The core's stderr, retaining the beginning and end of a crash report.
+  final _stderrFirst = <String>[];
+  final _stderrLast = <String>[];
+
+  String get _stderrDetail => [
+    ..._stderrFirst,
+    if (_stderrLast.isNotEmpty) '...',
+    ..._stderrLast,
+  ].join(' ');
 
   /// The core's last structured error: `app-error: <code> <detail>` on
   /// stderr (core/doc/OPERATOR.md, desktop app mode).
@@ -57,7 +86,7 @@ class CoreProcess {
     // start the core (or wait for the one starting) without that delay.
     final port = portOf(await CoreLocator.dashboardListen(dataDir));
     if (port != null && await isFree(port)) {
-      if (_running) throw const CoreUnavailable(CoreProblem.starting);
+      if (_running) await _stillStarting();
       if (!_failedFast) {
         if (!File(executable).existsSync()) {
           throw CoreUnavailable(CoreProblem.noCore, executable);
@@ -70,6 +99,7 @@ class CoreProcess {
       final api = CoreApi(await CoreLocator.locate(dataDir));
       try {
         await api.status();
+        _restarts = 0;
         return api;
       } on Exception {
         api.close();
@@ -87,8 +117,8 @@ class CoreProcess {
       );
     }
     if (_running) {
-      // Started and still coming up; the next poll tries again.
-      throw const CoreUnavailable(CoreProblem.starting);
+      // Started and still coming up; restart it if its API never appears.
+      await _stillStarting();
     }
     if (_failedFast) {
       // It stopped right after starting: report why instead of looping.
@@ -106,7 +136,7 @@ class CoreProcess {
       }
       throw CoreUnavailable(
         CoreProblem.exited,
-        error?.detail ?? _stderr.join(' '),
+        error?.detail ?? _stderrDetail,
       );
     }
     if (!File(executable).existsSync()) {
@@ -118,7 +148,40 @@ class CoreProcess {
 
   /// Lets the next [connect] start the core at once, after the user fixed
   /// what stopped it (such as its port).
-  void retryNow() => _failedFast = false;
+  void retryNow() {
+    _failedFast = false;
+    _restarts = 0;
+  }
+
+  /// A core that does not answer within [startLimit] is restarted; after
+  /// [maxRestarts], the app reports that it is not answering.
+  Future<Never> _stillStarting() async {
+    final started = _startedAt;
+    if (started != null && DateTime.now().difference(started) > startLimit) {
+      if (_restarts >= maxRestarts) {
+        throw const CoreUnavailable(CoreProblem.notAnswering);
+      }
+      _restarts++;
+      await _end();
+      await _start();
+    }
+    throw const CoreUnavailable(CoreProblem.starting);
+  }
+
+  /// Ends a core that remained alive but never exposed its API.
+  Future<void> _end() async {
+    final p = _process;
+    _process = null;
+    _running = false;
+    if (p == null) return;
+    p.kill();
+    try {
+      await p.stdin.close().timeout(const Duration(seconds: 1));
+    } on Exception {
+      // Already gone.
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+  }
 
   /// Times the API was moved this run: a few, so a lasting problem ends in
   /// the "can't reach the core" page instead of a loop.
@@ -139,14 +202,15 @@ class CoreProcess {
   }
 
   Future<void> _start() async {
-    _stderr.clear();
+    _stderrFirst.clear();
+    _stderrLast.clear();
     _appError = null;
     _startedAt = DateTime.now();
     // On Windows detachedWithStdio: no console window for the
     // console-subsystem core, and stdin stays a pipe that closes when this
     // process ends. Elsewhere a plain child, which the app reaps (a detached
     // one leaves a zombie on Linux).
-    final p = await Process.start(
+    final p = await _starter(
       executable,
       ['-app', '-data-dir', dataDir],
       mode: Platform.isWindows
@@ -171,8 +235,14 @@ class CoreProcess {
                       detail: rest.substring(space + 1),
                     );
             }
-            _stderr.add(line);
-            if (_stderr.length > 5) _stderr.removeAt(0);
+            // The first lines carry a crash's reason; the last carry what
+            // it was doing when it stopped. The middle of a stack is noise.
+            if (_stderrFirst.length < 6) {
+              _stderrFirst.add(line);
+            } else {
+              _stderrLast.add(line);
+              if (_stderrLast.length > 4) _stderrLast.removeAt(0);
+            }
           },
           // The pipe closes when the core exits.
           onDone: () {
