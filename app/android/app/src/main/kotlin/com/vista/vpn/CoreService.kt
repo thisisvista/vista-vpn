@@ -935,6 +935,17 @@ class CoreService : VpnService() {
 
         @Synchronized
         fun stopCore() {
+            if (disconnecting) {
+                // MainActivity can finish immediately after turnOff() has
+                // queued native tunnel cleanup. Do not stop the Go daemon
+                // concurrently with that worker: queue the final core stop
+                // behind it on the same single-thread executor.
+                disconnectExecutor.execute {
+                    Tun2Socks.stop()
+                    if (mobile.Mobile.running()) mobile.Mobile.stop()
+                }
+                return
+            }
             Tun2Socks.stop()
             if (mobile.Mobile.running()) mobile.Mobile.stop()
         }
