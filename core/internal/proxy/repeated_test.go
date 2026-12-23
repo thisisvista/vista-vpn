@@ -69,6 +69,10 @@ func TestConnectionLimitRefusalsAreCollapsed(t *testing.T) {
 		t.Fatalf("held %d refusals, want 149", held)
 	}
 	s.releaseConnSlot()
+	// The accepted client must not settle a burst while refusals are recent.
+	s.rejections.mu.Lock()
+	s.rejections.last = time.Now().Add(-rejectionQuiet - time.Second)
+	s.rejections.mu.Unlock()
 	client, server := net.Pipe()
 	_ = client.Close()
 	s.handleConn(server)
