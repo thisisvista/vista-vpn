@@ -186,6 +186,25 @@ type WarpError struct{ Err error }
 func (e *WarpError) Error() string { return "WARP: " + e.Err.Error() }
 func (e *WarpError) Unwrap() error { return e.Err }
 
+// Reason removes per-destination details so concurrent failures caused by
+// the same WARP outage can be grouped into one useful log entry.
+func (e *WarpError) Reason() string {
+	msg := e.Err.Error()
+	switch {
+	case strings.Contains(msg, "WARP is not ready"):
+		return "WARP is not ready"
+	case strings.Contains(msg, "general SOCKS server failure"):
+		return "WARP did not reach the destination (general SOCKS server failure)"
+	case strings.Contains(msg, "timeout"), errors.Is(e.Err, context.DeadlineExceeded):
+		return "WARP did not answer in time; it may be looking for a new gateway"
+	case strings.Contains(msg, "refused"), strings.Contains(msg, "forcibly closed"),
+		strings.Contains(msg, "reset"), strings.Contains(msg, "EOF"):
+		return "WARP closed the connection; it may be starting again"
+	default:
+		return "WARP: " + msg
+	}
+}
+
 // NewRoutedOpener routes the tunnels of upstream; Close stops its speed
 // sampling.
 func NewRoutedOpener(upstream tunnelOpener) *RoutedOpener {
