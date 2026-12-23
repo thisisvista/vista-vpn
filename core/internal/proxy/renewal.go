@@ -225,6 +225,9 @@ func LastingWakeFailure(err error, now time.Time) bool {
 }
 
 func (c *Controller) RunRenewalLoop() {
+	if c.warpOnly {
+		return // WARP Only has no Mozilla pass to renew.
+	}
 	for {
 		if c.isClosed() {
 			return
@@ -691,6 +694,9 @@ func (c *Controller) adoptPass(pass *guardian.ProxyPassInfo) error {
 // account near its switch point (noteTraffic), so the next account takes
 // over without waiting for the pass renewal, which reads it otherwise.
 func (c *Controller) RunQuotaMonitorLoop() {
+	if c.warpOnly {
+		return // WARP Only has no Mozilla quota.
+	}
 	for {
 		select {
 		case <-c.done:
