@@ -146,7 +146,7 @@ class CoreService : VpnService() {
                 if (caps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) return
                 // A "no network" report from an earlier run of the VPN is
                 // taken back too, or the core would wait for a network.
-                val changed = (current != null && current != network) || (current == null && lost) || reportedDown
+                val changed = current != network || lost || reportedDown
                 current = network
                 lost = false
                 setUnderlyingNetworks(arrayOf(network))
@@ -156,7 +156,7 @@ class CoreService : VpnService() {
                 // Always send the identity, including an empty one: if Android
                 // cannot fingerprint this network, clear any previous network's
                 // preference rather than accidentally reusing it.
-                mobile.Mobile.networkChangedWithIdentity(true, identity)
+                mobile.Mobile.networkChangedWithIdentityAndForce(true, identity, changed)
                 reportedDown = false
                 if (offline) {
                     offline = false
