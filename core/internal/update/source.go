@@ -57,7 +57,7 @@ const versionPrefix = "# Vista VPN version: "
 
 func (m *Manager) defaultSource(v string) Source {
 	base := m.baseURL + "v" + v + "/"
-	return Source{AssetName(v), base + AssetName(v), base + SumsFile, base + SigFile}
+	return Source{File: AssetName(v), URL: base + AssetName(v), ChecksumsURL: base + SumsFile, SignatureURL: base + SigFile}
 }
 
 func (s Source) validate() error {
