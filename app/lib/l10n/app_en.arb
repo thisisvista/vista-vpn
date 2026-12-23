@@ -333,6 +333,7 @@
   },
   "errNotAnswering": "The core is not answering.",
   "errRefused": "The core refused the app; it may belong to another copy.",
+  "settingsNoMatch": "No matching settings.",
   "settingsTitle": "Settings",
   "resetSettings": "Reset settings",
   "resetSettingsHint": "Restore connection settings to their defaults. Accounts and personal choices stay.",
