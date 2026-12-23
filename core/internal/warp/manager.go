@@ -1232,9 +1232,27 @@ func fingerprintEnvironment(name string) []string {
 
 // validateOptions rejects unsupported manual Aether settings before the child
 // process is started. Config validation applies the same bounds to saved data.
+func validSNIHost(s string) bool {
+	if len(s) > 253 || !strings.Contains(s, ".") {
+		return false
+	}
+	for _, label := range strings.Split(s, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, r := range label {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' ||
+				r >= '0' && r <= '9' || r == '-') {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func validateOptions(o Options) error {
-	if o.SNI != "" && (len(o.SNI) > 253 || strings.ContainsAny(o.SNI, " /\\:\t\r\n\x00")) {
-		return errors.New("WARP SNI must be a DNS name without a scheme or port")
+	if o.SNI != "" && !validSNIHost(o.SNI) {
+		return errors.New("WARP SNI must be a DNS host name such as chatgpt.com")
 	}
 	switch o.IP {
 	case "", "v4", "v6", "both":
