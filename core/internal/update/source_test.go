@@ -2,6 +2,7 @@ package update
 
 import (
 	"crypto/ed25519"
+	"errors"
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
@@ -142,5 +143,116 @@ func TestManifestSourceRejectsUnsafeURLsAndPaths(t *testing.T) {
 		if source.validate() == nil {
 			t.Errorf("accepted file %q", name)
 		}
+	}
+}
+
+
+// githubFails models a network that cannot reach GitHub.
+type githubFails struct {
+	next  http.RoundTripper
+	asked *[]string
+}
+
+func (g githubFails) RoundTrip(req *http.Request) (*http.Response, error) {
+	*g.asked = append(*g.asked, req.URL.String())
+	if strings.EqualFold(req.URL.Hostname(), "github.com") {
+		return nil, errors.New("filtered in the test")
+	}
+	return g.next.RoundTrip(req)
+}
+
+type updateRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f updateRoundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+func TestUpdatesComeThroughSignedMirrorsWhenGitHubIsFiltered(t *testing.T) {
+	r := newRelease(t, "1.2.3")
+	name := "Vista-VPN-Windows-x64.zip"
+	r.files[name] = r.files[AssetName(r.version)]
+	delete(r.files, AssetName(r.version))
+	signVersion(r, r.version)
+	github := "https://github.com/thisisvista/vista-vpn/releases/download/v1.2.3/"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		target, ok := strings.CutPrefix(req.URL.Path, "/good/")
+		if !ok || !strings.HasPrefix(target, github) {
+			http.NotFound(w, req)
+			return
+		}
+		w.Write(r.files[fileOf(target)])
+	}))
+	defer server.Close()
+	var asked []string
+	transport := githubFails{next: server.Client().Transport, asked: &asked}
+	source := Source{
+		File: name, URL: github + name, ChecksumsURL: github + SumsFile,
+		SignatureURL: github + SigFile,
+		Mirrors: []string{server.URL + "/bad/", server.URL + "/good/"},
+	}
+	appDir, dataDir := appFolder(t, "1.0.0", true)
+	m := New(Options{DataDir: dataDir, AppDir: appDir, Current: "1.0.0", Transports: func() []http.RoundTripper {
+		return []http.RoundTripper{transport, transport}
+	}})
+	if err := m.DownloadFrom(r.version, source); err != nil {
+		t.Fatal(err)
+	}
+	if s := waitState(t, m); s.State != StateReady {
+		t.Fatalf("download through mirror: %+v", s)
+	}
+	if len(asked) < 3 || asked[0] != github+SumsFile || asked[1] != github+SumsFile ||
+		!strings.HasSuffix(asked[len(asked)-1], "/good/"+github+name) {
+		t.Fatalf("requested URLs: %v", asked)
+	}
+
+	// An explicit empty list disables defaults.
+	appDir, dataDir = appFolder(t, "1.0.0", true)
+	asked = nil
+	none := source
+	none.Mirrors = []string{}
+	m = New(Options{DataDir: dataDir, AppDir: appDir, Current: "1.0.0", Transports: func() []http.RoundTripper {
+		return []http.RoundTripper{transport}
+	}})
+	if err := m.DownloadFrom(r.version, none); err != nil {
+		t.Fatal(err)
+	}
+	if s := waitState(t, m); s.State != StateFailed {
+		t.Fatalf("without mirrors: %+v", s)
+	}
+
+	// A real GitHub refusal is not hidden by a mirror.
+	appDir, dataDir = appFolder(t, "1.0.0", true)
+	var notFoundAsked []string
+	notFound := updateRoundTripFunc(func(req *http.Request) (*http.Response, error) {
+		notFoundAsked = append(notFoundAsked, req.URL.String())
+		if strings.EqualFold(req.URL.Hostname(), "github.com") {
+			return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Request: req}, nil
+		}
+		return server.Client().Transport.RoundTrip(req)
+	})
+	m = New(Options{DataDir: dataDir, AppDir: appDir, Current: "1.0.0", Transports: func() []http.RoundTripper {
+		return []http.RoundTripper{notFound}
+	}})
+	if err := m.DownloadFrom(r.version, source); err != nil {
+		t.Fatal(err)
+	}
+	if s := waitState(t, m); s.State != StateFailed || len(notFoundAsked) != 1 {
+		t.Fatalf("a GitHub 404 must not be mirrored: %+v, asked %v", s, notFoundAsked)
+	}
+
+	if mirrors := (Source{}).mirrors(); len(mirrors) != 1 || mirrors[0] != "https://gh-proxy.org/" {
+		t.Fatalf("default mirrors: %v", mirrors)
+	}
+	for _, mirror := range []string{"http://mirror.example/", "https://mirror.example", "https://mirror.example/?url=", "https://user:pass@mirror.example/"} {
+		bad := source
+		bad.Mirrors = []string{mirror}
+		if bad.validate() == nil {
+			t.Errorf("accepted unsafe mirror %q", mirror)
+		}
+	}
+	other := Source{File: name, URL: "https://cdn.example/package.zip", ChecksumsURL: github + SumsFile, SignatureURL: github + SigFile}
+	through, ok := other.through("https://mirror.example/")
+	if !ok || through.URL != other.URL || through.ChecksumsURL != "https://mirror.example/"+github+SumsFile {
+		t.Fatalf("through mirror: %+v", through)
 	}
 }
