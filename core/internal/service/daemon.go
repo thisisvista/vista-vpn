@@ -634,9 +634,13 @@ func (d *Daemon) SetOn(on bool) {
 	d.endAutoConnect()
 	d.endConnect()
 	if !on {
-		// Cancel Aether immediately on an explicit Disconnect. Waiting for the
-		// supervisor to process RequestRestart can leave a Gateway scan or
-		// detached WARP prewarm running after the user has turned the proxy off.
+		// An explicit Disconnect means fully off: do not retain the ready
+		// Aether sidecar for the reconnect grace period. Mark this before the
+		// supervisor handles RequestRestart so engine.stop tears it down.
+		if !d.isOff() {
+			d.restartDropIdleWarp.Store(true)
+		}
+		// Cancel an in-flight Gateway scan or detached WARP prewarm too.
 		d.cancelWarpStartup()
 	}
 	d.setOn(on)
