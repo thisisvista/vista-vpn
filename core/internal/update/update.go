@@ -728,6 +728,28 @@ func fileHash(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
+var stallTimeout = time.Minute
+
+var errStalled = errors.New("the download stopped receiving data")
+
+func stalled(ctx context.Context, err error) error {
+	if errors.Is(context.Cause(ctx), errStalled) {
+		return errStalled
+	}
+	return err
+}
+
+type progress struct {
+	m     *Manager
+	stall *time.Timer
+}
+
+func (p progress) Write(b []byte) (int, error) {
+	p.stall.Reset(stallTimeout)
+	p.m.setStatus(func(s *Status) { s.Done += int64(len(b)) })
+	return len(b), nil
+}
+
 // checkedHash checks the list's signature and returns the SHA-256 that it
 // gives name.
 func checkedHash(sums, sig []byte, name string) (string, error) {
