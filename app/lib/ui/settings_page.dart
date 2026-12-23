@@ -146,8 +146,8 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.advanced, l.listSource),
   (SettingsSection.advanced, l.removeTunService),
   (SettingsSection.advanced, l.addProgram),
-  (SettingsSection.edge, 'Custom Edge'),
-  (SettingsSection.usage, 'Data usage'),
+  (SettingsSection.edge, l.localeName.startsWith('fa') ? 'Edge سفارشی' : 'Custom Edge'),
+  (SettingsSection.usage, l.localeName.startsWith('fa') ? 'مصرف داده' : 'Data usage'),
 ];
 
 String settingsSectionName(AppLocalizations l, SettingsSection section) {
