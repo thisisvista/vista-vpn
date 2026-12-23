@@ -203,6 +203,10 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 		ctx = attempt.ctx
 	}
 	started := time.Now()
+	// A network transition can arrive while connectEngine/reconnectEngine is
+	// still building a controller. networkChange then sees no controller and
+	// cannot schedule recovery, so remember the generation for publication.
+	networkGeneration := d.networkChanges.Load()
 	first := !e.connected
 	server, _ := e.selection()
 	var controller *proxy.Controller
