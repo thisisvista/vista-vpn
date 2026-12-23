@@ -54,9 +54,10 @@ object Tun2Socks {
 
     /**
      * Restarts the packet processor on the existing VPN device. If the
-     * previous native run ended unexpectedly, JNI first stops its TUN
-     * packet dropper, then starts the processor. If this run also fails,
-     * JNI returns to dropping packets instead of releasing the VPN device.
+     * previous native run ended unexpectedly, JNI joins that worker before
+     * starting a new one on the same VPN device. If startup fails, the device
+     * remains owned here but has no packet processor until a later retry or
+     * stop; traffic is not forwarded while the processor is absent.
      */
     @Synchronized
     fun restart(configPath: String): Boolean {
@@ -71,7 +72,7 @@ object Tun2Socks {
 
     /**
      * True when the VPN device is still held but the native packet processor
-     * has ended. JNI keeps draining and discarding packets in this state.
+     * has ended. No worker reads or forwards packets until it is restarted.
      */
     @Synchronized
     fun ended(): Boolean = device != null && !TProxyIsRunning()
