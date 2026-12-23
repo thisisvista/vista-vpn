@@ -94,6 +94,80 @@ enum SettingsSection {
 /// A section's icon and name.
 typedef SettingsEntry = (SettingsSection, IconData, String);
 
+/// Searchable setting labels and the section that contains each one.
+List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
+  (SettingsSection.general, l.sectionGeneral),
+  (SettingsSection.general, l.language),
+  (SettingsSection.general, l.theme),
+  (SettingsSection.general, l.closeBehavior),
+  (SettingsSection.general, l.showPublicIp),
+  (SettingsSection.general, l.speedInNotification),
+  (SettingsSection.general, l.startOnBoot),
+  (SettingsSection.general, l.autostartShowsWindow),
+  (SettingsSection.general, l.connectOnStartup),
+  (SettingsSection.connection, l.sectionConnection),
+  (SettingsSection.connection, l.transport),
+  (SettingsSection.connection, l.ipVersion),
+  (SettingsSection.connection, l.tunMtu),
+  (SettingsSection.connection, l.localProxy),
+  (SettingsSection.connection, l.connectionMode),
+  (SettingsSection.connection, l.proxyPort),
+  (SettingsSection.connection, l.listenAddress),
+  (SettingsSection.connection, l.proxyLogin),
+  (SettingsSection.warp, 'WARP'),
+  (SettingsSection.relay, l.sharedRelay),
+  (SettingsSection.relay, l.personalRelay),
+  (SettingsSection.relay, l.apiRelayUse),
+  (SettingsSection.relay, l.apiRelay),
+  (SettingsSection.fragment, l.tlsFragment),
+  (SettingsSection.routing, l.sectionRouting),
+  (SettingsSection.routing, l.region),
+  (SettingsSection.routing, l.bypassApps),
+  (SettingsSection.routing, l.routingDirect),
+  (SettingsSection.routing, l.blockAds),
+  (SettingsSection.routing, l.rulesTitle),
+  (SettingsSection.routing, l.directRules),
+  (SettingsSection.routing, l.blockRules),
+  (SettingsSection.routing, l.resolveDomains),
+  (SettingsSection.routing, l.routingLists),
+  (SettingsSection.routing, l.testDestination),
+  (SettingsSection.tun, l.sectionTun),
+  (SettingsSection.tun, l.udpNoticeSetting),
+  (SettingsSection.tun, l.tunPrograms),
+  (SettingsSection.dns, l.sectionDns),
+  (SettingsSection.dns, l.dnsPreset),
+  (SettingsSection.dns, l.dnsCustom),
+  (SettingsSection.dns, l.dnsFallback),
+  (SettingsSection.advanced, l.appPort),
+  (SettingsSection.advanced, l.webDashboard),
+  (SettingsSection.advanced, l.upstreamProxy),
+  (SettingsSection.advanced, l.updateLists),
+  (SettingsSection.advanced, l.listSource),
+  (SettingsSection.advanced, l.removeTunService),
+  (SettingsSection.advanced, l.addProgram),
+];
+
+String settingsSectionName(AppLocalizations l, SettingsSection section) {
+  for (final (_, entries) in settingsGroups(l, tun: true)) {
+    for (final (which, _, name) in entries) {
+      if (which == section) return name;
+    }
+  }
+  return l.settingsTitle;
+}
+
+bool settingOnThisPlatform(AppLocalizations l, String name) {
+  final computer = Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+  final computerOnly = {
+    l.closeBehavior, l.startOnBoot, l.autostartShowsWindow, l.connectOnStartup,
+  };
+  final androidOnly = {l.speedInNotification};
+  if (!computer && computerOnly.contains(name)) return false;
+  if (!Platform.isAndroid && androidOnly.contains(name)) return false;
+  return true;
+}
+
+
 /// The sections in the order a computer's list shows them, by group with its
 /// title; TUN settings where the computer has the TUN mode ([tun]). Servers,
 /// accounts, logs, and About are in the side menu there; the phone's list has
@@ -186,6 +260,8 @@ class SettingsGroup extends StatelessWidget {
 class _SettingsPageState extends State<SettingsPage> {
   /// The section shown; null for the list of sections.
   late SettingsSection? _open = widget.section ?? widget.opening;
+  String _query = '';
+  final _search = TextEditingController();
 
   /// The core's config.json as raw JSON; null until read.
   Map<String, Object?>? _config;
@@ -198,6 +274,12 @@ class _SettingsPageState extends State<SettingsPage> {
   void initState() {
     super.initState();
     _load();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -381,19 +463,89 @@ class _SettingsPageState extends State<SettingsPage> {
                 trailing: const Icon(Icons.chevron_right_rounded),
                 onTap: onTap,
               );
+          bool matches(String name) =>
+              _query.isEmpty || foldForSearch(name).contains(_query);
+          final shown = [
+            for (final (title, entries) in groups)
+              (
+                title,
+                [for (final entry in entries) if (matches(entry.$3)) entry],
+              ),
+          ].where((g) => g.$2.isNotEmpty).toList();
+          final hits = _query.isEmpty
+              ? const <(SettingsSection, String)>[]
+              : [
+                  for (final entry in settingsIndex(l))
+                    if (foldForSearch(entry.$2).contains(_query) &&
+                        sections.any((e) => e.$1 == entry.$1) &&
+                        settingOnThisPlatform(l, entry.$2) &&
+                        !shown.any((g) => g.$2.any(
+                              (e) => e.$1 == entry.$1 && e.$3 == entry.$2,
+                            )))
+                      entry,
+                ];
           return ListView(
             padding: pagePadding(context),
             children: [
               PageTitle(l.settingsTitle),
-              for (final (title, entries) in groups)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: TextField(
+                  controller: _search,
+                  onChanged: (v) => setState(() => _query = foldForSearch(v)),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: l.search,
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: _search.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: MaterialLocalizations.of(context).deleteButtonTooltip,
+                            icon: const Icon(Icons.close_rounded),
+                            onPressed: () => setState(() {
+                              _search.clear();
+                              _query = '';
+                            }),
+                          ),
+                    border: const OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              if (shown.isEmpty && hits.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 32),
+                  child: Text(
+                    l.settingsNoMatch,
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              for (final (title, entries) in shown)
                 SettingsGroup(
                   title: title,
                   tiles: [
                     for (final (section, icon, name) in entries)
                       row(icon, name, () => setState(() => _open = section)),
                     if (onOpenLogs != null &&
-                        entries.last.$1 == SettingsSection.advanced)
+                        entries.any((e) => e.$1 == SettingsSection.advanced) &&
+                        matches(l.navLogs))
                       row(Icons.receipt_long_outlined, l.navLogs, onOpenLogs),
+                  ],
+                ),
+              if (hits.isNotEmpty)
+                SettingsGroup(
+                  title: l.settingsTitle,
+                  tiles: [
+                    for (final (section, name) in hits)
+                      ListTile(
+                        leading: const Icon(Icons.chevron_right_rounded),
+                        title: Text(name),
+                        subtitle: Text(settingsSectionName(l, section)),
+                        onTap: () => setState(() => _open = section),
+                      ),
                   ],
                 ),
             ],
