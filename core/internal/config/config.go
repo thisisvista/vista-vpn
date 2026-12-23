@@ -381,11 +381,15 @@ const (
 // applied to Vista's WARP sidecar. Empty values leave the engine defaults.
 func ValidateWarpOptions(w Warp) error {
 	if w.SNI != "" {
-		if len(w.SNI) > 253 || strings.ContainsAny(w.SNI, " /\\:\t\r\n\x00") {
-			return errors.New("sni must be a DNS name without a scheme or port")
+		// Match Arman's HostName contract: at least two DNS labels, no
+		// trailing dot, and no label beginning or ending with a hyphen.
+		if len(w.SNI) > 253 || !strings.Contains(w.SNI, ".") ||
+			strings.ContainsAny(w.SNI, " /\\:\t\r\n\x00") {
+			return errors.New("sni must be a DNS host name such as chatgpt.com")
 		}
-		for _, label := range strings.Split(strings.TrimSuffix(strings.ToLower(w.SNI), "."), ".") {
-			if label == "" || len(label) > 63 || strings.Trim(label, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
+		for _, label := range strings.Split(w.SNI, ".") {
+			if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' ||
+				strings.Trim(label, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") != "" {
 				return fmt.Errorf("sni %q is not a valid DNS name", w.SNI)
 			}
 		}
