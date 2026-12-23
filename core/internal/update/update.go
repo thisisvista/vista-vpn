@@ -750,6 +750,32 @@ func (p progress) Write(b []byte) (int, error) {
 	return len(b), nil
 }
 
+// stallTimeout is how long a download may receive no data before it is
+// considered stalled. Tests shorten it.
+var stallTimeout = time.Minute
+
+var errStalled = errors.New("the download stopped receiving data")
+
+// stalled reports the stall timeout when the download context ended for it.
+func stalled(ctx context.Context, err error) error {
+	if errors.Is(context.Cause(ctx), errStalled) {
+		return errStalled
+	}
+	return err
+}
+
+// progress counts downloaded bytes and resets the no-progress timer.
+type progress struct {
+	m     *Manager
+	stall *time.Timer
+}
+
+func (p progress) Write(b []byte) (int, error) {
+	p.stall.Reset(stallTimeout)
+	p.m.setStatus(func(s *Status) { s.Done += int64(len(b)) })
+	return len(b), nil
+}
+
 // checkedHash checks the list's signature and returns the SHA-256 that it
 // gives name.
 func checkedHash(sums, sig []byte, name string) (string, error) {
