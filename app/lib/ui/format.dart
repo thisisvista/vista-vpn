@@ -23,9 +23,9 @@ String maskEmail(String email) {
 String foldForSearch(String text) => text
     .toLowerCase()
     .trim()
-    .replaceAll('\\u064A', '\\u06CC')
-    .replaceAll('\\u0643', '\\u06A9')
-    .replaceAll('\\u200C', ' ');
+    .replaceAll('\u064A', '\u06CC')
+    .replaceAll('\u0643', '\u06A9')
+    .replaceAll('\u200C', ' ');
 
 String formatBytes(int bytes) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
