@@ -210,6 +210,28 @@ var WarpServiceRules = map[string][]string{
 // DefaultWarpServices are the built-in services offered for WARP-only routing.
 var DefaultWarpServices = []string{"telegram", "instagram", "whatsapp", "youtube"}
 
+// earlierWarpRules were stored in routing.warp before built-in services
+// became selectable. Remove these presets on load so they are not duplicated
+// as user-defined rules alongside routing.warp_services.
+var earlierWarpRules = []string{
+	"domain:telegram.org", "domain:t.me", "domain:telegram.me", "domain:telegram.dog",
+	"domain:telesco.pe", "domain:tdesktop.com", "domain:tg.dev", "domain:telegra.ph",
+	"domain:graph.org", "domain:cdn-telegram.org", "domain:telegram-cdn.org",
+	"domain:fragment.com", "domain:comments.app",
+	"91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22",
+	"91.108.20.0/22", "91.108.56.0/22", "91.105.192.0/23", "95.161.64.0/20",
+	"149.154.160.0/20", "185.76.151.0/24",
+	"2001:67c:4e8::/48", "2001:b28:f23c::/48", "2001:b28:f23d::/48", "2001:b28:f23f::/48",
+	"2a0a:f280::/32",
+	"domain:instagram.com", "domain:cdninstagram.com", "domain:ig.me", "domain:instagr.am",
+	"domain:fbcdn.net", "domain:fbsbx.com",
+	"domain:whatsapp.net", "domain:whatsapp.com", "domain:wa.me", "domain:whatsapp.biz",
+	"domain:youtube.com", "domain:youtu.be", "domain:yt.be", "domain:googlevideo.com",
+	"domain:ytimg.com", "domain:yt3.ggpht.com", "domain:yt4.ggpht.com",
+	"domain:youtubei.googleapis.com", "domain:youtube.googleapis.com",
+	"domain:youtube-nocookie.com", "domain:youtubekids.com",
+}
+
 // WarpRules combines the selected service presets and user-defined WARP rules.
 func (r Routing) WarpRules() []string {
 	var rules []string
@@ -642,6 +664,22 @@ func Load(path string) (cfg Config, created bool, err error) {
 	}
 	if cfg.Routing.Block == nil {
 		cfg.Routing.Block = []string{}
+	}
+	// Older releases stored the built-in Telegram, Instagram, WhatsApp and
+	// YouTube presets directly in routing.warp. They now come from the
+	// selectable routing.warp_services list; keep only genuinely custom rules.
+	keptWarp := make([]string, 0, len(cfg.Routing.Warp))
+	removedOldPreset := false
+	for _, rule := range cfg.Routing.Warp {
+		if slices.Contains(earlierWarpRules, rule) {
+			removedOldPreset = true
+			continue
+		}
+		keptWarp = append(keptWarp, rule)
+	}
+	if cfg.Routing.Warp == nil || removedOldPreset {
+		cfg.Routing.Warp = keptWarp
+		rewrite = true
 	}
 	cfg.Tun.Programs = CleanTunPrograms(cfg.Tun.Programs)
 	// Version 1 added the region's preset rules by itself; they are in
