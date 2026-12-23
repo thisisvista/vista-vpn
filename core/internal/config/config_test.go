@@ -183,6 +183,19 @@ func TestWarpModes(t *testing.T) {
 	}
 }
 
+func TestValidateWarpSNIHostMatchesArman(t *testing.T) {
+	for _, sni := range []string{"chatgpt.com", "Chat.OpenAI.com", "a-b.example"} {
+		if err := ValidateWarpOptions(Warp{SNI: sni}); err != nil {
+			t.Errorf("valid SNI %q rejected: %v", sni, err)
+		}
+	}
+	for _, sni := range []string{"chatgpt", "-a.com", "a-.com", "a..com", "a.com."} {
+		if err := ValidateWarpOptions(Warp{SNI: sni}); err == nil {
+			t.Errorf("invalid SNI %q accepted", sni)
+		}
+	}
+}
+
 func TestLoadRejectsInvalidConfig(t *testing.T) {
 	for name, body := range map[string]string{
 		"country and server":     `{"proxy":{"country":"US","server":"us.example:443"}}`,
