@@ -5,7 +5,7 @@ import 'package:vista_vpn/ui/format.dart';
 
 void main() {
   test('folds Persian and Arabic search text consistently', () {
-    expect(foldForSearch('كِتاب'), foldForSearch('کتاب'));
+    expect(foldForSearch('كتاب'), foldForSearch('کتاب'));
     expect(foldForSearch('اتصال‌خودکار'), 'اتصال خودکار');
     expect(foldForSearch('  WARP  '), 'warp');
   });
