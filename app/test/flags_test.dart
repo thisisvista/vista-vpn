@@ -16,7 +16,7 @@ class _FlagCore implements CoreApi {
   @override
   Future<Uint8List?> flag(String code) async {
     asked.add(code);
-    return code == 'ir'
+    return code == 'bd'
         ? Uint8List.fromList(
             utf8.encode(
               '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3">'
@@ -47,7 +47,7 @@ void main() {
       home: Row(
         children: [
           CountryFlag(code: 'NL'),
-          CountryFlag(code: 'IR'),
+          CountryFlag(code: 'BD'),
           CountryFlag(code: 'ZZ'),
         ],
       ),
@@ -56,12 +56,12 @@ void main() {
     await tester.pumpAndSettle();
 
     // Carried: not asked; Iran from the core; none for ZZ: its code.
-    expect(core.asked, ['ir', 'zz']);
+    expect(core.asked, ['bd', 'zz']);
     expect(find.byType(SvgPicture), findsNWidgets(2));
     expect(find.text('ZZ'), findsOneWidget);
 
     await tester.pumpWidget(flags());
     await tester.pumpAndSettle();
-    expect(core.asked, ['ir', 'zz'], reason: 'asked once per run');
+    expect(core.asked, ['bd', 'zz'], reason: 'asked once per run');
   });
 }
