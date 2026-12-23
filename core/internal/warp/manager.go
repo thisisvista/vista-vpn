@@ -388,7 +388,7 @@ func (m *Manager) Start(ctx context.Context, options Options) (string, error) {
 			if len(preferred) > 0 {
 				logx.Info("Aether: %d remembered WARP gateways passed the TLS preflight", len(preferred))
 			} else {
-				logx.Info("Aether: no remembered WARP gateway passed preflight; starting a fresh gateway scan")
+				logx.Info("Aether: no operator-preferred WARP gateway passed preflight; Aether will try its own last successful gateway before scanning")
 			}
 		}
 		if options.Endpoint != "" || transport == "h3" {
