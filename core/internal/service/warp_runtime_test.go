@@ -29,6 +29,29 @@ func TestWarpOnlyNeedsReset(t *testing.T) {
 	}
 }
 
+func TestShouldRetestWarpAfterReady(t *testing.T) {
+	for _, tt := range []struct {
+		name                string
+		warpOnly            bool
+		usingScopedUpstream bool
+		hasLastTest         bool
+		lastTestOK          bool
+		want                bool
+	}{
+		{name: "WARP Only always retests", warpOnly: true, want: true},
+		{name: "active WARP route retests a failed test", usingScopedUpstream: true, hasLastTest: true, want: true},
+		{name: "active WARP route does not retest a passed test", usingScopedUpstream: true, hasLastTest: true, lastTestOK: true, want: false},
+		{name: "background prewarm does not retest", hasLastTest: true, want: false},
+		{name: "no previous test does not retest fallback", usingScopedUpstream: true, want: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := shouldRetestWarpAfterReady(tt.warpOnly, tt.usingScopedUpstream, tt.hasLastTest, tt.lastTestOK); got != tt.want {
+				t.Fatalf("shouldRetestWarpAfterReady() = %t, want %t", got, tt.want)
+			}
+		})
+	}
+}
+
 func TestWaitForWarpManagerReadyHonorsCancellation(t *testing.T) {
 	manager := warp.New("/unused", t.TempDir())
 	ctx, cancel := context.WithCancel(context.Background())
