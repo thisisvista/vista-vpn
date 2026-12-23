@@ -955,7 +955,7 @@ func (d *Daemon) reconnectEngine(ctx context.Context, e *proxyEngine) (*proxy.Co
 	if err == nil && controller != nil && !controller.UsesScopedUpstream() && prewarmStarted.Load() {
 		d.stopUnusedWarpPrewarm(e)
 	}
-	if err != nil && ctx.Err() == nil && e.cfg.Warp.Mode == config.WarpModeFallback {
+	if err != nil && ctx.Err() == nil && e.cfg.Warp.Mode == config.WarpModeFallback && warpCanHelp(err) {
 		if warpReady == nil {
 			warpReady = d.prewarmWarp(e)
 		}
