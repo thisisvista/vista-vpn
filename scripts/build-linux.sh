@@ -77,7 +77,10 @@ import zipfile
 
 root, output = sys.argv[1:]
 with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-    for directory, _, files in os.walk(os.path.join(root, "vista-vpn")):
+    for directory, subdirectories, files in os.walk(os.path.join(root, "vista-vpn")):
+        subdirectories.sort()
+        relative_directory = os.path.relpath(directory, root)
+        archive.writestr(relative_directory.rstrip("/") + "/", "")
         for filename in sorted(files):
             path = os.path.join(directory, filename)
             archive.write(path, os.path.relpath(path, root))
