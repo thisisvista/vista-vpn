@@ -42,7 +42,7 @@ type networkWarpGateway struct {
 
 type networkWarpSNI struct { Name string `json:"name"`; UpdatedAt time.Time `json:"updated_at"` }
 
-const rememberedOperatorSNIAge = 30 * 24 * time.Hour
+const rememberedOperatorSNIAge = 60 * 24 * time.Hour
 const maxRememberedOperators = 32
 
 type networkWarpMemory struct {
