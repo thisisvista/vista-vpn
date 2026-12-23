@@ -442,14 +442,20 @@ jobs:
           # take only updates it signed; without it they take none.
           VISTA_VPN_SIGNING_KEY: ${{ secrets.VISTA_VPN_SIGNING_KEY }}
         run: bash scripts/build-linux.sh
-      - name: Verify WARP engine payload
+      - name: Verify Linux archives
         run: |
-          archive="dist/Vista-VPN-${{ needs.test.outputs.version }}-Linux-${{ matrix.arch }}.tar.gz"
-          tar -tzf "$archive" | grep -Fx "vista-vpn/core/aether"
+          stem="dist/Vista-VPN-${{ needs.test.outputs.version }}-Linux-${{ matrix.arch }}"
+          tar -tzf "$stem.tar.gz" | grep -Fx "vista-vpn/core/aether"
+          unzip -Z1 "$stem.zip" | grep -Fx "vista-vpn/core/aether"
+          tar -tzf "$stem.tar.gz" | sort > "$RUNNER_TEMP/tar-files"
+          unzip -Z1 "$stem.zip" | sort > "$RUNNER_TEMP/zip-files"
+          diff -u "$RUNNER_TEMP/tar-files" "$RUNNER_TEMP/zip-files"
       - name: Release name
         run: |
           mkdir out
-          mv "dist/Vista-VPN-${{ needs.test.outputs.version }}-Linux-${{ matrix.arch }}.tar.gz" "out/Vista-VPN-Linux-${{ matrix.arch }}.tar.gz"
+          stem="dist/Vista-VPN-${{ needs.test.outputs.version }}-Linux-${{ matrix.arch }}"
+          mv "$stem.tar.gz" "out/Vista-VPN-Linux-${{ matrix.arch }}.tar.gz"
+          mv "$stem.zip" "out/Vista-VPN-Linux-${{ matrix.arch }}.zip"
       - uses: actions/upload-artifact@v7
         with:
           name: linux-desktop-${{ matrix.arch }}
