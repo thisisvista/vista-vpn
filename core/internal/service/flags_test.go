@@ -15,7 +15,7 @@ import (
 // two letters and answers that are not SVG images are refused.
 func TestFlagsBuiltInDownloadedAndKept(t *testing.T) {
 	d := newTestDaemon(t)
-	const svg = `<svg xmlns="http://www.w3.org/2000/svg" id="flag-icons-ir" viewBox="0 0 640 480"></svg>`
+	const svg = `<svg xmlns="http://www.w3.org/2000/svg" id="flag-icons-bd" viewBox="0 0 640 480"></svg>`
 	var requests atomic.Int32
 	online := true
 	setCoreControlPlane(t, func(r *http.Request) (*http.Response, error) {
@@ -24,7 +24,7 @@ func TestFlagsBuiltInDownloadedAndKept(t *testing.T) {
 			return nil, errors.New("offline")
 		}
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/ir.svg") && r.URL.Host == "cdn.jsdelivr.net":
+		case strings.HasSuffix(r.URL.Path, "/bd.svg") && r.URL.Host == "cdn.jsdelivr.net":
 			return coreResponse(r, http.StatusOK, svg, nil), nil
 		case strings.HasSuffix(r.URL.Path, "/xk.svg"):
 			return coreResponse(r, http.StatusOK, "<html>blocked</html>", nil), nil
@@ -33,25 +33,27 @@ func TestFlagsBuiltInDownloadedAndKept(t *testing.T) {
 	})
 	client := newDashboardClient(t, d)
 
-	// Built in: no request.
-	if rec := client.do(http.MethodGet, "/flags/nl.svg", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<svg") {
-		t.Fatalf("built-in flag: %d", rec.Code)
+	// Built in: no request. Iran is bundled just like Arman's build.
+	for _, code := range []string{"nl", "ir"} {
+		if rec := client.do(http.MethodGet, "/flags/"+code+".svg", nil); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "<svg") {
+			t.Fatalf("built-in %s flag: %d", code, rec.Code)
+		}
 	}
 	if requests.Load() != 0 {
 		t.Fatal("a built-in flag is not downloaded")
 	}
 
 	// Missing: downloaded once and kept.
-	rec := client.do(http.MethodGet, "/flags/ir.svg", nil)
+	rec := client.do(http.MethodGet, "/flags/bd.svg", nil)
 	if rec.Code != http.StatusOK || rec.Body.String() != svg || rec.Header().Get("Content-Type") != "image/svg+xml" {
 		t.Fatalf("downloaded flag: %d %q", rec.Code, rec.Header().Get("Content-Type"))
 	}
-	if data, err := os.ReadFile(filepath.Join(d.paths.Dir, "flags", "ir.svg")); err != nil || string(data) != svg {
+	if data, err := os.ReadFile(filepath.Join(d.paths.Dir, "flags", "bd.svg")); err != nil || string(data) != svg {
 		t.Fatalf("the flag is kept: %v", err)
 	}
 	online = false
 	before := requests.Load()
-	if rec := client.do(http.MethodGet, "/flags/ir.svg", nil); rec.Code != http.StatusOK || requests.Load() != before {
+	if rec := client.do(http.MethodGet, "/flags/bd.svg", nil); rec.Code != http.StatusOK || requests.Load() != before {
 		t.Fatalf("a kept flag is served without the network: %d", rec.Code)
 	}
 
