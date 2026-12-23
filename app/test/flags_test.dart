@@ -9,7 +9,7 @@ import 'package:vista_vpn/core/core_api.dart';
 import 'package:vista_vpn/core/remote_flags.dart';
 import 'package:vista_vpn/ui/widgets.dart';
 
-/// A core that has the flag of Iran only.
+/// A core that has the flag of Bangladesh only.
 class _FlagCore implements CoreApi {
   final asked = <String>[];
 
