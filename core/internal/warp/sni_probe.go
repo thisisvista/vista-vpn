@@ -186,6 +186,5 @@ func chooseAutomaticSNI(ctx context.Context, options Options) (string, error) {
 // validAutomaticSNI is kept small and strict: these are built-in DNS names,
 // not user-provided URLs, ports, or comma-separated lists.
 func validAutomaticSNI(name string) bool {
-	name = strings.TrimSpace(name)
-	return name != "" && !strings.ContainsAny(name, " ,/\\:\t\r\n\x00") && len(name) <= 253
+	return validSNIHost(strings.TrimSpace(name))
 }
