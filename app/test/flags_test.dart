@@ -9,14 +9,14 @@ import 'package:vista_vpn/core/core_api.dart';
 import 'package:vista_vpn/core/remote_flags.dart';
 import 'package:vista_vpn/ui/widgets.dart';
 
-/// A core that has the flag of Bangladesh only.
+/// A core that has one flag the app does not bundle.
 class _FlagCore implements CoreApi {
   final asked = <String>[];
 
   @override
   Future<Uint8List?> flag(String code) async {
     asked.add(code);
-    return code == 'bd'
+    return code == 'xy'
         ? Uint8List.fromList(
             utf8.encode(
               '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3">'
@@ -47,7 +47,7 @@ void main() {
       home: Row(
         children: [
           CountryFlag(code: 'NL'),
-          CountryFlag(code: 'BD'),
+          CountryFlag(code: 'XY'),
           CountryFlag(code: 'ZZ'),
         ],
       ),
@@ -55,13 +55,13 @@ void main() {
     await tester.pumpWidget(flags());
     await tester.pumpAndSettle();
 
-    // Carried: not asked; Iran from the core; none for ZZ: its code.
-    expect(core.asked, ['bd', 'zz']);
+    // NL is bundled; XY comes from the core; ZZ has no flag.
+    expect(core.asked, ['xy', 'zz']);
     expect(find.byType(SvgPicture), findsNWidgets(2));
     expect(find.text('ZZ'), findsOneWidget);
 
     await tester.pumpWidget(flags());
     await tester.pumpAndSettle();
-    expect(core.asked, ['bd', 'zz'], reason: 'asked once per run');
+    expect(core.asked, ['xy', 'zz'], reason: 'asked once per run');
   });
 }
