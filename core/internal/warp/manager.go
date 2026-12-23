@@ -1347,11 +1347,10 @@ func writePreferredGateways(dir string, gateways []string, profile, carrier stri
 		}
 	}
 	if len(valid) == 0 {
-		err := os.Remove(filepath.Join(dir, "aether-masque-lastconn.toml"))
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return err
+		// Match Arman's NetworkStart: when this operator has no remembered
+		// gateways, leave Aether's own last successful gateway/profile intact.
+		// Aether will try it first and scan afresh if it no longer works.
+		return nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "peer = %q\n", valid[0])
