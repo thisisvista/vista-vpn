@@ -81,11 +81,10 @@ class CoreService : VpnService() {
                 turnOff(this@CoreService)
                 return
             }
-            // If the packet processor exits unexpectedly, JNI keeps the
-            // VPN device open and drains/discards its packets. Retry the
-            // processor on that same device when a physical network is back;
-            // never tear down the VPN route just because the tunnel engine
-            // needs to restart.
+            // If the packet processor exits unexpectedly, keep the Android
+            // VPN device established and retry the processor on that same
+            // device when a physical network is back. Until it restarts, no
+            // worker forwards packets; the VPN route remains fail-closed.
             if (Tun2Socks.ended() && !offline) {
                 if (!killSwitchEnabled(this@CoreService)) {
                     Log.e(TAG, "the VPN packet processor ended and Kill Switch is off; turning the VPN off")
@@ -97,7 +96,7 @@ class CoreService : VpnService() {
                 if (Tun2Socks.restart(config)) {
                     Log.w(TAG, "Kill Switch is holding the VPN route while the packet processor restarts")
                 } else {
-                    Log.e(TAG, "the packet processor restart could not be requested; Kill Switch continues dropping packets")
+                    Log.e(TAG, "the packet processor restart could not be requested; VPN traffic remains blocked")
                 }
             }
             val code = when {
