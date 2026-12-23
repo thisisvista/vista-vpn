@@ -196,7 +196,7 @@ abstract final class Updates {
       askedAt == null || now.difference(askedAt) >= retryAfter;
 
   /// Starts looking. [args] are the app's own (`--autostart`, `--hidden`,
-  /// `--data-dir=`), which a new version installed at the start keeps; an
+  /// `--show`, `--data-dir=`), which a new version installed at the start keeps; an
   /// install from the Update button keeps `--data-dir=`.
   static void start(
     CoreController core,
