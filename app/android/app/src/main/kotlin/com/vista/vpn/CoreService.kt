@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.Network
+import android.net.LinkProperties
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
@@ -164,7 +165,20 @@ class CoreService : VpnService() {
         if (networkCallback != null) return
         val callback = object : ConnectivityManager.NetworkCallback() {
             private var current: Network? = null
+            private var currentIdentity = ""
             private var lost = false
+
+            private fun refreshIdentity(network: Network) {
+                if (network != current) return
+                val identity = networkIdentity(network)
+                if (identity.isBlank() || identity == currentIdentity) return
+                currentIdentity = identity
+                // A route, gateway, DNS or transport change can happen while
+                // Android keeps the same Network handle. Treat its new
+                // fingerprint as a network change so scoped DNS/WARP routes
+                // are rebuilt instead of waiting for onAvailable/onLost.
+                mobile.Mobile.networkChangedWithIdentity(true, identity)
+            }
 
             override fun onAvailable(network: Network) {
                 // This VPN's own network is no underlying one.
@@ -174,6 +188,7 @@ class CoreService : VpnService() {
                 // taken back too, or the core would wait for a network.
                 val changed = (current != null && current != network) || (current == null && lost) || reportedDown
                 current = network
+                currentIdentity = networkIdentity(network)
                 lost = false
                 setUnderlyingNetworks(arrayOf(network))
                 if (changed) reportedDown = false
@@ -189,12 +204,21 @@ class CoreService : VpnService() {
             override fun onLost(network: Network) {
                 if (network != current) return // another one took over already
                 current = null
+                currentIdentity = ""
                 lost = true
                 setUnderlyingNetworks(null)
                 mobile.Mobile.networkChangedWithIdentity(false, "")
                 reportedDown = true
                 offline = true
                 refreshNotification()
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                refreshIdentity(network)
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                refreshIdentity(network)
             }
         }
         try {
