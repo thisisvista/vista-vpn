@@ -69,6 +69,9 @@ type proxyEngine struct {
 	lastController atomic.Pointer[proxy.Controller]
 	warpWatchStarted atomic.Bool
 	warpAttempted atomic.Bool // whether this wake actually used a WARP path
+	// networkReconnectChange deduplicates recovery when the network changes
+	// while a wake is publishing its controller.
+	networkReconnectChange atomic.Uint64
 	startedAt    time.Time
 	// selected and selectionSource are guarded by idle.mu: before the
 	// first wake they show the expected choice (expectedSelection), which
