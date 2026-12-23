@@ -114,6 +114,7 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.connection, l.proxyPort),
   (SettingsSection.connection, l.listenAddress),
   (SettingsSection.connection, l.proxyLogin),
+  (SettingsSection.network, 'Kill Switch'),
   (SettingsSection.warp, 'WARP'),
   (SettingsSection.relay, l.sharedRelay),
   (SettingsSection.relay, l.personalRelay),
@@ -140,11 +141,13 @@ List<(SettingsSection, String)> settingsIndex(AppLocalizations l) => [
   (SettingsSection.dns, l.dnsFallback),
   (SettingsSection.advanced, l.appPort),
   (SettingsSection.advanced, l.webDashboard),
-  (SettingsSection.advanced, l.upstreamProxy),
+  (SettingsSection.upstreamProxy, l.upstreamProxy),
   (SettingsSection.advanced, l.updateLists),
   (SettingsSection.advanced, l.listSource),
   (SettingsSection.advanced, l.removeTunService),
   (SettingsSection.advanced, l.addProgram),
+  (SettingsSection.edge, 'Custom Edge'),
+  (SettingsSection.usage, 'Data usage'),
 ];
 
 String settingsSectionName(AppLocalizations l, SettingsSection section) {
