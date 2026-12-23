@@ -589,3 +589,104 @@ func TestANewStartRemovesAHalfUnpackedVersion(t *testing.T) {
 		t.Fatal("the half-unpacked version stayed")
 	}
 }
+
+
+func TestAStalledDownloadResumesAfterRestart(t *testing.T) {
+	r := newRelease(t, "1.2.3")
+	prefix := "/releases/download/v1.2.3/"
+	release := make(chan struct{})
+	var mu sync.Mutex
+	stall, ignoreRange := true, false
+	var ranges []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		name := strings.TrimPrefix(req.URL.Path, prefix)
+		if name != AssetName("1.2.3") {
+			w.Write(r.files[name])
+			return
+		}
+		data := r.files[name]
+		mu.Lock()
+		stalling, ignore := stall, ignoreRange
+		stall = false
+		ranges = append(ranges, req.Header.Get("Range"))
+		mu.Unlock()
+		if stalling {
+			w.Header().Set("Content-Length", fmt.Sprint(len(data)))
+			_, _ = w.Write(data[:10])
+			w.(http.Flusher).Flush()
+			<-release
+			return
+		}
+		var from int
+		if _, err := fmt.Sscanf(req.Header.Get("Range"), "bytes=%d-", &from); err == nil && !ignore {
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", from, len(data)-1, len(data)))
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write(data[from:])
+			return
+		}
+		_, _ = w.Write(data)
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	t.Setenv(ServerEnv, srv.URL)
+	stallTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { stallTimeout = time.Minute })
+	appDir, dataDir := appFolder(t, "1.0.0", false)
+	m := newManager(appDir, dataDir)
+	if err := m.Download("1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	s := waitState(t, m)
+	if s.State != StateFailed || !strings.Contains(s.Error, "stopped receiving") {
+		t.Fatalf("first attempt: %+v", s)
+	}
+	part := filepath.Join(dataDir, "update", "1.2.3", AssetName("1.2.3")+".part")
+	if info, err := os.Stat(part); err != nil || info.Size() != 10 {
+		t.Fatalf("partial file not preserved: %v", err)
+	}
+
+	m = newManager(appDir, dataDir)
+	if s := m.Status(); s.State != StateIdle {
+		t.Fatalf("partial download should be retryable after restart: %+v", s)
+	}
+	if err := m.Download("1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	if s := waitState(t, m); s.State != StateReady {
+		t.Fatalf("resume: %+v", s)
+	}
+	mu.Lock()
+	if len(ranges) != 2 || ranges[0] != "" || ranges[1] != "bytes=10-" {
+		t.Fatalf("Range requests: %q", ranges)
+	}
+	mu.Unlock()
+	if _, err := os.Stat(part + partHashSuffix); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("partial checksum marker was not removed")
+	}
+	if _, err := m.checkPackage("1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+
+	// If a server ignores Range, discard the stale partial and start over.
+	appDir, dataDir = appFolder(t, "1.0.0", false)
+	part = filepath.Join(dataDir, "update", "1.2.3", AssetName("1.2.3")+".part")
+	if err := os.MkdirAll(filepath.Dir(part), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want, err := checkedHash(r.files[SumsFile], r.files[SigFile], AssetName("1.2.3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, part, "not the start of the package")
+	write(t, part+partHashSuffix, want)
+	mu.Lock()
+	ignoreRange, ranges = true, nil
+	mu.Unlock()
+	m = newManager(appDir, dataDir)
+	if err := m.Download("1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	if s := waitState(t, m); s.State != StateReady {
+		t.Fatalf("server ignoring Range: %+v", s)
+	}
+}
