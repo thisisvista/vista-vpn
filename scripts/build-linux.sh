@@ -69,4 +69,18 @@ install -m 0644 "$root/LICENSE" "$app/LICENSE"
 mkdir -p "$root/dist"
 out="$root/dist/Vista-VPN-$version-Linux-$arch.tar.gz"
 tar -czf "$out" -C "$stage" --owner=0 --group=0 vista-vpn
+zipout="${out%.tar.gz}.zip"
+python3 - "$stage" "$zipout" <<'PY'
+import os
+import sys
+import zipfile
+
+root, output = sys.argv[1:]
+with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+    for directory, _, files in os.walk(os.path.join(root, "vista-vpn")):
+        for filename in sorted(files):
+            path = os.path.join(directory, filename)
+            archive.write(path, os.path.relpath(path, root))
+PY
 echo "Built $out ($(du -h "$out" | cut -f1))"
+echo "Built $zipout ($(du -h "$zipout" | cut -f1))"
