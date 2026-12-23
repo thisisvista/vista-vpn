@@ -488,7 +488,7 @@ func Default() Config {
 			Enabled: true,
 			Listen:  DefaultDashboardListen,
 		},
-		Warp: Warp{Mode: WarpModeFallback},
+		Warp: Warp{Mode: WarpModeFallback, Scan: "turbo", MTU: 1280, Transport: "h2"},
 		Network: Network{
 			APIRelayEnabled:    true,
 			SharedRelayEnabled: false,

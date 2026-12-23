@@ -725,6 +725,11 @@ class _SettingsPageState extends State<SettingsPage> {
                     ? 'نام میزبان برای اتصال TLS؛ خالی = خودکار'
                     : 'TLS server name; empty = automatic',
                 value: _str(['warp', 'sni']),
+                placeholder: [
+                  _core.status?.warp?.sni ?? '',
+                  ...?_core.status?.warp?.sniNames,
+                  'www.cloudflare.com',
+                ].firstWhere((name) => name.isNotEmpty),
                 onSave: (v) => _save({['warp', 'sni']: v.trim()}),
               ),
               // Arman's Auto mode is an empty override: the engine probes
@@ -780,6 +785,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     ? 'دروازه مشخص؛ خالی = جست‌وجوی خودکار'
                     : 'Specific gateway; empty = automatic discovery',
                 value: _str(['warp', 'endpoint']),
+                placeholder: '162.159.198.2:443',
                 onSave: (v) => _save({['warp', 'endpoint']: v.trim()}),
               ),
               const SizedBox(height: 8),
@@ -2630,6 +2636,7 @@ class _TextSetting extends StatefulWidget {
     required this.value,
     required this.onSave,
     this.hint,
+    this.placeholder,
     this.multiline = false,
     this.validator,
     this.testLabel,
@@ -2640,6 +2647,7 @@ class _TextSetting extends StatefulWidget {
   final String value;
   final Future<void> Function(String value) onSave;
   final String? hint;
+  final String? placeholder;
   final bool multiline;
   final String? Function(String value)? validator;
   final String? testLabel;
@@ -2696,6 +2704,7 @@ class _TextSettingState extends State<_TextSetting> {
           : null,
       decoration: InputDecoration(
         labelText: widget.label,
+        hintText: widget.placeholder,
         helperText: widget.hint,
         helperMaxLines: 6,
         errorText: _error,

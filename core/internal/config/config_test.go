@@ -169,6 +169,9 @@ func TestWarpModes(t *testing.T) {
 	if cfg.Warp.Mode != WarpModeFallback {
 		t.Fatalf("WARP must default to automatic Direct-first fallback, got %q", cfg.Warp.Mode)
 	}
+	if cfg.Warp.Scan != "turbo" || cfg.Warp.MTU != 1280 || cfg.Warp.Transport != "h2" {
+		t.Fatalf("WARP defaults must match Arman (Turbo, MTU 1280, HTTP/2), got %+v", cfg.Warp)
+	}
 	for _, mode := range []string{WarpModeOff, WarpModeFallback, WarpModeAlways, WarpModeOnly} {
 		cfg.Warp.Mode = mode
 		if err := cfg.Validate(); err != nil {
