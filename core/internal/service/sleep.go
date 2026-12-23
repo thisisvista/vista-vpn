@@ -271,6 +271,9 @@ func (d *Daemon) wake(e *proxyEngine, why wakeReason) error {
 	}
 	e.warpAttempted.Store(false)
 	d.markConnected(e, attempt)
+	if latest := d.networkChanges.Load(); latest != networkGeneration {
+		d.scheduleNetworkReconnect(e, controller, latest)
+	}
 	if !first {
 		logx.Info("proxy woke up for a connection account=%s took=%s", logx.Email(d.pool.ActiveName()), time.Since(started).Round(time.Millisecond))
 		return nil
