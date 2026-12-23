@@ -35,7 +35,7 @@ func TestManifestDownloadUsesExactURLsAndSurvivesRestart(t *testing.T) {
 		w.Write(r.files[file])
 	}))
 	defer server.Close()
-	source := Source{name, server.URL + "/fetch?arch=x64", server.URL + "/metadata/checksums", server.URL + "/metadata/signature"}
+	source := Source{File: name, URL: server.URL + "/fetch?arch=x64", ChecksumsURL: server.URL + "/metadata/checksums", SignatureURL: server.URL + "/metadata/signature"}
 	appDir, dataDir := appFolder(t, "1.0.0", true)
 	opts := Options{DataDir: dataDir, AppDir: appDir, Current: "1.0.0", Transports: func() []http.RoundTripper {
 		return []http.RoundTripper{server.Client().Transport}
@@ -108,7 +108,7 @@ func TestFixedPackageNeedsASignedMatchingVersion(t *testing.T) {
 			base := srv.URL + "/releases/download/v" + r.version + "/"
 			appDir, dataDir := appFolder(t, "1.0.0", false)
 			m := newManager(appDir, dataDir)
-			if err := m.DownloadFrom(r.version, Source{name, base + name, base + SumsFile, base + SigFile}); err != nil {
+			if err := m.DownloadFrom(r.version, Source{File: name, URL: base + name, ChecksumsURL: base + SumsFile, SignatureURL: base + SigFile}); err != nil {
 				t.Fatal(err)
 			}
 			s := waitState(t, m)
@@ -126,7 +126,7 @@ func TestFixedPackageNeedsASignedMatchingVersion(t *testing.T) {
 }
 
 func TestManifestSourceRejectsUnsafeURLsAndPaths(t *testing.T) {
-	base := Source{"package.zip", "https://downloads.example/app", "https://cdn.example/sums", "https://cdn.example/sig"}
+	base := Source{File: "package.zip", URL: "https://downloads.example/app", ChecksumsURL: "https://cdn.example/sums", SignatureURL: "https://cdn.example/sig"}
 	if err := base.validate(); err != nil {
 		t.Fatal(err)
 	}
