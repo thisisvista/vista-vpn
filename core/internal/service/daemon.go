@@ -815,18 +815,24 @@ func (d *Daemon) networkChange(up bool) {
 // scheduleNetworkReconnect starts at most one recovery task for each network
 // generation. wake also calls it after publishing a controller, covering a
 // network change that arrived while the engine was still connecting.
-func (d *Daemon) scheduleNetworkReconnect(engine *proxyEngine, controller *proxy.Controller, change uint64) {
-	if engine == nil || controller == nil || engine.warpOnly || change == 0 {
-		return
+func claimNetworkReconnect(engine *proxyEngine, change uint64) bool {
+	if engine == nil || change == 0 {
+		return false
 	}
 	for {
 		last := engine.networkReconnectChange.Load()
 		if last >= change {
-			return
+			return false
 		}
 		if engine.networkReconnectChange.CompareAndSwap(last, change) {
-			break
+			return true
 		}
+	}
+}
+
+func (d *Daemon) scheduleNetworkReconnect(engine *proxyEngine, controller *proxy.Controller, change uint64) {
+	if engine == nil || controller == nil || engine.warpOnly || !claimNetworkReconnect(engine, change) {
+		return
 	}
 	go d.reconnectOnNewNetwork(engine, controller, change)
 }
