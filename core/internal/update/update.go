@@ -57,6 +57,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -381,6 +382,10 @@ func (m *Manager) findReady() {
 	})
 	for i, v := range newer {
 		if i == 0 {
+			if hasPart(m.versionDir(v)) {
+				logx.Info("update: version=%s is partly downloaded", v)
+				continue
+			}
 			if _, err := m.checkPackage(v); err == nil {
 				m.status = Status{State: StateReady, Version: v, Last: m.status.Last}
 				logx.Info("update: version=%s is downloaded", v)
@@ -460,18 +465,42 @@ func (m *Manager) DownloadFrom(v string, source Source) error {
 func (m *Manager) download(v string, source Source) {
 	logx.Info("update: downloading version=%s", v)
 	var err error
-	for _, t := range m.transports() {
+	transports := m.transports()
+	for _, t := range transports {
 		if err = m.fetch(t, v, source); err == nil {
 			break
 		}
 		logx.Warn("update: downloading version=%s failed err=%s", v, logx.Err(err))
-		var b *badRelease
-		if errors.As(err, &b) {
+		var refused *badRelease
+		if errors.As(err, &refused) {
 			break
 		}
 	}
+	var refused *badRelease
+	if err != nil && !errors.As(err, &refused) {
+		var direct http.RoundTripper = &http.Transport{Proxy: nil}
+		if len(transports) > 0 {
+			direct = transports[len(transports)-1]
+		}
+		for _, mirror := range source.mirrors() {
+			through, ok := source.through(mirror)
+			if !ok {
+				break
+			}
+			logx.Info("update: GitHub cannot be reached; trying mirror=%s version=%s", mirror, v)
+			merr := m.fetch(direct, v, through)
+			if merr == nil {
+				err = nil
+				break
+			}
+			logx.Warn("update: downloading version=%s through mirror=%s failed err=%s", v, mirror, logx.Err(merr))
+			err = fmt.Errorf("%w; through %s: %v", err, mirror, merr)
+		}
+	}
 	if err != nil {
-		os.RemoveAll(m.versionDir(v))
+		if errors.As(err, &refused) {
+			os.RemoveAll(m.versionDir(v))
+		}
 		m.setStatus(func(s *Status) { *s = Status{State: StateFailed, Version: v, Error: err.Error(), Last: s.Last} })
 		return
 	}
@@ -519,7 +548,6 @@ func (m *Manager) fetch(t http.RoundTripper, v string, source Source) error {
 		return err
 	}
 	part := filepath.Join(dir, name+".part")
-	defer os.Remove(part)
 	big := &http.Client{Transport: t, Timeout: packageTimeout}
 	defer big.CloseIdleConnections()
 	if err := m.getPackage(big, source.URL, part, want); err != nil {
@@ -539,7 +567,11 @@ func (m *Manager) fetch(t http.RoundTripper, v string, source Source) error {
 	if err := os.WriteFile(filepath.Join(dir, packageFile), metadata, 0o644); err != nil {
 		return err
 	}
-	return os.Rename(part, filepath.Join(dir, name))
+	if err := os.Rename(part, filepath.Join(dir, name)); err != nil {
+		return err
+	}
+	os.Remove(part + partHashSuffix)
+	return nil
 }
 
 // get reads a small file.
@@ -571,8 +603,17 @@ func fileOf(u string) string { return u[strings.LastIndex(u, "/")+1:] }
 // getPackage downloads the package into file, counting its bytes in the
 // status, and checks its SHA-256 against want.
 func (m *Manager) getPackage(client *http.Client, u, file, want string) error {
-	// A download that receives nothing for stallTimeout ends: a tunnel or
-	// a network can stop without closing the connection.
+	mark := file + partHashSuffix
+	if data, err := os.ReadFile(mark); err != nil || strings.TrimSpace(string(data)) != want {
+		os.Remove(file)
+		if err := os.WriteFile(mark, []byte(want), 0o644); err != nil {
+			return err
+		}
+	}
+	var have int64
+	if info, err := os.Stat(file); err == nil && info.Size() <= maxPackageSize {
+		have = info.Size()
+	}
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
 	stall := time.AfterFunc(stallTimeout, func() { cancel(errStalled) })
@@ -581,64 +622,110 @@ func (m *Manager) getPackage(client *http.Client, u, file, want string) error {
 	if err != nil {
 		return err
 	}
+	if have > 0 {
+		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", have))
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return stalled(ctx, err)
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		if resp.StatusCode == http.StatusNotFound {
-			return bad("the release has no %s", fileOf(u))
+	resumed := false
+	switch {
+	case have > 0 && resp.StatusCode == http.StatusPartialContent:
+		if start, ok := rangeStart(resp.Header.Get("Content-Range")); !ok || start != have {
+			os.Remove(file)
+			return fmt.Errorf("%s: the server did not go on where the download stopped", fileOf(u))
 		}
+		resumed = true
+		logx.Info("update: resuming download from byte=%d", have)
+	case have > 0 && resp.StatusCode == http.StatusRequestedRangeNotSatisfiable:
+		if sum, err := fileHash(file); err == nil && sum == want {
+			return nil
+		}
+		os.Remove(file)
+		return fmt.Errorf("%s: the partial download cannot be resumed", fileOf(u))
+	case resp.StatusCode == http.StatusOK:
+		have = 0
+	case resp.StatusCode == http.StatusNotFound:
+		return bad("the release has no %s", fileOf(u))
+	default:
 		return fmt.Errorf("%s: HTTP %d", fileOf(u), resp.StatusCode)
 	}
-	if resp.ContentLength > maxPackageSize {
+	if have+resp.ContentLength > maxPackageSize {
+		os.Remove(file)
 		return bad("%s is too large", fileOf(u))
 	}
-	m.setStatus(func(s *Status) { s.Done, s.Total = 0, max(resp.ContentLength, 0) })
-	f, err := os.Create(file)
+	h := sha256.New()
+	var f *os.File
+	if resumed {
+		f, err = os.OpenFile(file, os.O_RDWR, 0o644)
+		if err == nil {
+			_, err = io.Copy(h, io.LimitReader(f, have))
+		}
+	} else {
+		f, err = os.Create(file)
+	}
 	if err != nil {
+		if f != nil {
+			_ = f.Close()
+		}
 		return err
 	}
-	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h, progress{m, stall}), io.LimitReader(resp.Body, maxPackageSize+1))
-	if cerr := f.Close(); err == nil {
-		err = cerr
+	total := int64(0)
+	if resp.ContentLength >= 0 {
+		total = have + resp.ContentLength
+	}
+	m.setStatus(func(s *Status) { s.Done, s.Total = have, total })
+	_, err = io.Copy(io.MultiWriter(f, h, progress{m, stall}), io.LimitReader(resp.Body, maxPackageSize+1-have))
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
 	}
 	if err != nil {
 		return stalled(ctx, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
+		os.Remove(file)
+		if resumed {
+			return fmt.Errorf("%s: resumed download checksum mismatch; retrying from the beginning", fileOf(u))
+		}
 		return bad("%s does not match the release's checksum", fileOf(u))
 	}
 	return nil
 }
 
-// stallTimeout is how long a download may receive nothing; tests shorten
-// it.
-var stallTimeout = time.Minute
+// partHashSuffix binds a partial package to the signed checksum it must match.
+const partHashSuffix = ".sha256"
 
-var errStalled = errors.New("the download stopped receiving data")
+func hasPart(dir string) bool {
+	parts, _ := filepath.Glob(filepath.Join(dir, "*.part"+partHashSuffix))
+	return len(parts) > 0
+}
 
-// stalled is errStalled when ctx ended for it, else err.
-func stalled(ctx context.Context, err error) error {
-	if errors.Is(context.Cause(ctx), errStalled) {
-		return errStalled
+func rangeStart(header string) (int64, bool) {
+	rest, ok := strings.CutPrefix(header, "bytes ")
+	if !ok {
+		return 0, false
 	}
-	return err
+	first, _, ok := strings.Cut(rest, "-")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(first, 10, 64)
+	return n, err == nil && n >= 0
 }
 
-// progress counts downloaded bytes in the status, and puts off the stall
-// timer.
-type progress struct {
-	m     *Manager
-	stall *time.Timer
-}
-
-func (p progress) Write(b []byte) (int, error) {
-	p.stall.Reset(stallTimeout)
-	p.m.setStatus(func(s *Status) { s.Done += int64(len(b)) })
-	return len(b), nil
+func fileHash(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // checkedHash checks the list's signature and returns the SHA-256 that it
