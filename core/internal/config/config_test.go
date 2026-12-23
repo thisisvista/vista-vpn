@@ -720,3 +720,31 @@ func TestWarpServiceRoutingPresets(t *testing.T) {
 		t.Fatal("unknown WARP service should be rejected")
 	}
 }
+
+func TestLoadRemovesLegacyBuiltInWarpRules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	legacy := `{"version":3,"routing":{"warp_services":["telegram","instagram"],"warp":["domain:telegram.org","domain:custom.example","domain:googlevideo.com"]}}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, _, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(cfg.Routing.WarpServices, []string{"telegram", "instagram"}) {
+		t.Fatalf("built-in services changed: %v", cfg.Routing.WarpServices)
+	}
+	if !slices.Equal(cfg.Routing.Warp, []string{"domain:custom.example"}) {
+		t.Fatalf("legacy presets were not removed while custom rules were preserved: %v", cfg.Routing.Warp)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "domain:telegram.org") || strings.Contains(string(data), "domain:googlevideo.com") {
+		t.Fatalf("legacy presets remain in the rewritten config: %s", data)
+	}
+	if _, _, err := Load(path); err != nil {
+		t.Fatalf("rewritten config is not stable on a second load: %v", err)
+	}
+}
