@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"errors"
 	"net"
 	"testing"
 	"time"
@@ -73,5 +74,36 @@ func TestConnectionLimitRefusalsAreCollapsed(t *testing.T) {
 	s.handleConn(server)
 	if reason, held := s.rejections.settled(); reason != "" || held != 0 {
 		t.Fatalf("accepted client did not settle refusals: %q %d", reason, held)
+	}
+}
+
+func TestNotConnectedMarksAlreadyReportedWakeFailure(t *testing.T) {
+	cause := errors.New("Mozilla wake failed")
+	marked := NotConnected(cause)
+	if !isNotConnected(marked) {
+		t.Fatal("wake failure was not marked as already reported")
+	}
+	if !errors.Is(marked, cause) {
+		t.Fatal("marking the error must preserve its cause")
+	}
+	if NotConnected(nil) != nil {
+		t.Fatal("nil error must remain nil")
+	}
+}
+
+func TestRepeatedFailuresSettleOnlyAfterQuiet(t *testing.T) {
+	var r repeatedFailures
+	r.note("timeout")
+	for range 5 {
+		r.note("timeout")
+	}
+	if _, held := r.settledQuiet(time.Minute); held != 0 {
+		t.Fatal("a recent failure burst was settled too early")
+	}
+	r.mu.Lock()
+	r.last = time.Now().Add(-time.Minute - time.Second)
+	r.mu.Unlock()
+	if reason, held := r.settledQuiet(time.Minute); reason != "timeout" || held != 5 {
+		t.Fatalf("after quiet spell: %q %d, want timeout and 5", reason, held)
 	}
 }
