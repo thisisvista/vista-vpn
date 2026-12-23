@@ -155,6 +155,16 @@ void main() {
     expect(s.signInMethod, SignInMethod.api);
   });
 
+  test('ignores a malformed update-check preference without losing other settings', () async {
+    File('${dir.path}/app-settings.json').writeAsStringSync(
+      '{"language":"fa","update_checked_by":7,"auto_connect":true}',
+    );
+    final s = await AppSettings.load(dir.path);
+    expect(s.language, 'fa');
+    expect(s.updateCheckedBy, '');
+    expect(s.autoConnect, isTrue);
+  });
+
   test('takes the core executable from --core', () {
     expect(
       CoreProcess.executableFrom(['--core=C:/bin/core.exe']),
