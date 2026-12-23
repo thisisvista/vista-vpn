@@ -159,9 +159,41 @@ abstract final class Updates {
   /// Whether the first status since the start was looked at.
   static bool _started = false;
 
-  /// The versions automatic updates asked to download in this run, so a
-  /// failed one waits for the next start.
-  static final _downloadsAsked = <String>{};
+  /// How long a failed automatic download waits before it is tried again.
+  @visibleForTesting
+  static Duration retryAfter = const Duration(hours: 1);
+
+  /// When automatic updates last asked to download each version in this run.
+  static final _downloadsAsked = <String, DateTime>{};
+
+  /// Keeps only arguments that a replacement process must inherit.
+  @visibleForTesting
+  static List<String> restartableArgs(Iterable<String> args) => [
+    for (final a in args)
+      if (a == '--autostart' ||
+          a == '--hidden' ||
+          a == '--show' ||
+          a.startsWith('--data-dir='))
+        a,
+  ];
+
+  /// Whether a ready update is still the newest version worth installing.
+  @visibleForTesting
+  static bool shouldInstallAtStart({
+    required bool ready,
+    required bool justFailed,
+    required String updateVersion,
+    required String newestVersion,
+  }) =>
+      ready &&
+      !justFailed &&
+      !newerVersion(newestVersion, updateVersion) &&
+      newerVersion(updateVersion, appVersion);
+
+  /// Whether an automatic download can be retried now.
+  @visibleForTesting
+  static bool downloadRetryDue(DateTime? askedAt, DateTime now) =>
+      askedAt == null || now.difference(askedAt) >= retryAfter;
 
   /// Starts looking. [args] are the app's own (`--autostart`, `--hidden`,
   /// `--data-dir=`), which a new version installed at the start keeps; an
@@ -175,13 +207,7 @@ abstract final class Updates {
     _core = core;
     _settings = settings;
     announcements.value = AnnouncementStore(settings, version: appVersion);
-    _startArgs = [
-      for (final a in args)
-        if (a == '--autostart' ||
-            a == '--hidden' ||
-            a.startsWith('--data-dir='))
-          a,
-    ];
+    _startArgs = restartableArgs(args);
     // A version found earlier, unless this app is already that one.
     if (newerVersion(settings.updateVersion, appVersion)) {
       available.value = settings.updateDetails.isEmpty
@@ -203,6 +229,7 @@ abstract final class Updates {
     _started = false;
     _startArgs = const [];
     _downloadsAsked.clear();
+    retryAfter = const Duration(hours: 1);
     available.value = null;
     announcements.value?.dispose();
     announcements.value = null;
@@ -226,9 +253,12 @@ abstract final class Updates {
       // Not right after an update that failed (the old version started
       // again): the next start tries again, so a lasting failure is no loop.
       final justFailed = update.last != null && !update.last!.ok;
-      if (update.ready &&
-          !justFailed &&
-          newerVersion(update.version, appVersion)) {
+      if (shouldInstallAtStart(
+        ready: update.ready,
+        justFailed: justFailed,
+        updateVersion: update.version,
+        newestVersion: settings.updateVersion,
+      )) {
         installingAtStart.value = true;
         unawaited(
           _install(update.version, _startArgs).then((ok) {
@@ -265,12 +295,15 @@ abstract final class Updates {
     }
     if (update.downloading || update.installing) return;
     if (update.ready && update.version == release.version) return;
-    if (!_downloadsAsked.add(release.version)) return;
+    final now = DateTime.now();
+    final asked = _downloadsAsked[release.version];
+    if (!downloadRetryDue(asked, now)) return;
+    _downloadsAsked[release.version] = now;
     final Map<String, Object?>? source;
     try {
       source = release.installSource();
-    } on FormatException catch (e) {
-      failure.value = '$e';
+    } on FormatException {
+      // Nothing to download for this system: the notice still offers it.
       return;
     }
     unawaited(
