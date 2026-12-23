@@ -802,6 +802,13 @@ func (d *Daemon) networkChange(up bool) {
 		engine.wakeAgainNow()
 		return
 	}
+	if engine.warpOnly {
+		// Match Arman's WARP-only lifecycle: keep the stateless WARP
+		// controller while Aether's supervisor rebinds its tunnel. Rebuilding
+		// the controller here would report success before the MASQUE path is
+		// ready; warpReady performs the connection test after Aether is ready.
+		return
+	}
 	go d.reconnectOnNewNetwork(engine, controller, change)
 }
 
