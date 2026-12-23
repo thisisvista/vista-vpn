@@ -52,6 +52,62 @@ void main() {
     );
   });
 
+  test('desktop update restart preserves the requested window mode', () {
+    expect(
+      Updates.restartableArgs([
+        '--autostart',
+        '--show',
+        '--data-dir=C:\\VistaData',
+        '--debug',
+      ]),
+      ['--autostart', '--show', '--data-dir=C:\\VistaData'],
+    );
+    expect(Updates.restartableArgs(['--hidden']), ['--hidden']);
+  });
+
+  test('a superseded ready update is not installed at startup', () {
+    expect(
+      Updates.shouldInstallAtStart(
+        ready: true,
+        justFailed: false,
+        updateVersion: '1.0.28',
+        newestVersion: '1.0.29',
+      ),
+      isFalse,
+    );
+    expect(
+      Updates.shouldInstallAtStart(
+        ready: true,
+        justFailed: false,
+        updateVersion: '1.0.29',
+        newestVersion: '1.0.29',
+      ),
+      isTrue,
+    );
+    expect(
+      Updates.shouldInstallAtStart(
+        ready: true,
+        justFailed: true,
+        updateVersion: '1.0.29',
+        newestVersion: '1.0.29',
+      ),
+      isFalse,
+    );
+  });
+
+  test('automatic update downloads can retry after one hour', () {
+    final asked = DateTime(2026, 12, 23, 10);
+    expect(
+      Updates.downloadRetryDue(asked, asked.add(const Duration(minutes: 59))),
+      isFalse,
+    );
+    expect(
+      Updates.downloadRetryDue(asked, asked.add(const Duration(hours: 1))),
+      isTrue,
+    );
+    expect(Updates.downloadRetryDue(null, asked), isTrue);
+  });
+
   test('a phone downloads the APK for its processor', () {
     expect(
       apkUrl(page, 'arm64-v8a'),
