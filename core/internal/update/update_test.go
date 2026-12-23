@@ -273,8 +273,9 @@ func TestAStalledDownloadFails(t *testing.T) {
 	if time.Since(start) > 5*time.Second {
 		t.Fatalf("took %v", time.Since(start))
 	}
-	if _, err := os.Stat(filepath.Join(dataDir, "update", "1.2.3")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatal("the partial download was kept")
+	part := filepath.Join(dataDir, "update", "1.2.3", AssetName("1.2.3")+".part")
+	if info, err := os.Stat(part); err != nil || info.Size() != 10 {
+		t.Fatalf("the interrupted package was not preserved: %v", err)
 	}
 }
 
