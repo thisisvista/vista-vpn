@@ -624,16 +624,22 @@ Color quotaColor(double usedPercent, double thresholdPercent) {
 
 /// A usage bar with the account-switch threshold marked.
 class QuotaBar extends StatelessWidget {
-  const QuotaBar({super.key, required this.percent, this.threshold = 0});
+  const QuotaBar({
+    super.key,
+    required this.percent,
+    this.threshold = 0,
+    this.color,
+  });
 
   final double percent;
   final double threshold;
+  final Color? color;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final value = (percent / 100).clamp(0.0, 1.0);
-    final color = quotaColor(percent, threshold);
+    final barColor = color ?? quotaColor(percent, threshold);
     return SizedBox(
       height: 8,
       child: LayoutBuilder(
@@ -645,7 +651,7 @@ class QuotaBar extends StatelessWidget {
                 borderRadius: BorderRadius.circular(4),
                 child: LinearProgressIndicator(
                   value: value,
-                  color: color,
+                  color: barColor,
                   backgroundColor: scheme.surfaceContainerHighest,
                 ),
               ),
