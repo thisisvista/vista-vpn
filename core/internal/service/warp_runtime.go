@@ -134,6 +134,38 @@ func warpOnlyNeedsReset(running, tunnelReady bool) bool {
 	return running && !tunnelReady
 }
 
+// shouldRetestWarpAfterReady mirrors Arman's warpReady policy: WARP-only
+// always needs a fresh test after a network rebind; a scoped WARP fallback
+// needs one only when the last connection test failed.
+func shouldRetestWarpAfterReady(warpOnly, usingScopedUpstream, hasLastTest, lastTestOK bool) bool {
+	if warpOnly {
+		return true
+	}
+	return usingScopedUpstream && hasLastTest && !lastTestOK
+}
+
+// warpReady runs after every successful Aether startup, including supervisor
+// restarts after a physical-network change. Only retest when this engine still
+// owns the active WARP route; a background prewarm must not trigger a test.
+func (d *Daemon) warpReady(e *proxyEngine) {
+	if e == nil || d.currentEngine() != e {
+		return
+	}
+	controller := e.currentController()
+	if controller == nil {
+		return
+	}
+	usingScoped := controller.UsesScopedUpstream()
+	d.mu.Lock()
+	hasLastTest := d.lastTest != nil
+	lastTestOK := hasLastTest && d.lastTest.OK
+	d.mu.Unlock()
+	if !shouldRetestWarpAfterReady(e.warpOnly, usingScoped, hasLastTest, lastTestOK) {
+		return
+	}
+	go d.autoTest(e, "WARP connected")
+}
+
 // connectWarpOnly starts Aether and creates a controller whose TCP sessions
 // dial destinations through WARP directly. UDP is routed separately by the
 // RoutedOpener through Aether's SOCKS5 UDP association. No Mozilla pass is used.
@@ -194,6 +226,7 @@ func (d *Daemon) connectWarpOnly(ctx context.Context, e *proxyEngine) (*proxy.Co
 				if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
 				d.rememberOperatorWarpSession(options.OperatorKey, way, info, options.Way == "")
 			}
+			d.warpReady(e)
 		}
 		d.stopWarpProvision()
 		// WARP Only has no Mozilla session or local Mozilla proxy to carry
@@ -360,6 +393,7 @@ func (d *Daemon) prepareWarp(ctx context.Context, e *proxyEngine, upstream *prox
 				if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
 				d.rememberOperatorWarpSession(options.OperatorKey, way, info, options.Way == "")
 			}
+			d.warpReady(e)
 		}
 		d.stopWarpProvision()
 		if _, err := warpManager.Start(startupCtx, options); err != nil && !errors.Is(err, warp.ErrAlreadyRunning) {
@@ -464,6 +498,7 @@ func (d *Daemon) prewarmWarp(e *proxyEngine) <-chan struct{} {
 					if options.SNI == "" { d.rememberOperatorSNI(options.OperatorKey, info.SNI) }
 					d.rememberOperatorWarpSession(options.OperatorKey, way, info, options.Way == "")
 				}
+				d.warpReady(e)
 			}
 			d.stopWarpProvision()
 			_, err = manager.Start(startCtx, options)
